@@ -46,38 +46,30 @@ iptables -A OUTPUT -p tcp -d 140.82.112.0/20 --dport 22 -j ACCEPT     # Allow SS
 iptables -A OUTPUT -p tcp -d 140.82.112.0/20 --dport 443 -j ACCEPT    # Allow HTTPS to github.com
 iptables -A OUTPUT -p tcp -d 140.82.112.0/20 --dport 80 -j ACCEPT     # Allow HTTP to github.com
 #
-# The remaining entries below resolve a literal hostname once, same as
-# before, and are best-effort (`|| true`, matching this script's existing
+# The remaining entry below resolves a literal hostname once, same as before,
+# and is best-effort (`|| true`, matching this script's existing
 # `ipset destroy ... || true` style): `iptables -d <hostname>` fails outright
 # ("host/network `<name>' not found") if the hostname doesn't currently
-# resolve. Two independent, pre-existing gaps here would otherwise abort the
-# whole script under `set -e` before it ever reaches the default-deny rules
-# at the end -- masked until now by root cause 1 (missing CAP_NET_ADMIN
-# always failed every iptables call before reaching this far):
-#   - The leading-dot entries (`.github.com` etc.) intend "and all
-#     subdomains", but plain `iptables -d` has no such wildcard -- it tries
-#     to resolve the literal string ".github.com", which is not a valid
-#     hostname and never resolves.
-#   - `githubusercontent.com` and `githubassets.com` (bare, no subdomain
-#     prefix) have no DNS record of their own; only their subdomains
-#     (e.g. raw.githubusercontent.com, github.githubassets.com) do.
-# Fixing the underlying host list (real wildcard/subdomain coverage) is a
-# separate, judgment-heavy decision outside this task's scope -- flagged
-# for the manager rather than guessed at here. `|| true` keeps today's
-# already-broken entries from blocking every other rule in this script,
-# without changing which hosts are actually reachable relative to before.
-# (anthropic.com, unlike github.com, resolved to the same single stable IP
-# across every implementation-time test -- no CIDR/round-robin handling
-# needed for it.)
-iptables -A OUTPUT -p tcp -d .github.com --dport 22 -j ACCEPT || true           # Allow SSH to *.github.com subdomains
-iptables -A OUTPUT -p tcp -d .github.com --dport 443 -j ACCEPT || true          # Allow HTTPS to *.github.com subdomains
-iptables -A OUTPUT -p tcp -d .github.com --dport 80 -j ACCEPT || true           # Allow HTTP to *.github.com subdomains
-iptables -A OUTPUT -p tcp -d githubusercontent.com --dport 443 -j ACCEPT || true      # Allow HTTPS to githubusercontent.com (raw content)
-iptables -A OUTPUT -p tcp -d .githubusercontent.com --dport 443 -j ACCEPT || true     # Allow HTTPS to *.githubusercontent.com subdomains
-iptables -A OUTPUT -p tcp -d githubassets.com --dport 443 -j ACCEPT || true           # Allow HTTPS to githubassets.com (static assets)
-iptables -A OUTPUT -p tcp -d .githubassets.com --dport 443 -j ACCEPT || true          # Allow HTTPS to *.githubassets.com subdomains
+# resolve. anthropic.com, unlike github.com, resolved to the same single
+# stable IP across every implementation-time test -- no CIDR/round-robin
+# handling needed for it.
+#
+# This block previously also carried leading-dot entries (`.github.com`,
+# `.githubusercontent.com`, `.githubassets.com`, `.anthropic.com`) intended to
+# mean "and all subdomains", plus bare `githubusercontent.com` and
+# `githubassets.com` entries. All eight were dead on arrival: plain
+# `iptables -d` has no wildcard syntax, so a leading-dot entry tries to
+# resolve the literal string ".github.com" (not a valid hostname, never
+# resolves), and `githubusercontent.com`/`githubassets.com` have no DNS record
+# of their own -- only their subdomains (e.g. raw.githubusercontent.com,
+# github.githubassets.com) do. They were `|| true` best-effort no-ops
+# granting zero actual egress, so they have been removed outright rather than
+# left in place. Whether ai-sandbox's traffic actually needs real
+# subdomain/wildcard coverage for github's web/asset domains -- and if so,
+# what the correct replacement host list would be -- remains an open,
+# undecided question; this cleanup does not answer it and no replacement
+# rules are added here.
 iptables -A OUTPUT -p tcp -d anthropic.com --dport 443 -j ACCEPT || true           # Allow HTTPS to anthropic.com
-iptables -A OUTPUT -p tcp -d .anthropic.com --dport 443 -j ACCEPT || true          # Allow HTTPS to *.anthropic.com subdomains
 
 # 3. Loopback -- required for any process talking to itself/other local
 # services over lo. This blanket loopback ACCEPT already covers the claude-mem
@@ -463,9 +455,8 @@ fi
 
 # 7. Default-deny: log then drop everything else that didn't match an ACCEPT
 # rule above. Deliberately left as explicit rules (not `iptables -P OUTPUT
-# DROP`) so a future manual re-run of this script (via the
-# /etc/sudoers.d/node-firewall NOPASSWD entry) stays idempotent: if the chain
-# *policy* were left DROP from a prior run, the `-F` flush above would not
+# DROP`) so that if this script is ever re-run, it stays idempotent: if the
+# chain *policy* were left DROP from a prior run, the `-F` flush above would not
 # reset it, and the DNS lookups this script's own `-d <hostname>` rules
 # perform while rebuilding the allow-list would themselves be blocked before
 # any ACCEPT rule existed to permit them. Explicit rules avoid that trap
