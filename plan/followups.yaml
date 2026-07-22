@@ -270,15 +270,6 @@ items:
         - effort:unspecified
         - plan/phase:firewall-enforcement
       text: '[phase-01-firewall-enforcement/002-wire-firewall-init-and-net-admin.md] Security-relevant judgment call, already applied in this task''s diff: github.com is now allow-listed by its published 140.82.112.0/20 CIDR (~4096 addresses) instead of a single DNS-resolved IP, because empirical testing showed the single-IP approach failed 15-83% of the time against GitHub''s DNS round-robin. Still far narrower than open internet and matches common practice (e.g. GitHub Actions self-hosted runner allowlisting), but flagged for explicit awareness since it wasn''t literally specified by the task Requirements. (docker/init-firewall.sh)'
-    - title: Cleanup candidate, not fixed (judgment-heavy,
-      id: tZrJ
-      date: "2026-07-10"
-      tags:
-        - type:enhancement
-        - priority:unspecified
-        - effort:unspecified
-        - plan/phase:firewall-enforcement
-      text: '[phase-01-firewall-enforcement/002-wire-firewall-init-and-net-admin.md] Cleanup candidate, not fixed (judgment-heavy, out of this task''s scope): eight per-host allow-list entries in docker/init-firewall.sh are permanently non-functional dead code (leading-dot wildcard syntax iptables doesn''t support that way, non-resolving bare githubusercontent.com/githubassets.com records) — script no longer aborts on them (fixed to best-effort) but they grant no actual access. Needs a follow-up to determine real subdomain coverage. (docker/init-firewall.sh)'
     - title: Pre-existing, unrelated bug confirmed on base
       id: wYbg
       date: "2026-07-10"
