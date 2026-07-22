@@ -495,3 +495,12 @@ items:
         - effort:unspecified
         - plan/phase:doc-updates
       text: '[phase-02-doc-updates/001-update-architecture-docs.md] README.md''s Network access section documents --allow-egress in prose but has no equivalent coverage for --add-host (pre-existing convention gap, not a regression) — candidate follow-up doc task, out of this task''s scope (docs/architecture.md and docs/ai-sandbox-profiles-spec.md only).'
+    - title: Determine real github subdomain coverage
+      id: KMrt
+      date: "2026-07-22"
+      tags:
+        - plan/phase:firewall-enforcement
+        - type:ambiguity
+        - priority:unspecified
+        - effort:unspecified
+      text: '[Follow-on from tZrJ''s cleanup, resolved 2026-07-22] docker/init-firewall.sh''s dead leading-dot/bare github web-asset allow-list entries (.github.com, githubusercontent.com/.githubusercontent.com, githubassets.com/.githubassets.com, .anthropic.com) have been removed since they were permanently non-functional (iptables -d has no wildcard syntax; the bare domains have no DNS record of their own). Whether ai-sandbox''s traffic actually needs egress to github''s web/asset subdomains (e.g. raw.githubusercontent.com, github.githubassets.com, *.github.com beyond the CIDR-covered git/web IPs) -- and if so, the correct explicit host list to allow -- is still undetermined. This is a judgment call requiring knowledge of what the sandboxed environment''s traffic profile actually touches, not a mechanical fix. (docker/init-firewall.sh)'
