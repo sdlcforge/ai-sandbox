@@ -38,3 +38,17 @@ A phase-review covering correctness, efficiency, and security found zero critica
 - **`RJoS`** — `make test.integration` must be re-run in a clean environment (no live host `claude`/`claude-mem` processes) before this task's `api.anthropic.com` reachability assertion and the full Firewall rules block are considered fully validated end-to-end. This is the direct carry-forward from this session's inability to run the authoritative integration suite due to live host processes.
 - Followup `5bMD`, which this plan closed, has been removed from `plan/followups.yaml`.
 - No other new follow-up items were recorded by this plan. Sibling firewall-enforcement followups (`AK1Z`, `RbKz`, `NlrG`, `PmJ2`, `wyGy`, `KMrt`) remain open in `plan/followups.yaml` but were explicitly out of scope for this plan and are unaffected by it.
+
+## Final Task State
+
+# TODO
+
+## Purpose and scope
+
+Tracking document for the active plan.
+
+## Tasks
+
+### Phase 01 — Anthropic Egress Fix
+
+- [x] [001-adopt-anthropic-cidr-rule.md](./phase-01-anthropic-egress-fix/001-adopt-anthropic-cidr-rule.md) — tier `sonnet-high` · branch `phase-01-task-01-adopt-anthropic-cidr-rule` · commit `91d3bfe` · merge `cfc1f7e`
