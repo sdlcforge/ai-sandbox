@@ -5,4 +5,14 @@ phases:
     - number: 1
       slug: anthropic-egress-fix
       title: Anthropic Egress Fix
-      tasks: []
+      tasks:
+        - number: 1
+          slug: adopt-anthropic-cidr-rule
+          title: Adopt Anthropic CIDR Rule
+          path: phase-01-anthropic-egress-fix/001-adopt-anthropic-cidr-rule.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
