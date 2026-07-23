@@ -1,0 +1,8 @@
+slug: firewall-anthropic-host
+version: 1
+title: ""
+phases:
+    - number: 1
+      slug: anthropic-egress-fix
+      title: Anthropic Egress Fix
+      tasks: []
