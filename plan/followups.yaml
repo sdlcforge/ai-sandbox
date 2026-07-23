@@ -515,3 +515,12 @@ items:
       text: 'Moved here from the flow repo''s plan/followups.yaml (originally id IXSq, filed 2026-07-21) — the fix lives in this repo, not flow''s. flow''s repo added a provisioning entrypoint (`make link` / `scripts/provision-flow-tools.sh`, in the sdlcforge/flow checkout) that puts `flow-claude` on PATH via `bun link` and builds/verifies the host `flow-mcp` binary — the fix for `flow-claude` being observed missing from a fresh ai-sandbox container that had the flow plugin fully installed and enabled. flow''s repo-side fix does not close the gap by itself: this container image must invoke `make link` (or `bash scripts/provision-flow-tools.sh` directly, from a checkout of sdlcforge/flow) as a step in its own provisioning/build stage for interactive container sessions to actually get `flow-claude` on PATH. Depends on flow:TTpv ("Live-verify claude --init / make link" in flow''s plan/followups.yaml) — a live, unblocked verification that `make link`/`claude --init` actually provision correctly outside flow''s authoring sandbox; that item now cross-references this one back.'
       depends_on:
         - flow:TTpv
+    - title: '[phase-01-anthropic-egress-fix/001-adopt-anth'
+      id: RJoS
+      date: "2026-07-23"
+      tags:
+        - type:ambiguity
+        - plan/phase:anthropic-egress-fix
+        - priority:unspecified
+        - effort:unspecified
+      text: '[phase-01-anthropic-egress-fix/001-adopt-anthropic-cidr-rule.md] make test.integration must be re-run in a clean environment (no live host claude/claude-mem processes) before this task''s api.anthropic.com reachability assertion and the full Firewall rules block are considered fully validated end-to-end.'
