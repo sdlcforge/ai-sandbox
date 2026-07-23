@@ -15,5 +15,6 @@ phases:
           tier: sonnet-high
           git:
             branch: phase-01-task-01-adopt-anthropic-cidr-rule
-            commit: []
+            commit:
+                - 91d3bfe
             merge: null
