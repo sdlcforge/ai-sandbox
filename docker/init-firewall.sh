@@ -121,10 +121,10 @@ fi
 # default to port 443 -- see docs/ai-sandbox-profiles-spec.md's `network`
 # field reference for the rationale (network.allow's example host is an
 # HTTPS API; marketplace refs are validated elsewhere to be https:// or
-# file://). Same one-time-resolution / best-effort caveat as the
-# GitHub/Anthropic rules above applies to every entry here too (`|| true`):
-# a hostname that doesn't currently resolve fails outright rather than
-# aborting the whole script.
+# file://). Unlike the GitHub/Anthropic rules above (both CIDR-based, no
+# DNS lookup involved), these entries are still one-time-resolution,
+# best-effort (`|| true`): a hostname that doesn't currently resolve fails
+# outright rather than aborting the whole script.
 if [ -n "${AI_SANDBOX_MARKETPLACES:-}" ]; then
     IFS='|' read -ra _marketplace_entries <<< "${AI_SANDBOX_MARKETPLACES}"
     for _mp_entry in "${_marketplace_entries[@]}"; do
@@ -417,11 +417,12 @@ done
 # Resolution happens once, here, at container-init time: if a name's DNS
 # answer changes afterward (DNS rebinding, or the operator's own
 # infrastructure changing), the allow-listed IP(s) go stale until the
-# container is recreated. This is the same limitation the pre-existing
-# hardcoded GitHub/Anthropic hostname rules above already have (see
-# plan/notes/investigation-findings.md) -- not a new gap this block
-# introduces, and not solved here (see plan/overview.md's "Assumptions and
-# flagged items", item 2).
+# container is recreated. The GitHub/Anthropic rules above no longer share
+# this exposure -- both are CIDR-based now, with no DNS lookup at all -- but
+# this is not a new gap for the hostname-resolution rules that remain (e.g.
+# network.allow/marketplace, --allow-egress hostnames; see
+# plan/notes/investigation-findings.md), and not solved here (see
+# plan/overview.md's "Assumptions and flagged items", item 2).
 if [ -n "${AI_SANDBOX_ALLOW_EGRESS:-}" ]; then
     IFS='|' read -ra _ae_entries <<< "${AI_SANDBOX_ALLOW_EGRESS}"
     for _ae_entry in "${_ae_entries[@]}"; do
