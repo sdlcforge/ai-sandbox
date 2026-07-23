@@ -46,14 +46,6 @@ iptables -A OUTPUT -p tcp -d 140.82.112.0/20 --dport 22 -j ACCEPT     # Allow SS
 iptables -A OUTPUT -p tcp -d 140.82.112.0/20 --dport 443 -j ACCEPT    # Allow HTTPS to github.com
 iptables -A OUTPUT -p tcp -d 140.82.112.0/20 --dport 80 -j ACCEPT     # Allow HTTP to github.com
 #
-# The remaining entry below resolves a literal hostname once, same as before,
-# and is best-effort (`|| true`, matching this script's existing
-# `ipset destroy ... || true` style): `iptables -d <hostname>` fails outright
-# ("host/network `<name>' not found") if the hostname doesn't currently
-# resolve. anthropic.com, unlike github.com, resolved to the same single
-# stable IP across every implementation-time test -- no CIDR/round-robin
-# handling needed for it.
-#
 # This block previously also carried leading-dot entries (`.github.com`,
 # `.githubusercontent.com`, `.githubassets.com`, `.anthropic.com`) intended to
 # mean "and all subdomains", plus bare `githubusercontent.com` and
@@ -69,7 +61,21 @@ iptables -A OUTPUT -p tcp -d 140.82.112.0/20 --dport 80 -j ACCEPT     # Allow HT
 # what the correct replacement host list would be -- remains an open,
 # undecided question; this cleanup does not answer it and no replacement
 # rules are added here.
-iptables -A OUTPUT -p tcp -d anthropic.com --dport 443 -j ACCEPT || true           # Allow HTTPS to anthropic.com
+#
+# anthropic.com and api.anthropic.com are allow-listed by CIDR
+# (160.79.104.0/23), the same rule shape as GitHub above, for an
+# independent reason: Anthropic's own published documentation
+# (https://platform.claude.com/docs/en/api/ip-addresses) lists this range
+# under "Inbound IP addresses" and states "these addresses will not change
+# without notice" -- a stable, dedicated range confirmed via ARIN whois
+# (`whois 160.79.104.10`) as a direct allocation to Anthropic, PBC (NetName
+# AP-2440), not a shared CDN/hosting range. A single CIDR rule here covers
+# both anthropic.com and api.anthropic.com (both currently resolve inside
+# this /23) without a second per-hostname resolution step, so reachability
+# no longer depends on which specific IP either hostname happens to resolve
+# to at container-init time. No `|| true` needed: a literal CIDR, unlike a
+# hostname lookup, never fails to parse.
+iptables -A OUTPUT -p tcp -d 160.79.104.0/23 --dport 443 -j ACCEPT    # Allow HTTPS to anthropic.com/api.anthropic.com
 
 # 3. Loopback -- required for any process talking to itself/other local
 # services over lo. This blanket loopback ACCEPT already covers the claude-mem
@@ -115,10 +121,10 @@ fi
 # default to port 443 -- see docs/ai-sandbox-profiles-spec.md's `network`
 # field reference for the rationale (network.allow's example host is an
 # HTTPS API; marketplace refs are validated elsewhere to be https:// or
-# file://). Same one-time-resolution / best-effort caveat as the
-# GitHub/Anthropic rules above applies to every entry here too (`|| true`):
-# a hostname that doesn't currently resolve fails outright rather than
-# aborting the whole script.
+# file://). Unlike the GitHub/Anthropic rules above (both CIDR-based, no
+# DNS lookup involved), these entries are still one-time-resolution,
+# best-effort (`|| true`): a hostname that doesn't currently resolve fails
+# outright rather than aborting the whole script.
 if [ -n "${AI_SANDBOX_MARKETPLACES:-}" ]; then
     IFS='|' read -ra _marketplace_entries <<< "${AI_SANDBOX_MARKETPLACES}"
     for _mp_entry in "${_marketplace_entries[@]}"; do
@@ -411,11 +417,12 @@ done
 # Resolution happens once, here, at container-init time: if a name's DNS
 # answer changes afterward (DNS rebinding, or the operator's own
 # infrastructure changing), the allow-listed IP(s) go stale until the
-# container is recreated. This is the same limitation the pre-existing
-# hardcoded GitHub/Anthropic hostname rules above already have (see
-# plan/notes/investigation-findings.md) -- not a new gap this block
-# introduces, and not solved here (see plan/overview.md's "Assumptions and
-# flagged items", item 2).
+# container is recreated. The GitHub/Anthropic rules above no longer share
+# this exposure -- both are CIDR-based now, with no DNS lookup at all -- but
+# this is not a new gap for the hostname-resolution rules that remain (e.g.
+# network.allow/marketplace, --allow-egress hostnames; see
+# plan/notes/investigation-findings.md), and not solved here (see
+# plan/overview.md's "Assumptions and flagged items", item 2).
 if [ -n "${AI_SANDBOX_ALLOW_EGRESS:-}" ]; then
     IFS='|' read -ra _ae_entries <<< "${AI_SANDBOX_ALLOW_EGRESS}"
     for _ae_entry in "${_ae_entries[@]}"; do
