@@ -11,7 +11,7 @@ phases:
           slug: adopt-anthropic-cidr-rule
           title: Adopt Anthropic CIDR Rule
           path: phase-01-anthropic-egress-fix/001-adopt-anthropic-cidr-rule.md
-          done: false
+          done: true
           tier: sonnet-high
           digest: Replaced docker/init-firewall.sh's single-hostname, best-effort anthropic.com ACCEPT rule with an un-guarded CIDR rule for 160.79.104.0/23 (Anthropic's officially published, ARIN-confirmed-direct-allocation inbound range), which structurally covers both anthropic.com and api.anthropic.com without depending on either resolving to the same IP at container-init time — durably closing followup 5bMD's 'untested/coincidental' concern. Updated docs/architecture.md's Rule shape paragraph to document Anthropic's independent (published-range/ARIN) rationale for the same CIDR rule shape GitHub already uses for a different reason (DNS round-robin). Added an unconditional api.anthropic.com reachability regression test to test/integration/container_spec.sh, asserting the empirically-reconfirmed 404 root-path response. make lint and make test.unit are green (7 unit failures confirmed pre-existing via stash-and-rerun). make test.integration (the authoritative end-to-end check) could not run in this session because the implementing environment has live claude/claude-mem processes.
           git:
