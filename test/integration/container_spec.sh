@@ -241,6 +241,21 @@ Describe 'Container internals' integration
       The status should be success
     End
 
+    It 'still allows egress to api.anthropic.com (5bMD CIDR fix)'
+      # Regression test for followup 5bMD: docker/init-firewall.sh's
+      # Anthropic ACCEPT rule is now a CIDR (160.79.104.0/23), not a
+      # single-hostname resolution of anthropic.com, so api.anthropic.com's
+      # reachability is structural rather than coincidental on both hosts
+      # happening to share an IP at container-init time. An unauthenticated
+      # GET to the root path returns 404 (a real API response proving
+      # reachability, not a route match -- there is no root route), confirmed
+      # empirically outside the container at plan-authoring time and again
+      # during this task's implementation.
+      When call ./bin/ai-sandbox.sh --quiet user-exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://api.anthropic.com"
+      The output should include '404'
+      The status should be success
+    End
+
     It 'applies an IPv6 default-deny policy (security-003)'
       # Regression test for security-003: the IPv4 default-deny above says
       # nothing about ip6tables, which ships alongside iptables

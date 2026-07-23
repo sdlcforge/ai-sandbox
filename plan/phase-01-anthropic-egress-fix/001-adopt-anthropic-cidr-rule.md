@@ -64,3 +64,20 @@ architectural_impact: false
 - After updating `docker/init-firewall.sh`'s Anthropic rule and its comments.
 - After updating `docs/architecture.md`'s Rule shape paragraph.
 - After adding the `api.anthropic.com` reachability assertion to `test/integration/container_spec.sh`.
+
+## Status
+
+**Outcome: succeeded**, with `make test.integration` deferred to a clean environment (date: 2026-07-23).
+
+- `docker/init-firewall.sh`'s Anthropic `ACCEPT` rule replaced with `iptables -A OUTPUT -p tcp -d 160.79.104.0/23 --dport 443 -j ACCEPT` (un-guarded, no `|| true`), preceded by a comment citing `https://platform.claude.com/docs/en/api/ip-addresses` and the ARIN-whois direct-allocation confirmation, and noting the single rule covers both `anthropic.com` and `api.anthropic.com`. The superseded single-hostname rationale comment was removed; the unrelated historical leading-dot-entries paragraph was preserved untouched and now sits immediately before the new Anthropic paragraph (both directly precede the CIDR rule, mirroring the original file's "explain, then rule" shape).
+- `docs/architecture.md`'s Rule shape paragraph updated to describe Anthropic's CIDR rule and its independent rationale (published stable range + ARIN allocation), alongside GitHub's unchanged round-robin rationale.
+- `test/integration/container_spec.sh` gained a new `It 'still allows egress to api.anthropic.com (5bMD CIDR fix)'` example immediately after the existing `github.com` allow-listed-host example, unconditional (not gated by `AI_SANDBOX_SKIP_EGRESS_NET`, matching that sibling example). Re-confirmed empirically during implementation that an unauthenticated `GET https://api.anthropic.com/` still returns `404` (same as at plan-authoring time), so the test asserts `The output should include '404'` and `The status should be success`.
+- Validation run this session: `make lint` passed with no new warnings (empty `qa/shell-lint.txt`); `make test.unit` showed 360 examples / 7 failures, and the same 7 failures were confirmed present after `git stash`-ing this task's changes (i.e. pre-existing on the base commit, not a regression — same signature already tracked by followup `TJDw`). All four `grep` validation checks in `## Validation` pass (verified directly).
+- `make test.integration` **could not be run this session**: `./bin/ai-sandbox.sh detail --test-check` exits 1 (confirmed via direct invocation and via `make test.integration`'s own preflight), because this orchestrating/implementing environment has multiple live host `claude` processes and a live `claude-mem` plugin-worker process (`worker-service.cjs --daemon`) at the time of this task's execution — exactly the concurrency hazard `plugin-conflicts.sh`'s preflight exists to catch. Per the task doc's `## Assumptions` and this project's established precedent (`plan/followups.yaml` items `nJNu`, `PjAl`, `Icw2`, all of which recorded the same constraint rather than bypassing it), I did **not** pass `AI_SANDBOX_SKIP_PLUGIN_CHECK=1`/`--force`: a live `claude-mem` worker process is currently running, and bypassing here risks the exact host/container concurrent-writer corruption the preflight is designed to prevent — this is not a judgment call this session's environment supports safely. The "manual smoke check" validation item (which requires a live container) is likewise deferred for the same reason.
+- **Manager action needed before this task is considered fully validated**: re-run `make test.integration` (specifically the new `api.anthropic.com` `It` example in `test/integration/container_spec.sh`'s `Describe 'Firewall rules'` block, plus the pre-existing `github.com` example and the full firewall suite) in an environment with no live host `claude`/`claude-mem` processes, then close out `plan/followups.yaml` item `5bMD`.
+
+Affected files:
+- `docker/init-firewall.sh`
+- `docs/architecture.md`
+- `test/integration/container_spec.sh`
+- `plan/phase-01-anthropic-egress-fix/001-adopt-anthropic-cidr-rule.md` (this file)
