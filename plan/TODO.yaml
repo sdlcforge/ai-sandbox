@@ -26,6 +26,16 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 3
+          slug: add-proxy-golang-org-firewall-allow-list
+          title: Add proxy.golang.org to Firewall Allow-List
+          path: phase-01-flow-tools-provisioning/003-add-proxy-golang-org-firewall-allow-list.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 2
       slug: doc-updates
       title: Documentation Updates
