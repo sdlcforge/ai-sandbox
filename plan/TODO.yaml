@@ -5,4 +5,14 @@ phases:
     - number: 1
       slug: flow-tools-provisioning
       title: Flow Tools Provisioning
-      tasks: []
+      tasks:
+        - number: 1
+          slug: add-flow-tools-cont-init-script
+          title: Add Flow Tools Cont-Init Provisioning Script
+          path: phase-01-flow-tools-provisioning/001-add-flow-tools-cont-init-script.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
