@@ -5,6 +5,7 @@ phases:
     - number: 1
       slug: anthropic-egress-fix
       title: Anthropic Egress Fix
+      diff_base: d90a4805a23ce6b1d6b9c4166f16b144357f2dd6
       tasks:
         - number: 1
           slug: adopt-anthropic-cidr-rule
