@@ -46,14 +46,6 @@ iptables -A OUTPUT -p tcp -d 140.82.112.0/20 --dport 22 -j ACCEPT     # Allow SS
 iptables -A OUTPUT -p tcp -d 140.82.112.0/20 --dport 443 -j ACCEPT    # Allow HTTPS to github.com
 iptables -A OUTPUT -p tcp -d 140.82.112.0/20 --dport 80 -j ACCEPT     # Allow HTTP to github.com
 #
-# The remaining entry below resolves a literal hostname once, same as before,
-# and is best-effort (`|| true`, matching this script's existing
-# `ipset destroy ... || true` style): `iptables -d <hostname>` fails outright
-# ("host/network `<name>' not found") if the hostname doesn't currently
-# resolve. anthropic.com, unlike github.com, resolved to the same single
-# stable IP across every implementation-time test -- no CIDR/round-robin
-# handling needed for it.
-#
 # This block previously also carried leading-dot entries (`.github.com`,
 # `.githubusercontent.com`, `.githubassets.com`, `.anthropic.com`) intended to
 # mean "and all subdomains", plus bare `githubusercontent.com` and
@@ -69,7 +61,21 @@ iptables -A OUTPUT -p tcp -d 140.82.112.0/20 --dport 80 -j ACCEPT     # Allow HT
 # what the correct replacement host list would be -- remains an open,
 # undecided question; this cleanup does not answer it and no replacement
 # rules are added here.
-iptables -A OUTPUT -p tcp -d anthropic.com --dport 443 -j ACCEPT || true           # Allow HTTPS to anthropic.com
+#
+# anthropic.com and api.anthropic.com are allow-listed by CIDR
+# (160.79.104.0/23), the same rule shape as GitHub above, for an
+# independent reason: Anthropic's own published documentation
+# (https://platform.claude.com/docs/en/api/ip-addresses) lists this range
+# under "Inbound IP addresses" and states "these addresses will not change
+# without notice" -- a stable, dedicated range confirmed via ARIN whois
+# (`whois 160.79.104.10`) as a direct allocation to Anthropic, PBC (NetName
+# AP-2440), not a shared CDN/hosting range. A single CIDR rule here covers
+# both anthropic.com and api.anthropic.com (both currently resolve inside
+# this /23) without a second per-hostname resolution step, so reachability
+# no longer depends on which specific IP either hostname happens to resolve
+# to at container-init time. No `|| true` needed: a literal CIDR, unlike a
+# hostname lookup, never fails to parse.
+iptables -A OUTPUT -p tcp -d 160.79.104.0/23 --dport 443 -j ACCEPT    # Allow HTTPS to anthropic.com/api.anthropic.com
 
 # 3. Loopback -- required for any process talking to itself/other local
 # services over lo. This blanket loopback ACCEPT already covers the claude-mem

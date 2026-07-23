@@ -277,9 +277,14 @@ explicit `ACCEPT` entries — loopback, the configured DNS resolvers, GitHub
 (matched by its stable, long-published CIDR rather than a single resolved IP,
 since GitHub sits behind heavily weighted DNS round-robin and a one-shot
 hostname resolution would allow-list only whichever backend happened to
-answer first), Anthropic, the `docker` capability's socket-proxy sidecar when
-active, and `network.allow`/marketplace hosts — then ends with a logged
-catch-all `DROP` on `OUTPUT`. A mirrored `ip6tables` policy (loopback plus a
+answer first), Anthropic (also matched by CIDR, `160.79.104.0/23`, for an
+independent reason: Anthropic's own published documentation states this
+range "will not change without notice" and ARIN whois confirms it as a
+direct allocation to Anthropic, PBC — a single rule covers both
+`anthropic.com` and `api.anthropic.com` without depending on which IP either
+hostname happens to resolve to at container-init time), the `docker`
+capability's socket-proxy sidecar when active, and `network.allow`/marketplace
+hosts — then ends with a logged catch-all `DROP` on `OUTPUT`. A mirrored `ip6tables` policy (loopback plus a
 logged catch-all `DROP`, deliberately with no other `ACCEPT` entries — no
 currently allow-listed host is confirmed IPv6-reachable, and this project is
 Docker-Desktop/macOS-focused where IPv6 egress isn't part of the supported
