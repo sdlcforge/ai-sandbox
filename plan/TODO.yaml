@@ -5,7 +5,17 @@ phases:
     - number: 1
       slug: test-isolation-foundation
       title: Test Isolation Foundation
-      tasks: []
+      tasks:
+        - number: 1
+          slug: key-image-tag-to-mirrored-home
+          title: Key Image Tag To Mirrored Home
+          path: phase-01-test-isolation-foundation/001-key-image-tag-to-mirrored-home.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 2
       slug: concurrent-resource-namespacing
       title: Concurrent Resource Namespacing
