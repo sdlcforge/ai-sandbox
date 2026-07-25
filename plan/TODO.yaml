@@ -52,7 +52,7 @@ phases:
           slug: update-architecture-docs
           title: Update Architecture Docs
           path: phase-02-doc-updates/001-update-architecture-docs.md
-          done: false
+          done: true
           tier: sonnet-high
           digest: 'Added a new ''Flow-tools provisioning: the 11-flow-tools-provision stage and its firewall entry'' subsection to docs/architecture.md''s Key design decisions, documenting the new cont-init stage and the new proxy.golang.org firewall allow-list entry. Per phase-1 followup e3Mg, the subsection explicitly frames the proxy.golang.org rule as a deliberate third posture — unconditional like GitHub/Anthropic but serving only one specific optional plugin — rather than an entry indistinguishable from the GitHub/Anthropic tier, and documents the residual sum.golang.org/resolution-failure caveat that entry does not close. Cross-linked from the existing Egress firewall subsection. Added a one-line cross-reference in docs/ai-sandbox-profiles-spec.md''s web-search capability entry, and a new ''Automatic dev-tooling provisioning: the flow plugin'' subsection in README.md''s Plugin support section. make lint passes; no unrelated content was touched.'
           git:
