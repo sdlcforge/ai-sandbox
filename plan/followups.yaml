@@ -525,15 +525,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'make lint''s shellcheck coverage does not actually reach docker/rootfs/etc/cont-init.d/* (new file or any pre-existing sibling): make/15-dynamic-resources.mk''s SDLC_ALL_SHELL_FILES glob is find . -type f -name ''*.sh'', and cont-init.d scripts are extension-less by s6-overlay convention, so none are in make lint''s file set. Pre-existing gap affecting all cont-init.d scripts equally, not introduced by this task. Fix would live in generated Makefile fragments (make/15-dynamic-resources.mk, marked ''do not edit manually — regenerate with gen-make''), out of scope for a same-diff self-fix. Verified the new script''s shellcheck cleanliness directly instead (exit 0). Candidate follow-up: extend the glob to also match extension-less files under docker/rootfs/etc/cont-init.d/.'
-    - title: ShellSpec's -E/--example CLI filter flags app
-      id: NvyJ
-      date: "2026-07-25"
-      tags:
-        - type:ambiguity
-        - plan/phase:flow-tools-provisioning
-        - priority:unspecified
-        - effort:unspecified
-      text: ShellSpec's -E/--example CLI filter flags appear non-functional in this project's ShellSpec 0.28.1/.shellspec setup — every pattern tried (including on an unrelated, pre-existing spec file) returned '0 examples, 0 failures'. Worked around via line-number selectors (shellspec file:line). Pre-existing tooling quirk unrelated to this task's diff; flagging in case it affects other agents' validation workflows or is worth a separate follow-up.
     - title: The live-Docker shellspec test/integration/fl
       id: RUNI
       date: "2026-07-25"
