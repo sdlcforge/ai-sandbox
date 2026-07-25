@@ -219,3 +219,55 @@ those with no interest in flow at all, not merely a missing-plugin skip.
 ## Metadata
 
 architectural_impact: true
+
+## Status
+
+**Outcome:** succeeded
+**Date:** 2026-07-25
+
+Implemented `docker/rootfs/etc/cont-init.d/11-flow-tools-provision` following
+`10-plugin-setup`/`05-install-claude`'s conventions exactly: `#!/command/with-contenv sh`,
+`# shellcheck shell=sh`, `set -u`, no `set -e`, and the `_run()` s6-setuidgid
+helper copied verbatim. The script reads `${HOST_HOME}/.claude/settings.json`
+for every `flow@<marketplace>` key with value `true`, resolves each
+marketplace's `installLocation` (preferring `known_marketplaces.json`,
+falling back to `settings.json`'s `extraKnownMarketplaces`), and — when a
+`scripts/provision-flow-tools.sh` is present at that location — runs it as
+the host-mirrored user via `_run sh -c "cd '<installLocation>' && bash
+scripts/provision-flow-tools.sh"`, exactly as specified. Every fallible
+command is guarded; both exit points in the script are `exit 0`.
+
+**Validation summary:**
+- `shellcheck docker/rootfs/etc/cont-init.d/11-flow-tools-provision` — passed
+  directly (exit 0, no warnings).
+- `make lint` — passed (exit 0), but does **not** actually exercise this file
+  (or any pre-existing `cont-init.d` script): `make/15-dynamic-resources.mk`'s
+  `SDLC_ALL_SHELL_FILES` glob is `find . -type f -name '*.sh'`, and every
+  `cont-init.d` script (including all pre-existing siblings) is
+  extension-less per s6-overlay's stage-naming convention, so none of them
+  are in the file set `make lint`'s shellcheck invocation covers. This is a
+  pre-existing gap unrelated to this task; flagged for the manager rather
+  than fixed here since the Makefile fragments are `@sdlcforge/gen-make`
+  generated ("Do not edit manually").
+- Manual inspection confirmed: no `set -e` anywhere in the file; both exit
+  paths (line ~25 early-exit, and the final unconditional exit at EOF) are
+  `exit 0`; no bare `exit 1`; no unguarded fallible command reaches the
+  script's own exit.
+- Confirmed `docker/Dockerfile.base`'s `RUN chmod +x /etc/cont-init.d/* ...`
+  is a glob (not an explicit file list) — the new file needs no Dockerfile
+  change, and its on-disk mode (`644`, non-executable) matches the existing
+  sibling scripts (`05-install-claude`, `10-plugin-setup`), which rely on
+  that same build-time chmod.
+- Confirmed filename ordering: `11-flow-tools-provision` sorts after
+  `10-plugin-setup` lexicographically.
+- Full end-to-end behavioral validation is out of scope for this task per
+  the task doc (deferred to task 002's integration test); no manual smoke
+  run was performed (requires a host with `flow` plugin enabled and a live
+  container boot, not exercised here).
+
+**Assumptions applied:** `jq` and `bash` are present in the image (confirmed
+via `README.md`'s Tools list and `docker/Dockerfile.base`'s package
+install); `make` is also confirmed present in `docker/Dockerfile.base`
+(explicit `make \` package line), so either invocation form was viable —
+the direct `bash scripts/provision-flow-tools.sh` form was used per the task
+doc's stated preference.
