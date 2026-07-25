@@ -34,3 +34,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 3
+          slug: roll-out-naming-to-capability-and-proxy-specs
+          title: Roll Out Naming to Capability and Proxy Specs
+          path: phase-03-spec-rollout-and-followup-closure/003-roll-out-naming-to-capability-and-proxy-specs.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
