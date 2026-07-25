@@ -60,6 +60,16 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 2
+          slug: scope-docker-proxy-sidecar-name
+          title: Scope Docker-Proxy Sidecar Container Name Per Instance
+          path: phase-02-concurrent-resource-namespacing/002-scope-docker-proxy-sidecar-name.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 3
       slug: spec-rollout-and-followup-closure
       title: Spec Rollout and Followup Closure
