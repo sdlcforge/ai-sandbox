@@ -30,7 +30,7 @@ phases:
             branch: phase-01-task-02-add-flow-tools-provisioning-in
             commit:
                 - 026dfbd
-            merge: null
+            merge: b316ee58afd9d79efb2bc30616ee66042d7b138b
         - number: 3
           slug: add-proxy-golang-org-firewall-allow-list
           title: Add proxy.golang.org to Firewall Allow-List
