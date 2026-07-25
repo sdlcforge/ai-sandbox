@@ -77,6 +77,50 @@ iptables -A OUTPUT -p tcp -d 140.82.112.0/20 --dport 80 -j ACCEPT     # Allow HT
 # hostname lookup, never fails to parse.
 iptables -A OUTPUT -p tcp -d 160.79.104.0/23 --dport 443 -j ACCEPT    # Allow HTTPS to anthropic.com/api.anthropic.com
 
+# 2.5. proxy.golang.org (Go module proxy)
+#
+# Unlike github.com/anthropic.com above, this entry is resolved per-boot via
+# `getent ahostsv4` rather than hardcoded as a CIDR: Google does not publish
+# a narrow, dedicated, stable CIDR for proxy.golang.org specifically the way
+# GitHub/Anthropic do for their own endpoints -- Google's own published
+# network ranges (e.g. Google Cloud's netblocks) are broad, shared-service
+# ranges spanning far more than this one host, and hardcoding one of those on
+# a guess would be exactly the CIDR-breadth risk class flagged by open
+# followup eDtU. A single-hostname per-boot resolution is an accepted
+# tradeoff here (unlike github.com, which needed the CIDR specifically
+# because a single-IP DNS snapshot was empirically unreliable against its
+# heavily-weighted round-robin pool -- that same failure mode has not been
+# established for proxy.golang.org).
+#
+# `getent ahostsv4`, not `getent hosts`: confirmed empirically (same finding
+# as the host-access capability block further down in this file) that this
+# image's `getent hosts proxy.golang.org` returns only an IPv6 address, even
+# though the host also has an IPv4 (A) record -- `getent ahostsv4` returns
+# the IPv4 address this IPv4-only firewall script (`iptables`, not
+# `ip6tables`) actually needs.
+#
+# Unconditional, not capability-gated: this host is a fixed part of the
+# platform's own default provisioning path (the `11-flow-tools-provision`
+# cont-init.d stage, which runs whenever the `flow` plugin is enabled, not
+# behind any capability flag), not a per-user/per-profile opt-in -- so its
+# allow-list entry does not require one either. That stage's `make
+# build.mcp` -> `go build` dependency resolution needs this reachable on a
+# cold Go module cache (see plan/overview.md's investigation finding 4).
+#
+# `|| true` on both the resolution and the resulting iptables call: under
+# this file's `set -euo pipefail`, an unguarded `getent` failure would be the
+# pipeline's only non-zero stage and would abort the whole script (same
+# hazard the host-access/--allow-egress blocks below document). A resolution
+# failure here must not abort container startup -- it just means finding 4's
+# original warn-and-continue caveat (the `web-search` capability opt-in)
+# still applies for that boot.
+_proxy_golang_org_ip="$(getent ahostsv4 proxy.golang.org 2>/dev/null | awk '{print $1}' | head -n1 || true)"
+if [ -n "${_proxy_golang_org_ip}" ]; then
+    iptables -A OUTPUT -p tcp -d "${_proxy_golang_org_ip}" --dport 443 -j ACCEPT || true   # Allow HTTPS to proxy.golang.org
+else
+    echo "init-firewall.sh: proxy.golang.org did not resolve; skipping"
+fi
+
 # 3. Loopback -- required for any process talking to itself/other local
 # services over lo. This blanket loopback ACCEPT already covers the claude-mem
 # MCP server on 127.0.0.1:37777 (an earlier revision had a separate rule for

@@ -256,6 +256,23 @@ Describe 'Container internals' integration
       The status should be success
     End
 
+    It 'still allows egress to proxy.golang.org (phase-01 task 003)'
+      # Regression test for phase-01 task 003: docker/init-firewall.sh
+      # resolves proxy.golang.org via `getent ahostsv4` on every boot
+      # (unconditionally, not capability-gated) and allow-lists the
+      # resolved IPv4 address on port 443, so a cold Go module cache no
+      # longer needs the `web-search` capability opt-in to satisfy the
+      # `11-flow-tools-provision` stage's `make build.mcp` -> `go build`
+      # dependency resolution (see plan/overview.md's investigation
+      # finding 4). An unauthenticated GET to the root path returns 200 (a
+      # real HTTP response proving reachability, not a connection failure),
+      # confirmed empirically outside the container during this task's
+      # implementation.
+      When call ./bin/ai-sandbox.sh --quiet user-exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://proxy.golang.org"
+      The output should include '200'
+      The status should be success
+    End
+
     It 'applies an IPv6 default-deny policy (security-003)'
       # Regression test for security-003: the IPv4 default-deny above says
       # nothing about ip6tables, which ships alongside iptables
