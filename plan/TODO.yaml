@@ -44,3 +44,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 4
+          slug: serialize-anonymous-instance-lifecycle-specs
+          title: Serialize Anonymous-Instance Lifecycle Specs
+          path: phase-03-spec-rollout-and-followup-closure/004-serialize-anonymous-instance-lifecycle-specs.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
