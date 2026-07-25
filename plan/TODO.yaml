@@ -24,3 +24,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 2
+          slug: roll-out-naming-to-network-and-egress-specs
+          title: Roll Out Naming to Network and Egress Specs
+          path: phase-03-spec-rollout-and-followup-closure/002-roll-out-naming-to-network-and-egress-specs.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
