@@ -70,6 +70,16 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 3
+          slug: fix-do-create-error-swallowing
+          title: Fix do_create Error Swallowing on Provisioning Failure
+          path: phase-02-concurrent-resource-namespacing/003-fix-do-create-error-swallowing.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 3
       slug: spec-rollout-and-followup-closure
       title: Spec Rollout and Followup Closure
