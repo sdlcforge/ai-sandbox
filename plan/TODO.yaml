@@ -15,7 +15,8 @@ phases:
           tier: sonnet-high
           git:
             branch: phase-01-task-01-add-flow-tools-cont-init-scrip
-            commit: []
+            commit:
+                - 5940f30
             merge: null
         - number: 2
           slug: add-flow-tools-provisioning-integration-test
