@@ -35,6 +35,7 @@ phases:
           path: phase-01-flow-tools-provisioning/003-add-proxy-golang-org-firewall-allow-list.md
           done: false
           tier: sonnet-med
+          digest: Added a dedicated, always-on '2.5. proxy.golang.org (Go module proxy)' allow-list block to docker/init-firewall.sh between the GitHub/Anthropic CIDR block and the loopback block. Resolves proxy.golang.org via getent ahostsv4 (not getent hosts, IPv6-only on this image) on every boot, unconditionally, allow-listing the resolved IPv4 on tcp/443 only, with || true guards on both the resolution and iptables call so failure can never abort the script under set -euo pipefail; on failure prints a warning matching --allow-egress wording, adds no new marker file per Requirement 6. Extended test/integration/container_spec.sh with a reachability regression test (HTTP 200, empirically confirmed) after the api.anthropic.com example. All targeted validation passed; full-suite run surfaced only pre-existing unrelated sandbox-volumes failures.
           git:
             branch: phase-01-task-03-add-proxy-golang-org-firewall
             commit:
