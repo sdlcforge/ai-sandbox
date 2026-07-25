@@ -242,7 +242,7 @@ Capabilities are named features that extend the base image. They are declared in
 
 **What it enables:** Egress to any public (non-private) IPv4 destination on port 443. RFC 1918 private ranges, loopback, link-local, CGNAT, multicast, and other reserved ranges are excluded via dedicated `iptables` `RETURN` rules ahead of the `ACCEPT`, so this capability does not also grant LAN or host access.
 
-**Absence:** When `web-search` is not in `capabilities`, egress remains restricted to the default allow-list (GitHub, Anthropic, plus any other active capability/`network.allow`/`--allow-egress` entries).
+**Absence:** When `web-search` is not in `capabilities`, egress remains restricted to the default allow-list (GitHub, Anthropic, plus any other active capability/`network.allow`/`--allow-egress` entries). This is also the general-purpose fallback for any Go-toolchain host the always-on `proxy.golang.org` firewall entry doesn't cover (e.g. `sum.golang.org`) or for a boot where `proxy.golang.org` itself fails to resolve — see [`docs/architecture.md`'s "Flow-tools provisioning" section](architecture.md#flow-tools-provisioning-the-11-flow-tools-provision-stage-and-its-firewall-entry).
 
 **Dockerfile fragment:** `docker/capabilities/web-search.dockerfile` (no-op)
 

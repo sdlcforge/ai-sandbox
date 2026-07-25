@@ -1,0 +1,69 @@
+#!/command/with-contenv sh
+# shellcheck shell=sh
+# 11-flow-tools-provision: When a `flow@<marketplace>` Claude Code plugin is
+# enabled for this container instance -- via host-mirrored settings.json
+# (mirror mode) or via this invocation's own CLI/profile flags, both of
+# which have already landed in settings.json by the time this stage runs --
+# locate that marketplace's installLocation and run its bundled
+# scripts/provision-flow-tools.sh so flow-claude lands on PATH and the host
+# flow-mcp binary is built/verified, without any manual step. Runs after
+# 10-plugin-setup, whose own marketplace/plugin registration populates the
+# very settings.json this stage reads.
+# Idempotent and non-fatal -- warns on errors but never blocks container
+# startup (provision-flow-tools.sh documents its own idempotency; see its
+# header comment).
+set -u
+
+SETTINGS="${HOST_HOME}/.claude/settings.json"
+
+_flow_plugins=$(jq -r '.enabledPlugins // {} | to_entries[] | select(.value == true) | .key' \
+    "${SETTINGS}" 2>/dev/null | grep -E '^flow@')
+
+if [ -z "${_flow_plugins}" ]; then
+    # No flow@<marketplace> plugin enabled for this instance -- the common
+    # case; stay silent, matching 10-plugin-setup's own early exit.
+    exit 0
+fi
+
+# Run provisioning as the host-mirrored user so bun link's global-link
+# registration and any build artifacts land with correct ownership in the
+# bind-mounted checkout -- same helper as 10-plugin-setup, copied verbatim.
+_run() { /command/s6-setuidgid "${HOST_USER}" env HOME="${HOST_HOME}" "$@"; }
+
+KNOWN_MARKETPLACES="${HOST_HOME}/.claude/plugins/known_marketplaces.json"
+
+# A single instance's mirrored ~/.claude state can plausibly have flow
+# enabled from more than one marketplace; process each match independently.
+while IFS= read -r _key; do
+    [ -z "${_key}" ] && continue
+    _mp="${_key#*@}"
+
+    # Prefer known_marketplaces.json's installLocation; fall back to
+    # settings.json's extraKnownMarketplaces for older Claude Code versions.
+    # Never use installed_plugins.json's installPath -- that is the
+    # per-plugin cache copy, which lacks the repo-root Makefile/scripts/.
+    _install_loc=$(jq -r --arg mp "${_mp}" '.[$mp].installLocation // empty' \
+        "${KNOWN_MARKETPLACES}" 2>/dev/null)
+    if [ -z "${_install_loc}" ]; then
+        _install_loc=$(jq -r --arg mp "${_mp}" '.extraKnownMarketplaces[$mp].source.path // empty' \
+            "${SETTINGS}" 2>/dev/null)
+    fi
+
+    if [ -z "${_install_loc}" ] || [ ! -d "${_install_loc}" ] \
+        || [ ! -f "${_install_loc}/scripts/provision-flow-tools.sh" ]; then
+        printf '[11-flow-tools-provision] warn: cannot locate provision-flow-tools.sh for marketplace %s (resolved path: %s)\n' \
+            "${_mp}" "${_install_loc:-<empty>}" >&2
+        continue
+    fi
+
+    printf '[11-flow-tools-provision] provisioning flow tools from %s (marketplace: %s)\n' \
+        "${_install_loc}" "${_mp}"
+    # shellcheck disable=SC2016 # $1 must be expanded by the inner sh -c, not the host shell
+    _run sh -c 'cd "$1" && bash scripts/provision-flow-tools.sh' _ "${_install_loc}" 2>&1 \
+        || printf '[11-flow-tools-provision] warn: provisioning failed for marketplace %s\n' \
+            "${_mp}" >&2
+done <<EOF
+${_flow_plugins}
+EOF
+
+exit 0

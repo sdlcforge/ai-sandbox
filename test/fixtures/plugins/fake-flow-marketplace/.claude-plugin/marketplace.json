@@ -1,0 +1,14 @@
+{
+  "name": "fake-flow-marketplace",
+  "owner": {
+    "name": "ai-sandbox test fixtures"
+  },
+  "plugins": [
+    {
+      "name": "flow",
+      "description": "Test double marketplace exercising 11-flow-tools-provision end to end",
+      "version": "0.0.1",
+      "source": "./plugins/flow"
+    }
+  ]
+}
