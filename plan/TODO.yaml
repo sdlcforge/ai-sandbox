@@ -26,6 +26,16 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 3
+          slug: make-test-check-mount-aware
+          title: Make Test Check Mount Aware
+          path: phase-01-test-isolation-foundation/003-make-test-check-mount-aware.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 2
       slug: concurrent-resource-namespacing
       title: Concurrent Resource Namespacing
