@@ -534,3 +534,12 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: ShellSpec's -E/--example CLI filter flags appear non-functional in this project's ShellSpec 0.28.1/.shellspec setup — every pattern tried (including on an unrelated, pre-existing spec file) returned '0 examples, 0 failures'. Worked around via line-number selectors (shellspec file:line). Pre-existing tooling quirk unrelated to this task's diff; flagging in case it affects other agents' validation workflows or is worth a separate follow-up.
+    - title: The full-suite container_spec.sh run surfaced
+      id: TCXT
+      date: "2026-07-25"
+      tags:
+        - type:ambiguity
+        - plan/phase:flow-tools-provisioning
+        - priority:unspecified
+        - effort:unspecified
+      text: The full-suite container_spec.sh run surfaced 2 pre-existing, out-of-scope failures in the sandbox-volumes Describe block ('reports clean status on an untouched overlay', 'shows a diff for the drifted path') caused by this worktree's/host's real ~/.config drift, not by anything this task touched. This matches already-tracked followup Jis0 ('sandbox-volumes tests fail on ~/.config drift') — not a new gap.
