@@ -59,4 +59,4 @@ phases:
             branch: phase-02-task-01-update-architecture-docs
             commit:
                 - 2e0c76b
-            merge: null
+            merge: 9eb92c332c838dd766846b17acadf40ec431a65c
