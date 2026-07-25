@@ -10,3 +10,7 @@ phases:
       slug: concurrent-resource-namespacing
       title: Concurrent Resource Namespacing
       tasks: []
+    - number: 3
+      slug: spec-rollout-and-followup-closure
+      title: Spec Rollout and Followup Closure
+      tasks: []
