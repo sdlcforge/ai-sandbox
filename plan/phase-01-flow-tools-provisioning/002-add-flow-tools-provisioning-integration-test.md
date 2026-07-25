@@ -131,3 +131,58 @@ failed run doesn't leak containers into subsequent spec runs.
   precedent, useful for the non-fatal-on-failure case.
 - `test/fixtures/plugins/hello-world-marketplace/` — the fixture directory
   shape to mirror.
+
+## Status
+
+Implementation outcome: **succeeded** (implementation complete; the live
+`shellspec` boot-based checks could not be executed in this run's environment
+— see below). Date: 2026-07-25.
+
+- Added `test/fixtures/plugins/fake-flow-marketplace/` (marketplace.json +
+  `plugins/flow/.claude-plugin/plugin.json` + executable
+  `scripts/provision-flow-tools.sh`, exact test-double text per this doc's
+  Requirements).
+- Added a second fixture, `test/fixtures/plugins/fake-flow-marketplace-failing/`
+  (same shape, `scripts/provision-flow-tools.sh` unconditionally `exit 1`),
+  to exercise the non-fatal-on-failure case — Requirements section 2
+  explicitly sanctions "a fixture variant (or a second fixture)"; a second
+  fixture was chosen over a fixture flag/variant mechanism because this
+  project's existing fixtures (`hello-world-marketplace`) have no precedent
+  for a single fixture behaving two different ways, and a second fixture
+  keeps each fixture's `scripts/provision-flow-tools.sh` a fixed, readable
+  file rather than parameterized at test time.
+- Added `test/integration/flow_tools_provision_spec.sh` with three nested
+  `Describe` blocks, each with its own named instance
+  (`flowtoolstest`/`flowtoolsabsent`/`flowtoolsfail`) and scoped
+  `BeforeAll`/`AfterAll` create/delete pair, covering all four named cases
+  (enabled, idempotent re-run via `stop`+`start`, absent under `--mode
+  static`, and non-fatal-on-failure via a bounded poll on the container's own
+  boot log for `legacy-services successfully started`, mirroring
+  `container_boot_spec.sh`'s `wait_for_full_boot`).
+- Renamed the three per-scenario `create_instance`/`delete_instance` helper
+  pairs to instance-scoped names (`create_flowtoolstest_instance`, etc.)
+  after `make lint` flagged the reused names with SC2329: because Describe
+  blocks are not real bash scopes, three same-named function definitions
+  shadow each other at the flat-bash level shellcheck analyzes, so the
+  earlier two would be genuinely dead code — this is a same-diff self-fix
+  within the file the task itself required.
+
+Validation:
+- `make lint` — passed (see `validation_results`).
+- `git ls-files -s` on both fixtures' `scripts/provision-flow-tools.sh` —
+  both show mode `100755`.
+- `npx shellspec --syntax-check` and `npx shellspec --dry-run` on the new
+  spec file — both passed; dry-run reports exactly the expected 5 examples.
+- `shellspec test/integration/flow_tools_provision_spec.sh` run after
+  `./bin/ai-sandbox.sh detail --test-check` reports clean — **not run**.
+  `detail --test-check` fails in this run's environment because this task
+  agent is itself executing as a nested Flow dispatch alongside
+  multiple sibling `claude --agent flow-manager` sessions and
+  `flow-mcp`/`claude-mem` worker processes on the same host — a genuine,
+  environmental host-side `claude`/plugin-worker conflict per the project's
+  own preflight gate (`src/plugin-conflicts.sh`), not a defect in this
+  task's implementation. Per the dispatching skill's explicit guidance for
+  this scenario, this was not bypassed (e.g. via
+  `AI_SANDBOX_SKIP_PLUGIN_CHECK=1`); the live-boot checks remain unverified
+  by this run and are flagged for the manager to re-run in a clean
+  environment (e.g. CI, or a host with no other live Flow sessions).
