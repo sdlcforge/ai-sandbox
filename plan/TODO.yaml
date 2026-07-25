@@ -36,6 +36,16 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 4
+          slug: validate-staged-home-test-run
+          title: Validate Staged Home Test Run
+          path: phase-01-test-isolation-foundation/004-validate-staged-home-test-run.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 2
       slug: concurrent-resource-namespacing
       title: Concurrent Resource Namespacing
