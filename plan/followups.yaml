@@ -525,12 +525,3 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'The live-Docker shellspec test/integration/flow_tools_provision_spec.sh run (all four scenarios: enabled marker-write, idempotent re-run to 2 lines, absent-case marker absence under --mode static, and non-fatal-on-failure boot-success) has not been executed against real containers in this session and needs to be run in an environment where ./bin/ai-sandbox.sh detail --test-check reports clean (e.g. CI, or a host with no other concurrently-running Flow/claude sessions) before this task can be considered fully validated end-to-end.'
-    - title: proxy.golang.org DNS keeps only 1st IP
-      id: bmRd
-      date: "2026-07-25"
-      tags:
-        - type:enhancement
-        - plan/phase:flow-tools-provisioning
-        - priority:unspecified
-        - effort:unspecified
-      text: '[phase-review, phase-01-flow-tools-provisioning, security-lens note] docker/init-firewall.sh''s new proxy.golang.org block keeps only the first line of `getent ahostsv4 proxy.golang.org`''s output (`head -n1`), unlike the --allow-egress block a few sections down which resolves and allow-lists every distinct IP via `sort -u`. proxy.golang.org sits behind Google''s infrastructure and could plausibly exhibit the same round-robin/unequal-weighting behavior the file''s own GitHub comment documents as empirically unreliable (15-83% failure rates) for a single-IP snapshot. Reliability/availability concern only (fail-closed, not fail-open, so not a security weakening). Candidate follow-up: resolve and allow-list every distinct A record the same way the --allow-egress block does.'
