@@ -6,3 +6,7 @@ phases:
       slug: test-isolation-foundation
       title: Test Isolation Foundation
       tasks: []
+    - number: 2
+      slug: concurrent-resource-namespacing
+      title: Concurrent Resource Namespacing
+      tasks: []
