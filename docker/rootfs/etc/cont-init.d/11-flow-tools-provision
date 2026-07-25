@@ -58,7 +58,8 @@ while IFS= read -r _key; do
 
     printf '[11-flow-tools-provision] provisioning flow tools from %s (marketplace: %s)\n' \
         "${_install_loc}" "${_mp}"
-    _run sh -c "cd '${_install_loc}' && bash scripts/provision-flow-tools.sh" 2>&1 \
+    # shellcheck disable=SC2016 # $1 must be expanded by the inner sh -c, not the host shell
+    _run sh -c 'cd "$1" && bash scripts/provision-flow-tools.sh' _ "${_install_loc}" 2>&1 \
         || printf '[11-flow-tools-provision] warn: provisioning failed for marketplace %s\n' \
             "${_mp}" >&2
 done <<EOF
