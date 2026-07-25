@@ -96,3 +96,106 @@ rewritten accordingly — do not document an absence that no longer exists.
 - `make lint` still passes (Markdown files are not shellcheck targets, but
   confirm no accidental shell-script edits slipped in alongside the doc
   changes).
+
+## Status
+
+**Outcome:** succeeded
+**Date:** 2026-07-25
+
+Added a new "Flow-tools provisioning: the `11-flow-tools-provision` stage
+and its firewall entry" subsection to `docs/architecture.md`'s "Key design
+decisions", placed between the existing "Capability-driven dynamic firewall
+rules" and "Caller-pinned host reachability: `--add-host`" subsections (i.e.
+directly adjacent to the "Egress firewall"/"Capability-driven dynamic
+firewall rules" cluster the task named). It covers: what the new
+`11-flow-tools-provision` cont-init stage does and why it reads
+`~/.claude/settings.json`/`known_marketplaces.json` directly rather than
+gating on `AI_SANDBOX_PLUGINS`/`AI_SANDBOX_MARKETPLACES` (mode-agnostic
+rationale per `plan/overview.md` findings 1-2); why it must run strictly
+after `10-plugin-setup`; the hard non-fatal constraint imposed by
+`S6_BEHAVIOUR_IF_STAGE2_FAILS=2` (finding 5) and how the stage satisfies it;
+and the new `proxy.golang.org` firewall allow-list entry (what it covers,
+why `getent ahostsv4`-resolved per-boot rather than a hardcoded CIDR, and
+that it is always-on rather than capability-gated). Per phase-1
+phase-review followup `e3Mg`, the subsection explicitly frames the
+`proxy.golang.org` entry as a deliberate **third posture** in the firewall's
+design — unconditional like the GitHub/Anthropic baseline-operation rules,
+but (unlike those) serving only one specific optional plugin rather than
+ai-sandbox's own baseline operation — rather than describing it as
+indistinguishable from the GitHub/Anthropic tier. It also documents the
+residual caveat this entry does not close (`sum.golang.org` and any other
+Go-toolchain host remain unaddressed per task 3's Requirement 8; a
+`proxy.golang.org` resolution failure at a given boot still falls back to
+the pre-existing non-fatal warn-and-continue behavior; `web-search` remains
+the general-purpose opt-in path for either gap). Added a forward
+cross-reference to the new subsection from the existing "Egress firewall"
+subsection's "Rule shape" paragraph (the enumeration of default `ACCEPT`
+entries), since that read more naturally than linking from
+"Capability-driven dynamic firewall rules" — the new entry is unconditional,
+not capability-gated, so it belongs in the same enumeration as the
+GitHub/Anthropic entries, with the cross-reference calling out its distinct
+posture inline.
+
+`docs/ai-sandbox-profiles-spec.md`'s `## Capabilities reference` `web-search`
+entry gained a one-line cross-reference (appended to its existing
+"Absence:" sentence) noting that `web-search` is also the general-purpose
+fallback for `sum.golang.org`/any other Go-toolchain host the dedicated
+`proxy.golang.org` entry doesn't cover, or for a boot where
+`proxy.golang.org` itself fails to resolve — judged to read naturally in
+that spot rather than being off-topic clutter, since a reader of the
+`web-search` entry has no other reason to know it's relevant to flow-tools
+provisioning.
+
+`README.md`'s "Plugin support" section gained a new "Automatic dev-tooling
+provisioning: the `flow` plugin" subsection, inserted between the existing
+"Declaring additional mounts" and "Config isolation" subsections (a new
+subsection rather than a bullet under an
+existing one, since automatic script execution is a distinct mechanism from
+the mount-discovery bullets both neighboring subsections describe) — it
+states that the `flow` plugin gets `flow-claude` on `PATH` and the host
+`flow-mcp` binary provisioned automatically at container start when
+enabled, and links to `docs/architecture.md`'s new subsection for the
+mechanism.
+
+**Validation summary:**
+- `docs/architecture.md` contains the new subsection: confirmed present,
+  covering the stage, its ordering rationale, its non-fatal constraint, the
+  `proxy.golang.org` allow-list entry, and the residual caveat — passed.
+- `docs/ai-sandbox-profiles-spec.md` reviewed and updated with the one-line
+  cross-reference described above (judged to read naturally, not off-topic
+  clutter) — passed.
+- `README.md`'s "Plugin support" section mentions the new automatic
+  flow-tools provisioning behavior and links to `docs/architecture.md` —
+  passed.
+- No unrelated content in any of the three files was altered: confirmed via
+  `git diff --stat` (only `README.md`, `docs/ai-sandbox-profiles-spec.md`,
+  `docs/architecture.md` touched) and a manual read of each diff — passed.
+- `make lint` — passed (exit 0, `qa/shell-lint.txt` shows no shellcheck
+  findings); confirmed no shell-script files appear in the diff (`git status
+  --porcelain` shows only the three `.md` files plus this task doc).
+
+**Assumptions applied:** none beyond what the task doc itself specified;
+this task's own `## Requirements` fully determined scope and content.
+
+**Decisions made:**
+- New architecture.md subsection placed directly after "Capability-driven
+  dynamic firewall rules" and before "Caller-pinned host reachability:
+  `--add-host`" — the task's placement instruction named a cluster of three
+  existing subsections ("Egress firewall" / "Capability-driven dynamic
+  firewall rules" / "Config persistence and restore") without specifying an
+  exact slot; this position keeps the new firewall-adjacent content
+  physically next to the two firewall subsections it most directly extends,
+  rather than the more distant "Config persistence and restore".
+- Cross-link from "Egress firewall" placed inline in the "Rule shape"
+  paragraph's `ACCEPT`-entry enumeration (alongside the GitHub/Anthropic
+  entries it's now unconditionally grouped with), rather than as a separate
+  new paragraph, to keep the enumeration itself as the single source of
+  truth for "what's always-on" while still surfacing the new subsection's
+  distinct-posture framing inline.
+- README.md's flow-tools note was authored as a new subsection rather than
+  a bullet under "Auto-detected locations", since that existing subsection's
+  bullets describe passive mount discovery, not active script execution —
+  folding it in as a bullet there would have misrepresented the mechanism.
+
+**Files touched:** `docs/architecture.md`, `docs/ai-sandbox-profiles-spec.md`,
+`README.md`, `plan/phase-02-doc-updates/001-update-architecture-docs.md`.

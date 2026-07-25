@@ -125,6 +125,18 @@ $HOME/.custom-state:/opt/custom-state
 `$HOME` and other environment variables in the file are expanded by the
 pre-flight script.
 
+### Automatic dev-tooling provisioning: the `flow` plugin
+
+Most plugins only need a mount (above). The `flow` plugin (`sdlcforge/flow`)
+is a partial exception: when it's enabled for a container instance, a
+`cont-init.d` stage automatically runs the plugin's own
+`provision-flow-tools.sh` at container start, so `flow-claude` lands on
+`PATH` and the host `flow-mcp` binary is built/verified — no manual `make
+link` step needed inside the sandbox. See
+[`docs/architecture.md`'s "Flow-tools provisioning" section](docs/architecture.md#flow-tools-provisioning-the-11-flow-tools-provision-stage-and-its-firewall-entry)
+for the mechanism, including the accompanying `proxy.golang.org` firewall
+allow-list entry this provisioning step depends on.
+
 ### Config isolation
 
 By default, `~/.config` is mounted **copy-on-write**: the container sees the

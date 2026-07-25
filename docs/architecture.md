@@ -282,7 +282,14 @@ independent reason: Anthropic's own published documentation states this
 range "will not change without notice" and ARIN whois confirms it as a
 direct allocation to Anthropic, PBC — a single rule covers both
 `anthropic.com` and `api.anthropic.com` without depending on which IP either
-hostname happens to resolve to at container-init time), the `docker`
+hostname happens to resolve to at container-init time), a per-boot
+`getent`-resolved `proxy.golang.org` entry serving the optional `flow`
+plugin's tooling (unconditional like the GitHub/Anthropic entries above, but
+scoped to one specific optional consumer rather than the tool's own baseline
+operation — a deliberately distinct third posture, see [Flow-tools
+provisioning: the `11-flow-tools-provision` stage and its firewall
+entry](#flow-tools-provisioning-the-11-flow-tools-provision-stage-and-its-firewall-entry)
+below), the `docker`
 capability's socket-proxy sidecar when active, and `network.allow`/marketplace
 hosts — then ends with a logged catch-all `DROP` on `OUTPUT`. A mirrored `ip6tables` policy (loopback plus a
 logged catch-all `DROP`, deliberately with no other `ACCEPT` entries — no
@@ -383,6 +390,115 @@ hostname rules, not a new limitation this layer introduces — but it also
 isn't solved here: a DNS answer that changes after container-init (including
 a hostile DNS-rebinding attempt) leaves the allow-listed IP stale until the
 container is recreated. Flagged as a follow-up rather than addressed in V1.
+
+### Flow-tools provisioning: the `11-flow-tools-provision` stage and its firewall entry
+
+Two related, but independently-landed, pieces of provisioning support
+ai-sandbox's optional integration with the `flow` Claude Code plugin
+(`sdlcforge/flow`): a new `cont-init.d` stage that runs the plugin's own
+dev-tooling provisioning script, and a new firewall allow-list entry that
+keeps that provisioning working against a cold Go module cache.
+
+**The `11-flow-tools-provision` stage.**
+`docker/rootfs/etc/cont-init.d/11-flow-tools-provision` runs the `flow`
+plugin's bundled `scripts/provision-flow-tools.sh` (`bun link` + `make
+build.mcp`) so `flow-claude` lands on `PATH` and the host `flow-mcp` binary
+gets built/verified, without any manual step, whenever a `flow@<marketplace>`
+plugin is enabled for the container instance. It reads
+`${HOST_HOME}/.claude/settings.json`'s `enabledPlugins` map directly for
+every `flow@<marketplace>` key set to `true`, looping over every match rather
+than assuming exactly one (a single mirrored `~/.claude` can plausibly have
+`flow` enabled from more than one marketplace at once).
+
+**Why `settings.json`, not `AI_SANDBOX_PLUGINS`/`AI_SANDBOX_MARKETPLACES`.**
+Those two env vars capture only *this invocation's* incremental CLI/profile
+plugin request. In the default `mirror` mode, a plugin already enabled on the
+host — via any mechanism, not necessarily one this invocation's own CLI ever
+passed — is already live inside the container the instant `~/.claude` is
+bind-mounted; gating on the env vars would silently never fire for that
+common case. Reading `settings.json` directly is also mode-agnostic for
+free: in `static` mode there is no host mirroring, but the pre-existing
+`10-plugin-setup` stage's own `claude plugins marketplace add`/`install`
+calls populate this same, container-local `settings.json` before this stage
+runs — no per-mode branching is needed anywhere in the script.
+
+**Why it must run after `10-plugin-setup`.** Numbered `11-`, this stage runs
+strictly after `10-plugin-setup` in s6's lexicographic `cont-init.d`
+ordering — a hard dependency, since it is `10-plugin-setup`'s own
+marketplace/plugin registration that populates the `settings.json`/
+`known_marketplaces.json` state this stage reads, in both mirror mode (the
+state's own bind-mount arrival) and static mode (`10-plugin-setup`'s
+in-container registration). For each matched `flow@<marketplace>` key, the
+stage resolves `<marketplace>`'s `installLocation` — preferring
+`known_marketplaces.json`, falling back to `settings.json`'s
+`extraKnownMarketplaces` — and never the per-plugin cache path recorded in
+`installed_plugins.json`'s `installPath` (which holds only the
+`plugins/flow/` subtree, not the repo-root `Makefile`/`scripts/` the
+provisioning script needs).
+
+**Non-fatal by hard constraint, not convention.** `docker/Dockerfile.base`
+bakes in `ENV S6_BEHAVIOUR_IF_STAGE2_FAILS=2` — the same setting that makes
+the egress-firewall handshake fail closed (see [Egress
+firewall](#egress-firewall-default-deny-enforced-by-a-privilege-isolated-sidecar)
+above) — which also means *any* `cont-init.d` script exiting non-zero halts
+the entire container boot, for every user, not just one hitting a flow-tools
+failure. `11-flow-tools-provision` therefore carries no `set -e`, guards
+every fallible command (each `jq` lookup, the provisioning invocation itself)
+behind a warn-to-stderr-and-continue idiom, and reaches an unconditional
+`exit 0` from every branch — a missing/unenabled plugin, an unresolvable
+`installLocation`, or a failing `provision-flow-tools.sh` run are all equally
+non-fatal to boot.
+
+**The `proxy.golang.org` firewall allow-list entry.**
+`docker/init-firewall.sh` gained a new, always-on rule (section "2.5")
+allow-listing `proxy.golang.org` on port 443, resolved via `getent ahostsv4`
+at every container boot rather than via a hardcoded CIDR: unlike GitHub
+(`140.82.112.0/20`) and Anthropic (`160.79.104.0/23`), Google publishes no
+narrow, dedicated, stable CIDR specifically for `proxy.golang.org` — its own
+published ranges are broad, shared-service Google Cloud netblocks spanning
+far more than this one host, and hardcoding one of those on a guess would be
+exactly the CIDR-breadth risk flagged by open followup `eDtU`. This entry
+exists to satisfy `11-flow-tools-provision`'s `make build.mcp` → `go build`
+step, whose cold-Go-module-cache dependency resolution reaches
+`golang.org/x/text`, `gopkg.in`, `cloud.google.com`, and other hosts beyond
+the default GitHub+Anthropic allow-list.
+
+**Why unconditional, not capability-gated — a deliberate third posture, not
+indistinguishable from the GitHub/Anthropic baseline.** Every other addition
+to the default-deny egress policy documented in this file is either a fixed
+part of the tool's own baseline operation (GitHub/Anthropic, needed for
+ai-sandbox to function as a git/Claude Code client at all, present regardless
+of any profile or plugin choice) or an opt-in, capability-gated addition the
+user explicitly requests (`web-search`/`host-access`/`lan-access`/
+`--allow-egress`/`network.allow`, see [Capability-driven dynamic firewall
+rules](#capability-driven-dynamic-firewall-rules) above). The
+`proxy.golang.org` entry is neither: it is unconditional — resolved and
+applied on *every* container boot, with no capability flag gating it — yet
+it exists purely to serve one specific, optional plugin's tooling (`flow`),
+not ai-sandbox's own baseline operation. This is a deliberate precedent,
+ratified by explicit user decision rather than an oversight of the
+firewall's two-tier model: every ai-sandbox container carries this egress
+path from container boot on, whether or not the `flow` plugin is enabled for
+that particular instance, because gating a fixed, narrow,
+always-safe-to-apply rule behind a capability flag would have added
+user-facing complexity (a new capability name, profile wiring) for a rule
+that carries none of the security-relevant breadth `web-search`/
+`host-access`/`lan-access` do. Future additions in this same shape —
+unconditional, but scoped to one specific optional consumer rather than the
+tool's own baseline needs — should be recognized as this same third
+category, not folded silently into either of the other two.
+
+**Residual caveat this entry does not close.** `sum.golang.org` (the Go
+checksum database) and any other Go-toolchain host remain unaddressed — out
+of scope per the implementing task's own Requirement 8, not an oversight; a
+committed `go.sum` may make `sum.golang.org` reachability unnecessary in
+practice for already-recorded checksums, but this is not verified
+project-wide. A resolution failure for `proxy.golang.org` itself, at a given
+boot (DNS outage, an egress restriction upstream of this container), still
+falls back to the pre-existing non-fatal warn-and-continue behavior (a
+stderr line, no boot failure) — in that case, or for `sum.golang.org`, the
+general-purpose `web-search` capability remains the opt-in path available to
+a user who hits either residual gap.
 
 ### Caller-pinned host reachability: `--add-host`
 
