@@ -516,15 +516,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: '[phase-01-anthropic-egress-fix/001-adopt-anthropic-cidr-rule.md] make test.integration must be re-run in a clean environment (no live host claude/claude-mem processes) before this task''s api.anthropic.com reachability assertion and the full Firewall rules block are considered fully validated end-to-end.'
-    - title: make lint's shellcheck coverage does not actu
-      id: Fg3l
-      date: "2026-07-25"
-      tags:
-        - type:ambiguity
-        - plan/phase:flow-tools-provisioning
-        - priority:unspecified
-        - effort:unspecified
-      text: 'make lint''s shellcheck coverage does not actually reach docker/rootfs/etc/cont-init.d/* (new file or any pre-existing sibling): make/15-dynamic-resources.mk''s SDLC_ALL_SHELL_FILES glob is find . -type f -name ''*.sh'', and cont-init.d scripts are extension-less by s6-overlay convention, so none are in make lint''s file set. Pre-existing gap affecting all cont-init.d scripts equally, not introduced by this task. Fix would live in generated Makefile fragments (make/15-dynamic-resources.mk, marked ''do not edit manually — regenerate with gen-make''), out of scope for a same-diff self-fix. Verified the new script''s shellcheck cleanliness directly instead (exit 0). Candidate follow-up: extend the glob to also match extension-less files under docker/rootfs/etc/cont-init.d/.'
     - title: The live-Docker shellspec test/integration/fl
       id: RUNI
       date: "2026-07-25"
