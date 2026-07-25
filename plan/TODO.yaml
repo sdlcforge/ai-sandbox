@@ -37,7 +37,8 @@ phases:
           tier: sonnet-med
           git:
             branch: phase-01-task-03-add-proxy-golang-org-firewall
-            commit: []
+            commit:
+                - 2fdf4a0
             merge: null
     - number: 2
       slug: doc-updates
