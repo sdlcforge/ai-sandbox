@@ -40,7 +40,7 @@ phases:
             branch: phase-01-task-03-add-proxy-golang-org-firewall
             commit:
                 - 2fdf4a0
-            merge: null
+            merge: b9eed69b1c9864877747dbbaaef9e4ad703ad5a0
     - number: 2
       slug: doc-updates
       title: Documentation Updates
