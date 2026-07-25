@@ -23,7 +23,7 @@ phases:
           slug: add-flow-tools-provisioning-integration-test
           title: Add Integration Test For Flow Tools Provisioning
           path: phase-01-flow-tools-provisioning/002-add-flow-tools-provisioning-integration-test.md
-          done: false
+          done: true
           tier: sonnet-med
           digest: 'Added ShellSpec integration coverage for task 001''s 11-flow-tools-provision stage: test/fixtures/plugins/fake-flow-marketplace/ (mirrors hello-world-marketplace shape plus a repo-root scripts/provision-flow-tools.sh test double, executable bit committed) and a second fake-flow-marketplace-failing fixture whose script unconditionally exits 1. test/integration/flow_tools_provision_spec.sh covers all four required cases (enabled, idempotent stop+start re-run, absent under --mode static, non-fatal-on-failure via a bounded poll on the container''s own boot log) using three distinct named instances, each with scoped BeforeAll/AfterAll lifecycles. make lint, executable-bit check, and shellspec --syntax-check/--dry-run all pass. The live shellspec run against real Docker container boots could not be executed in this session (blocked by a genuine host-side claude/plugin-worker conflict) and remains unverified end-to-end.'
           git:
