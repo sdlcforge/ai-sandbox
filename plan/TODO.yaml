@@ -64,3 +64,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 6
+          slug: run-full-integration-suite-live-and-retire-followups
+          title: Run Full Integration Suite Live and Retire Followups
+          path: phase-03-spec-rollout-and-followup-closure/006-run-full-integration-suite-live-and-retire-followups.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
