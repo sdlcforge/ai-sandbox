@@ -153,3 +153,23 @@ merged):
   record the same way the `--allow-egress` block does.
 
 No blockers were recorded for this plan.
+
+## Final Task State
+
+# TODO
+
+## Purpose and scope
+
+Tracking document for the active plan.
+
+## Tasks
+
+### Phase 01 — Flow Tools Provisioning
+
+- [x] [001-add-flow-tools-cont-init-script.md](./phase-01-flow-tools-provisioning/001-add-flow-tools-cont-init-script.md) — tier `sonnet-high` · branch `phase-01-task-01-add-flow-tools-cont-init-scrip` · commit `5940f30` · merge `cea9b8e6dc225c42901b1a28609faec3bf891d2d`
+- [x] [002-add-flow-tools-provisioning-integration-test.md](./phase-01-flow-tools-provisioning/002-add-flow-tools-provisioning-integration-test.md) — tier `sonnet-med` · branch `phase-01-task-02-add-flow-tools-provisioning-in` · commit `026dfbd` · merge `b316ee58afd9d79efb2bc30616ee66042d7b138b`
+- [x] [003-add-proxy-golang-org-firewall-allow-list.md](./phase-01-flow-tools-provisioning/003-add-proxy-golang-org-firewall-allow-list.md) — tier `sonnet-med` · branch `phase-01-task-03-add-proxy-golang-org-firewall` · commit `2fdf4a0` · merge `b9eed69b1c9864877747dbbaaef9e4ad703ad5a0`
+
+### Phase 02 — Documentation Updates
+
+- [x] [001-update-architecture-docs.md](./phase-02-doc-updates/001-update-architecture-docs.md) — tier `sonnet-high` · branch `phase-02-task-01-update-architecture-docs` · commit `2e0c76b` · merge `9eb92c332c838dd766846b17acadf40ec431a65c`
