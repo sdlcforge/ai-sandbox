@@ -165,6 +165,78 @@ existing script. Follow that script's own established conventions closely
 - `plan/followups.yaml` item `eDtU` — the open CIDR-breadth-risk followup
   this task's Requirement 2 deliberately avoids adding to.
 
+## Status
+
+- **Outcome:** succeeded
+- **Date:** 2026-07-25
+- **Summary:** Added a new "2.5. proxy.golang.org (Go module proxy)" block to
+  `docker/init-firewall.sh`, directly after the section-2 GitHub/Anthropic
+  CIDR block and before the section-3 loopback block, without renumbering
+  later sections. The block resolves `proxy.golang.org` unconditionally on
+  every boot via `getent ahostsv4` (confirmed, via `docker run ubuntu:latest`,
+  that `getent hosts proxy.golang.org` returns only an IPv6 address on this
+  image while `getent ahostsv4` returns the IPv4 A-record `142.251.214.49`),
+  allow-lists the resolved IP on tcp/443 only, and guards both the `getent`
+  call and the `iptables` call with `|| true` so a resolution failure
+  cannot abort the script under `set -euo pipefail` (prints
+  `"init-firewall.sh: proxy.golang.org did not resolve; skipping"` to stdout
+  on that path, matching the `--allow-egress` block's wording style). No
+  `AI_SANDBOX_FIREWALL_MARKER_DIR` marker was added, per Requirement 6.
+  `sum.golang.org` and all other Go-toolchain hosts were left out of scope,
+  per Requirement 8 — implementation-time testing did not surface a live
+  `sum.golang.org` need.
+- **Validation:**
+  - `make lint` — passed (shellcheck clean across `src/`, `docker/`, `test/`,
+    including this edit).
+  - Manual/inspection check — confirmed: new block sits between section 2
+    and section 3, uses `getent ahostsv4` (not `getent hosts`), both
+    fallible calls guarded with `|| true`, no bare command whose failure
+    could abort the script under `set -euo pipefail`.
+  - End-to-end reachability check — added a new `It 'still allows egress to
+    proxy.golang.org (phase-01 task 003)'` example to
+    `test/integration/container_spec.sh`, immediately after the
+    `api.anthropic.com` (5bMD) example. Empirically confirmed (both on the
+    host and via `docker run ubuntu:latest curl ...`) that an unauthenticated
+    GET to `https://proxy.golang.org`'s root path returns HTTP `200` (a real
+    response, not a route match), so the test asserts on `200`. Ran via
+    `shellspec "test/integration/container_spec.sh:259"` (the new example's
+    own line, since the `-E`/`--example` ShellSpec filter flags were found to
+    return 0 matches against any pattern in this project's ShellSpec
+    0.28.1/`.shellspec` setup — flagged below) — 1 example, 0 failures.
+  - Disallowed-host regression (`https://example.com`) — still fails as
+    before (curl exit 28, connection timeout, non-success status); confirmed
+    via `shellspec "test/integration/container_spec.sh:226"` — 0 failures
+    (ShellSpec reports it as a WARNED, not FAILED, example: an unrelated,
+    pre-existing diagnostic about unasserted stdout/stderr content, not a
+    test failure, and not something this task's diff touches).
+  - Also spot-ran the adjacent `'still allows egress to a
+    default-allow-listed host'` (github.com) and `'still allows egress to
+    api.anthropic.com (5bMD CIDR fix)'` examples (lines 236, 244) alongside
+    the disallowed-host example in the same run — both still pass
+    unaffected by this change.
+  - A full, unfiltered `shellspec test/integration/container_spec.sh` run
+    was also done for a broader regression sanity check: 31 examples, 2
+    failures, 2 warnings. The 2 failures are both pre-existing
+    `sandbox-volumes` overlay-drift examples (`'reports clean status on an
+    untouched overlay'`, `'shows a diff for the drifted path'`) unrelated to
+    this task's diff — environmental host-config drift against this
+    worktree's `~/.config`, not caused by this change. The 2 warnings are
+    the same pre-existing, non-failing diagnostics noted above
+    (`'cannot flush the firewall...'` and the disallowed-host example).
+- **Manual host-resolution confirmation (Requirement/Validation item):**
+  `getent ahostsv4 proxy.golang.org` was confirmed to resolve (via `docker
+  run --rm ubuntu:latest getent ahostsv4 proxy.golang.org`, since this task's
+  implementation host is macOS and has no native `getent`) to
+  `142.251.214.49`, matching the image `docker/Dockerfile.base` builds from.
+- **Assumptions applied:** Per the task doc's `## Assumptions`, no evidence
+  of an officially-published, narrow, dedicated CIDR for `proxy.golang.org`
+  was found or searched for beyond the task doc's own framing; the
+  `getent ahostsv4`-based rule shape was implemented as specified without
+  reopening that question.
+- **Files touched:** `docker/init-firewall.sh`,
+  `test/integration/container_spec.sh`,
+  `plan/phase-01-flow-tools-provisioning/003-add-proxy-golang-org-firewall-allow-list.md`.
+
 ## Metadata
 
 architectural_impact: true
