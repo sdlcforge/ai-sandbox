@@ -1,0 +1,14 @@
+{
+  "name": "fake-flow-marketplace-failing",
+  "owner": {
+    "name": "ai-sandbox test fixtures"
+  },
+  "plugins": [
+    {
+      "name": "flow",
+      "description": "Test double marketplace whose provisioning script always fails, for the 11-flow-tools-provision non-fatal-on-failure regression test",
+      "version": "0.0.1",
+      "source": "./plugins/flow"
+    }
+  ]
+}
