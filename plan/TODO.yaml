@@ -56,5 +56,6 @@ phases:
           tier: sonnet-high
           git:
             branch: phase-02-task-01-update-architecture-docs
-            commit: []
+            commit:
+                - 2e0c76b
             merge: null
