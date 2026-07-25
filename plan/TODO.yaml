@@ -13,4 +13,14 @@ phases:
     - number: 3
       slug: spec-rollout-and-followup-closure
       title: Spec Rollout and Followup Closure
-      tasks: []
+      tasks:
+        - number: 1
+          slug: test-probe-task
+          title: Test Probe Task
+          path: phase-03-spec-rollout-and-followup-closure/001-test-probe-task.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
