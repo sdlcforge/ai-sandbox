@@ -570,3 +570,12 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: '[phase-review, phase-01-flow-tools-provisioning, arch-review-001 / security-003] docker/init-firewall.sh''s new "2.5. proxy.golang.org" block is unconditional (always-on), placed in the same tier as the fixed GitHub/Anthropic default rather than gated like web-search/host-access/lan-access/--allow-egress/network.allow. docs/architecture.md''s "What it is" and "Capability-driven dynamic firewall rules" sections currently frame the firewall as a strict two-tier model (fixed default needed for the tool''s own baseline operation, vs. opt-in capability-gated additions) with no slot for a third category ("unconditional, but serves only one specific optional plugin"). This is an explicit, already-ratified user decision (plan/overview.md''s amendment: originally scoped out, now in-scope per explicit user decision) — not a code defect — but Phase 2 (001-update-architecture-docs.md) should explicitly document this precedent and its rationale (every ai-sandbox container carries this egress path regardless of whether the flow plugin is enabled for that instance) rather than describing it as just another always-on entry indistinguishable from GitHub/Anthropic''s baseline-operation necessity.'
+    - title: proxy.golang.org DNS keeps only 1st IP
+      id: bmRd
+      date: "2026-07-25"
+      tags:
+        - type:enhancement
+        - plan/phase:flow-tools-provisioning
+        - priority:unspecified
+        - effort:unspecified
+      text: '[phase-review, phase-01-flow-tools-provisioning, security-lens note] docker/init-firewall.sh''s new proxy.golang.org block keeps only the first line of `getent ahostsv4 proxy.golang.org`''s output (`head -n1`), unlike the --allow-egress block a few sections down which resolves and allow-lists every distinct IP via `sort -u`. proxy.golang.org sits behind Google''s infrastructure and could plausibly exhibit the same round-robin/unequal-weighting behavior the file''s own GitHub comment documents as empirically unreliable (15-83% failure rates) for a single-IP snapshot. Reliability/availability concern only (fail-closed, not fail-open, so not a security weakening). Candidate follow-up: resolve and allow-list every distinct A record the same way the --allow-egress block does.'
