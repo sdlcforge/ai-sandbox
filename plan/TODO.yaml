@@ -16,6 +16,16 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 2
+          slug: build-home-staging-fixture
+          title: Build Home Staging Fixture
+          path: phase-01-test-isolation-foundation/002-build-home-staging-fixture.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 2
       slug: concurrent-resource-namespacing
       title: Concurrent Resource Namespacing
