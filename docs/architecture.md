@@ -459,9 +459,10 @@ published ranges are broad, shared-service Google Cloud netblocks spanning
 far more than this one host, and hardcoding one of those on a guess would be
 exactly the CIDR-breadth risk flagged by open followup `eDtU`. This entry
 exists to satisfy `11-flow-tools-provision`'s `make build.mcp` → `go build`
-step, whose cold-Go-module-cache dependency resolution reaches
-`golang.org/x/text`, `gopkg.in`, `cloud.google.com`, and other hosts beyond
-the default GitHub+Anthropic allow-list.
+step, whose cold-Go-module-cache dependency resolution pulls in
+`golang.org/x/text`, `gopkg.in`, `cloud.google.com`, and other modules beyond
+`github.com/*`, all served through this single `proxy.golang.org` endpoint
+under Go's default `GOPROXY`.
 
 **Why unconditional, not capability-gated — a deliberate third posture, not
 indistinguishable from the GitHub/Anthropic baseline.** Every other addition
@@ -496,7 +497,7 @@ practice for already-recorded checksums, but this is not verified
 project-wide. A resolution failure for `proxy.golang.org` itself, at a given
 boot (DNS outage, an egress restriction upstream of this container), still
 falls back to the pre-existing non-fatal warn-and-continue behavior (a
-stderr line, no boot failure) — in that case, or for `sum.golang.org`, the
+stdout line, no boot failure) — in that case, or for `sum.golang.org`, the
 general-purpose `web-search` capability remains the opt-in path available to
 a user who hits either residual gap.
 
