@@ -86,11 +86,13 @@ iptables -A OUTPUT -p tcp -d 160.79.104.0/23 --dport 443 -j ACCEPT    # Allow HT
 # network ranges (e.g. Google Cloud's netblocks) are broad, shared-service
 # ranges spanning far more than this one host, and hardcoding one of those on
 # a guess would be exactly the CIDR-breadth risk class flagged by open
-# followup eDtU. A single-hostname per-boot resolution is an accepted
-# tradeoff here (unlike github.com, which needed the CIDR specifically
-# because a single-IP DNS snapshot was empirically unreliable against its
-# heavily-weighted round-robin pool -- that same failure mode has not been
-# established for proxy.golang.org).
+# followup eDtU. A per-boot hostname resolution is an accepted tradeoff here
+# (unlike github.com, which needed the CIDR specifically because a
+# single-IP DNS snapshot was empirically unreliable against its
+# heavily-weighted round-robin pool). proxy.golang.org sits behind Google
+# infra that can plausibly exhibit that same multi-IP behavior, so -- unlike
+# the single-IP snapshot this block used to take -- every distinct IPv4
+# address `getent` returns is allow-listed below, not just the first.
 #
 # `getent ahostsv4`, not `getent hosts`: confirmed empirically (same finding
 # as the host-access capability block further down in this file) that this
@@ -107,18 +109,25 @@ iptables -A OUTPUT -p tcp -d 160.79.104.0/23 --dport 443 -j ACCEPT    # Allow HT
 # build.mcp` -> `go build` dependency resolution needs this reachable on a
 # cold Go module cache (see plan/overview.md's investigation finding 4).
 #
-# `|| true` on both the resolution and the resulting iptables call: under
+# `sort -u`, not `head -n1`: ahostsv4 repeats each IP once per socket type
+# (STREAM/DGRAM/RAW); `sort -u` collapses that down to the distinct resolved
+# IPs so a multi-IP hostname doesn't get triplicate identical ACCEPT rules --
+# same rationale as the --allow-egress hostname-resolution block below.
+#
+# `|| true` on both the resolution and each resulting iptables call: under
 # this file's `set -euo pipefail`, an unguarded `getent` failure would be the
 # pipeline's only non-zero stage and would abort the whole script (same
 # hazard the host-access/--allow-egress blocks below document). A resolution
 # failure here must not abort container startup -- it just means finding 4's
 # original warn-and-continue caveat (the `web-search` capability opt-in)
 # still applies for that boot.
-_proxy_golang_org_ip="$(getent ahostsv4 proxy.golang.org 2>/dev/null | awk '{print $1}' | head -n1 || true)"
-if [ -n "${_proxy_golang_org_ip}" ]; then
-    iptables -A OUTPUT -p tcp -d "${_proxy_golang_org_ip}" --dport 443 -j ACCEPT || true   # Allow HTTPS to proxy.golang.org
-else
+_proxy_golang_org_resolved="$(getent ahostsv4 proxy.golang.org 2>/dev/null | awk '{print $1}' | sort -u || true)"
+if [ -z "${_proxy_golang_org_resolved}" ]; then
     echo "init-firewall.sh: proxy.golang.org did not resolve; skipping"
+else
+    while IFS= read -r _proxy_golang_org_ip; do
+        iptables -A OUTPUT -p tcp -d "${_proxy_golang_org_ip}" --dport 443 -j ACCEPT || true   # Allow HTTPS to proxy.golang.org
+    done <<< "${_proxy_golang_org_resolved}"
 fi
 
 # 3. Loopback -- required for any process talking to itself/other local
