@@ -543,15 +543,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'The live-Docker shellspec test/integration/flow_tools_provision_spec.sh run (all four scenarios: enabled marker-write, idempotent re-run to 2 lines, absent-case marker absence under --mode static, and non-fatal-on-failure boot-success) has not been executed against real containers in this session and needs to be run in an environment where ./bin/ai-sandbox.sh detail --test-check reports clean (e.g. CI, or a host with no other concurrently-running Flow/claude sessions) before this task can be considered fully validated end-to-end.'
-    - title: 'Ratified: cont-init boot-exec trust'
-      id: XPaW
-      date: "2026-07-25"
-      tags:
-        - type:security
-        - plan/phase:flow-tools-provisioning
-        - priority:unspecified
-        - effort:unspecified
-      text: '[phase-review, phase-01-flow-tools-provisioning, security-001 — RATIFIED by explicit user decision 2026-07-25, not a defect] docker/rootfs/etc/cont-init.d/11-flow-tools-provision resolves a flow@<marketplace> plugin''s installLocation from host-mirrored settings.json/known_marketplaces.json and executes its scripts/provision-flow-tools.sh as the host-mirrored user, unconditionally, on every container boot. In mirror mode, a session compromised once (e.g. via prompt injection) could write a fake flow@<marketplace> entry pointing at an attacker-controlled directory and get that script re-executed automatically on every subsequent boot, independent of whether Claude Code is ever launched again — a materially broader automatic-execution window than Claude Code''s own plugin-hook/MCP-server loading (which only fires when the CLI itself starts). The user explicitly reviewed this and chose to ratify it as-is: the container already bind-mounts ~/.claude read-write and carries a broad host-mirrored-user NOPASSWD sudo grant in mirror mode, so this is treated as an incremental extension of the already-accepted mirror-mode threat model, not a new trust tier — mirroring how followup eDtU ratified the --allow-egress CIDR-breadth tradeoff. No installLocation-root validation guard was added. Recorded for future awareness/audit; not an open action item.'
     - title: proxy.golang.org DNS keeps only 1st IP
       id: bmRd
       date: "2026-07-25"
