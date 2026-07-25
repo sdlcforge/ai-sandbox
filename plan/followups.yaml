@@ -543,3 +543,12 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: The full-suite container_spec.sh run surfaced 2 pre-existing, out-of-scope failures in the sandbox-volumes Describe block ('reports clean status on an untouched overlay', 'shows a diff for the drifted path') caused by this worktree's/host's real ~/.config drift, not by anything this task touched. This matches already-tracked followup Jis0 ('sandbox-volumes tests fail on ~/.config drift') — not a new gap.
+    - title: The live-Docker shellspec test/integration/fl
+      id: RUNI
+      date: "2026-07-25"
+      tags:
+        - type:ambiguity
+        - plan/phase:flow-tools-provisioning
+        - priority:unspecified
+        - effort:unspecified
+      text: 'The live-Docker shellspec test/integration/flow_tools_provision_spec.sh run (all four scenarios: enabled marker-write, idempotent re-run to 2 lines, absent-case marker absence under --mode static, and non-fatal-on-failure boot-success) has not been executed against real containers in this session and needs to be run in an environment where ./bin/ai-sandbox.sh detail --test-check reports clean (e.g. CI, or a host with no other concurrently-running Flow/claude sessions) before this task can be considered fully validated end-to-end.'
