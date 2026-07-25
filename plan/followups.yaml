@@ -561,15 +561,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: '[phase-review, phase-01-flow-tools-provisioning, security-001 — RATIFIED by explicit user decision 2026-07-25, not a defect] docker/rootfs/etc/cont-init.d/11-flow-tools-provision resolves a flow@<marketplace> plugin''s installLocation from host-mirrored settings.json/known_marketplaces.json and executes its scripts/provision-flow-tools.sh as the host-mirrored user, unconditionally, on every container boot. In mirror mode, a session compromised once (e.g. via prompt injection) could write a fake flow@<marketplace> entry pointing at an attacker-controlled directory and get that script re-executed automatically on every subsequent boot, independent of whether Claude Code is ever launched again — a materially broader automatic-execution window than Claude Code''s own plugin-hook/MCP-server loading (which only fires when the CLI itself starts). The user explicitly reviewed this and chose to ratify it as-is: the container already bind-mounts ~/.claude read-write and carries a broad host-mirrored-user NOPASSWD sudo grant in mirror mode, so this is treated as an incremental extension of the already-accepted mirror-mode threat model, not a new trust tier — mirroring how followup eDtU ratified the --allow-egress CIDR-breadth tradeoff. No installLocation-root validation guard was added. Recorded for future awareness/audit; not an open action item.'
-    - title: Document unconditional flow egress rule
-      id: e3Mg
-      date: "2026-07-25"
-      tags:
-        - type:conflict
-        - plan/phase:doc-updates
-        - priority:unspecified
-        - effort:unspecified
-      text: '[phase-review, phase-01-flow-tools-provisioning, arch-review-001 / security-003] docker/init-firewall.sh''s new "2.5. proxy.golang.org" block is unconditional (always-on), placed in the same tier as the fixed GitHub/Anthropic default rather than gated like web-search/host-access/lan-access/--allow-egress/network.allow. docs/architecture.md''s "What it is" and "Capability-driven dynamic firewall rules" sections currently frame the firewall as a strict two-tier model (fixed default needed for the tool''s own baseline operation, vs. opt-in capability-gated additions) with no slot for a third category ("unconditional, but serves only one specific optional plugin"). This is an explicit, already-ratified user decision (plan/overview.md''s amendment: originally scoped out, now in-scope per explicit user decision) — not a code defect — but Phase 2 (001-update-architecture-docs.md) should explicitly document this precedent and its rationale (every ai-sandbox container carries this egress path regardless of whether the flow plugin is enabled for that instance) rather than describing it as just another always-on entry indistinguishable from GitHub/Anthropic''s baseline-operation necessity.'
     - title: proxy.golang.org DNS keeps only 1st IP
       id: bmRd
       date: "2026-07-25"
