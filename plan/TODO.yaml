@@ -27,7 +27,8 @@ phases:
           tier: sonnet-med
           git:
             branch: phase-01-task-02-add-flow-tools-provisioning-in
-            commit: []
+            commit:
+                - 026dfbd
             merge: null
         - number: 3
           slug: add-proxy-golang-org-firewall-allow-list
