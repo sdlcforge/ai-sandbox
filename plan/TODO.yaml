@@ -13,6 +13,7 @@ phases:
           path: phase-01-flow-tools-provisioning/001-add-flow-tools-cont-init-script.md
           done: false
           tier: sonnet-high
+          digest: 'Added docker/rootfs/etc/cont-init.d/11-flow-tools-provision, a POSIX-sh cont-init.d stage resolving followup NbZK: reads host-mirrored settings.json for every enabled flow@<marketplace> plugin, resolves each marketplace''s installLocation (preferring known_marketplaces.json, falling back to settings.json''s extraKnownMarketplaces, never the per-plugin cache path), and runs that marketplace''s scripts/provision-flow-tools.sh as the host-mirrored user via the same _run()/s6-setuidgid helper 10-plugin-setup uses. Never uses set -e; both exit points are unconditional exit 0, satisfying the S6_BEHAVIOUR_IF_STAGE2_FAILS=2 non-fatal constraint. No Dockerfile change needed; 11- prefix sorts correctly after 10-plugin-setup. Full behavioral validation deferred to task 002''s integration test.'
           git:
             branch: phase-01-task-01-add-flow-tools-cont-init-scrip
             commit:
