@@ -552,15 +552,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: The 7 pre-existing test/unit failures (all in dispatch-regression Describe blocks unrelated to this task's diff, confirmed via baseline comparison) mean make test.unit does not exit 0 in this environment even though the task's own validation checks and new tests all pass. Not something this task's diff caused or can fix within scope. Worth the manager's awareness in case it affects how 'validation passes' is interpreted for this and subsequent phase-01 tasks, or is already a known/tracked issue elsewhere in the plan.
-    - title: New minor observation, but duplicates already
-      id: vmfw
-      date: "2026-07-26"
-      tags:
-        - type:ambiguity
-        - plan/phase:test-isolation-foundation
-        - priority:unspecified
-        - effort:unspecified
-      text: 'New minor observation, but duplicates already-tracked followup MVL1: the untracked per-run log file create_instance() redirects stderr to is not covered by .gitignore''s existing /.ai-sandbox*.startup.log pattern (only matches filenames ending in .startup.log). Manually removed the stray file this run produced before finalizing the commit.'
     - title: The dscl-unavailable fail-soft test case coul
       id: ralq
       date: "2026-07-26"
