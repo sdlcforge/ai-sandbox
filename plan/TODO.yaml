@@ -114,7 +114,8 @@ phases:
           tier: sonnet-med
           git:
             branch: phase-02-task-03-fix-do-create-error-swallowing
-            commit: []
+            commit:
+                - ba36956
             merge: null
     - number: 3
       slug: spec-rollout-and-followup-closure
