@@ -141,6 +141,7 @@ phases:
           path: phase-03-spec-rollout-and-followup-closure/002-roll-out-naming-to-network-and-egress-specs.md
           done: false
           tier: sonnet-med
+          digest: 'Converted the five network-capability/egress-flag integration specs from the shared, unnamed default sandbox instance to phase 2''s per-run-unique unique_instance_name convention, one distinct label per BeforeAll/AfterAll pair. Discovered and worked around (without touching .shellspec) the same infrastructure gap other phase-3 tasks independently found: .shellspec never sets --helperdir test, so test/spec_helper.sh is never actually loaded by ShellSpec at runtime. Worked around via explicit per-file Include statements. All 25 examples pass live against the staged-HOME fixture; shellcheck and make lint are clean.'
           git:
             branch: phase-03-task-02-roll-out-naming-to-network-and
             commit:
