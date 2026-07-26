@@ -2850,6 +2850,110 @@ Describe 'ai-sandbox.sh'
     End
   End
 
+  Describe 'home_differs_from_canonical_system_home()'
+    It 'returns failure (same home) when HOME matches the dscl-reported canonical home'
+      uname() { printf 'Darwin\n'; }
+      id() { printf 'tester\n'; }
+      dscl() { printf '%s\n' 'NFSHomeDirectory: /Users/tester'; }
+      HOME=/Users/tester
+      When call home_differs_from_canonical_system_home
+      The status should be failure
+    End
+
+    It 'returns success (differs) when HOME does not match the dscl-reported canonical home'
+      uname() { printf 'Darwin\n'; }
+      id() { printf 'tester\n'; }
+      dscl() { printf '%s\n' 'NFSHomeDirectory: /Users/tester'; }
+      HOME=/tmp/ai-sandbox-test-home
+      When call home_differs_from_canonical_system_home
+      The status should be success
+    End
+
+    It 'fails soft (warning, failure status) on a non-macOS host, since dscl-based detection is macOS-only'
+      uname() { printf 'Linux\n'; }
+      HOME=/tmp/ai-sandbox-test-home
+      When call home_differs_from_canonical_system_home
+      The status should be failure
+      The stderr should include 'macOS-only'
+    End
+
+    It 'fails soft (warning, failure status) when the dscl lookup itself fails or returns nothing'
+      uname() { printf 'Darwin\n'; }
+      id() { printf 'tester\n'; }
+      dscl() { return 1; }
+      HOME=/tmp/ai-sandbox-test-home
+      When call home_differs_from_canonical_system_home
+      The status should be failure
+      The stderr should include 'could not determine the canonical system home directory'
+    End
+  End
+
+  Describe 'do_status() — STATUS_TEST_CHECK mount-aware skip (phase-01/003)'
+    # Stub out the container/image/config/host-access gather calls with a
+    # no-op docker() so these tests exercise only the STATUS_TEST_CHECK
+    # branch's own logic (already-covered gather behavior is exercised by
+    # the Describe blocks above).
+    setup() {
+      SANDBOX_NAME="test"
+      STATUS_JSON=false
+      STATUS_TEST_CHECK=true
+      unset AI_SANDBOX_SKIP_PLUGIN_CHECK
+      docker() { return 0; }
+    }
+    Before 'setup'
+
+    # Simulates a live host-side conflict (e.g. a `claude` process running on
+    # the host) by stubbing gather_plugin_conflicts() directly, rather than
+    # pgrep/list_installed_plugins -- has_plugin_conflicts() itself is left
+    # real, so it still reads whatever gather_plugin_conflicts() populates.
+    conflict_present() {
+      gather_plugin_conflicts() {
+        _PLUGIN_CONFLICTS_CLAUDE="1234 claude"
+        _PLUGIN_CONFLICTS_WORKERS=""
+      }
+    }
+
+    It 'still fails (exit 1) on a real conflict when HOME matches the canonical home -- the real-hazard path is unchanged'
+      conflict_present
+      home_differs_from_canonical_system_home() { return 1; }
+      EFFECTIVE_MODE=mirror
+      When call do_status
+      The status should be failure
+    End
+
+    It 'skips the host-process check and succeeds when HOME demonstrably differs and EFFECTIVE_MODE is mirror'
+      conflict_present
+      home_differs_from_canonical_system_home() { return 0; }
+      EFFECTIVE_MODE=mirror
+      When call do_status
+      The status should be success
+    End
+
+    It 'does not skip when HOME differs but EFFECTIVE_MODE is not mirror (e.g. static) -- the same conflict still fails the check'
+      # static mode never mounts host identity state, so it has no host-mount
+      # collision risk to begin with -- but the mount-aware skip added here
+      # is deliberately gated on EFFECTIVE_MODE == mirror only (symmetry with
+      # check_host_plugin_conflicts()'s own start/enter/up call site, which
+      # is likewise mirror-only), so this case falls through to the existing,
+      # unconditional check rather than taking a second, broader skip path.
+      conflict_present
+      home_differs_from_canonical_system_home() { return 0; }
+      EFFECTIVE_MODE=static
+      When call do_status
+      The status should be failure
+    End
+
+    It 'falls back to the existing unconditional check on a non-macOS host, even though HOME differs (exercises the real helper, not a stub)'
+      conflict_present
+      uname() { printf 'Linux\n'; }
+      HOME=/tmp/ai-sandbox-test-home
+      EFFECTIVE_MODE=mirror
+      When call do_status
+      The status should be failure
+      The stderr should include 'macOS-only'
+    End
+  End
+
   Describe 'generate_volume_override() clean-slate mode' unit
     setup() {
       export TMPDIR_VO="$(mktemp -d)"
