@@ -552,15 +552,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: The 7 pre-existing test/unit failures (all in dispatch-regression Describe blocks unrelated to this task's diff, confirmed via baseline comparison) mean make test.unit does not exit 0 in this environment even though the task's own validation checks and new tests all pass. Not something this task's diff caused or can fix within scope. Worth the manager's awareness in case it affects how 'validation passes' is interpreted for this and subsequent phase-01 tasks, or is already a known/tracked issue elsewhere in the plan.
-    - title: Reconfirmation (not new) of task 004's alread
-      id: ShH9
-      date: "2026-07-26"
-      tags:
-        - type:ambiguity
-        - plan/phase:test-isolation-foundation
-        - priority:unspecified
-        - effort:unspecified
-      text: 'Reconfirmation (not new) of task 004''s already-flagged, pre-existing, project-wide gap: delete''s docker compose down never removes the compose-project-scoped firewall-handshake named volume. Observed again on this task''s own named instance and manually cleaned up. Note: this duplicates already-tracked followup K4K8.'
     - title: New minor observation, but duplicates already
       id: vmfw
       date: "2026-07-26"
