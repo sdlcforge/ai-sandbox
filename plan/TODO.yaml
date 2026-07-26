@@ -156,7 +156,7 @@ phases:
             branch: phase-03-task-03-roll-out-naming-to-capability
             commit:
                 - a862bcb
-            merge: null
+            merge: 6cd84ff9cce77a21db648caaefbf98e334ed3a4e
         - number: 4
           slug: serialize-anonymous-instance-lifecycle-specs
           title: Serialize Anonymous-Instance Lifecycle Specs
