@@ -50,7 +50,7 @@ phases:
           done: false
           tier: sonnet-high
           git:
-            branch: null
+            branch: phase-01-task-04-validate-staged-home-test-run
             commit: []
             merge: null
     - number: 2
