@@ -588,3 +588,12 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: The 7 pre-existing test/unit failures (all in dispatch-regression Describe blocks unrelated to this task's diff, confirmed via baseline comparison) mean make test.unit does not exit 0 in this environment even though the task's own validation checks and new tests all pass. Not something this task's diff caused or can fix within scope. Worth the manager's awareness in case it affects how 'validation passes' is interpreted for this and subsequent phase-01 tasks, or is already a known/tracked issue elsewhere in the plan.
+    - title: Pre-existing, project-wide gap (not introduce
+      id: b2tA
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:test-isolation-foundation
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Pre-existing, project-wide gap (not introduced by this task, not fixed here): delete/stop/clean''s docker compose down never removes the compose-project-scoped firewall-handshake named volume — confirmed already present as residue for many other named-instance specs, independent of the staged-HOME mechanism. A real fix touches src/index.sh''s teardown dispatch, out of this task''s scope; worth a phase 2/3 follow-up given this plan''s resource-namespacing focus. Note: this duplicates already-tracked followup K4K8 (Orphaned firewall-handshake volume) — may be worth deduping/cross-referencing rather than filing anew.'
