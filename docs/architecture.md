@@ -1006,7 +1006,11 @@ ShellSpec with two tiers:
   individual functions. Fast, no Docker needed.
 - `test/integration/` — gated by `detail --test-check`; drives real
   `docker compose` and pokes at the live container via `container_exec`
-  (defined in `test/spec_helper.sh`).
+  (defined in `test/spec_helper.sh`). `make test.integration` stages an
+  isolated `$HOME` before this gate runs — see "Mount-aware `--test-check`"
+  under
+  [Status as both human and machine interface](#status-as-both-human-and-machine-interface)
+  above for how that interacts with the preflight.
 
 Tags (`integration` marker, filter with `--tag integration` or `--tag
 '!integration'`) separate the tiers inside ShellSpec itself.
