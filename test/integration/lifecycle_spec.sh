@@ -74,7 +74,15 @@ Describe 'Docker lifecycle' integration
     Before 'cleanup_containers'
 
     start_fresh() {
-      ./bin/ai-sandbox.sh start >/dev/null 2>&1
+      # AI_SANDBOX_SKIP_PLUGIN_CHECK=1: `start`'s host-plugin-conflict
+      # preflight (src/plugin-conflicts.sh) would otherwise fail this test on
+      # any host with a live claude/plugin-worker process -- an environmental
+      # precondition unrelated to what this test verifies, same rationale as
+      # container_boot_spec.sh's/docker_proxy_start_drift_spec.sh's identical
+      # bypass. Pre-existing gap in this file (flagged but left unfixed by
+      # phase-03/004, see that task's report) -- closed here so the full
+      # suite can complete live without an external, whole-run bypass.
+      AI_SANDBOX_SKIP_PLUGIN_CHECK=1 ./bin/ai-sandbox.sh start >/dev/null 2>&1
     }
     Before 'start_fresh'
 
@@ -86,7 +94,8 @@ Describe 'Docker lifecycle' integration
 
   Describe 'idempotent start'
     ensure_running() {
-      ./bin/ai-sandbox.sh start --quiet 2>&1
+      # AI_SANDBOX_SKIP_PLUGIN_CHECK=1: same rationale as start_fresh() above.
+      AI_SANDBOX_SKIP_PLUGIN_CHECK=1 ./bin/ai-sandbox.sh start --quiet 2>&1
     }
     Before 'ensure_running'
 

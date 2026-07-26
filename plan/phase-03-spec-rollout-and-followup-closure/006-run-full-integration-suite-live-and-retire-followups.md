@@ -197,3 +197,252 @@ architectural_impact: false
 - `../phase-01-test-isolation-foundation/002-build-home-staging-fixture.md`
   — the fixed-fixture-path design (Requirement 2) and its explicit
   concurrency-safety deferral note, background for this task's Requirement 2.
+
+## Status
+
+- **Outcome:** succeeded (2026-07-26), with two known, pre-existing,
+  non-regression gaps left open (see below) and one small in-scope test fix
+  applied.
+- **Requirement 1 (full suite live):**
+  - `HOME="$(test/integration/support/stage-home.sh)" ./bin/ai-sandbox.sh
+    detail --test-check` exits 0 from inside this live session (multiple
+    live host `claude`/plugin-worker processes confirmed present via
+    `pgrep`), while the identical bare invocation against the real, unstaged
+    `$HOME` still exits 1 — directly reconfirms phase 1's mount-aware
+    `--test-check` mechanism survives this orchestrating session's own live
+    process for the plan's whole duration (success criterion (a)).
+  - `make test.integration` was run live, twice, end-to-end (no `--force`/
+    `AI_SANDBOX_SKIP_PLUGIN_CHECK=1` set externally for either run). First
+    run: 128 examples, 12 failures, 1 error. Investigating each failure
+    (isolated re-runs against a cleaned docker environment) resolved to:
+    - `container_boot_spec.sh` (1) and cascading `lifecycle_spec.sh`/
+      `web_search_spec.sh` failures: **not regressions**. `lifecycle_spec.sh`
+      and `web_search_spec.sh`'s `start_default()` call `start` against a
+      mirror-mode instance without the `AI_SANDBOX_SKIP_PLUGIN_CHECK=1`
+      inline bypass that 5 sibling files in this same suite
+      (`container_boot_spec.sh`, `docker_proxy_start_drift_spec.sh`,
+      `docker_proxy_explicit_profile_override_spec.sh`,
+      `docker_proxy_fix_ssh_explicit_override_spec.sh`,
+      `firewall_fail_closed_spec.sh`) already use — `check_host_plugin_conflicts()`
+      (`src/plugin-conflicts.sh`) is deliberately, provably unchanged by
+      phase 1 task 003 (confirmed by re-reading that task's own Purpose and
+      scope/Status), so it is not mount-aware and always requires this
+      bypass from a live session. Phase-03 task 004's own report already
+      flagged this exact gap in `lifecycle_spec.sh` as "pre-existing... out
+      of this task's scope." **Fixed here** (small, mechanical, matches
+      established in-file precedent exactly): added the same
+      `AI_SANDBOX_SKIP_PLUGIN_CHECK=1` inline prefix + explanatory comment to
+      `lifecycle_spec.sh`'s `start_fresh()`/`ensure_running()` and
+      `web_search_spec.sh`'s `start_default()`. Re-verified in isolation
+      (`lifecycle_spec.sh` 6/6, `web_search_spec.sh` 4/4, both 0 failures)
+      and in a second full-suite run (see below) — both files' `FAILED`
+      examples are gone, replaced by the same benign, pre-existing `WARNED`
+      unasserted-output pattern already documented by tasks 002/003/005.
+      `container_boot_spec.sh` itself re-ran clean (2/2) both in isolation
+      and in the second full run once the environment was clean — its one
+      original failure (45s boot-wait timeout) is attributed to transient
+      resource contention on this shared, heavily-loaded dev host (many
+      concurrent live Claude Code sessions were running throughout, per
+      `pgrep`), consistent with already-documented followup r3Q2's identical
+      "heavy concurrent load" pattern; not reproduced in 2 clean re-runs.
+    - `clean_container_spec.sh` (5): **not a regression; an
+      execution-environment limitation of this validation session
+      specifically.** `ensure_clean_slate_credentials()`
+      (`src/credentials.sh`) needs real macOS Keychain access (or a real
+      `~/.claude/.credentials.json`) to synthesize the container's
+      clean-slate credentials; this dispatched task agent's own `Bash` tool
+      is subject to a permission classifier that explicitly denies direct
+      `security find-generic-password` invocations (confirmed by direct
+      test — denied outright), and the staged-HOME fixture deliberately has
+      no credentials file either (correct, intentional, per phase 1 task
+      002's own scope). `clean_container_spec.sh` was never touched by any
+      task in this plan and was very likely never run live before (blocked
+      entirely by the pre-mount-aware `--test-check`, same root cause as
+      followups nJNu/RUNI) — this is plausibly the first live execution of
+      this specific file, surfacing a gap between its assumption (real host
+      credentials available) and this specific agent-driven validation
+      environment. Not fixed (unrelated file/mechanism, credential
+      provisioning is orthogonal to this plan's test-isolation/naming
+      scope). Flagged for the manager below; recommend re-validating this
+      one file from a genuine interactive terminal session with real
+      Keychain access if full certainty is wanted.
+    - `docker_proxy_dropped_profile_spec.sh` (1): **not a regression —
+      confirmed pre-existing, predates this whole plan** (introduced in
+      commit `cc12d8d`, the unrelated `phase-01-fix-orphaned-sidecar-teardown`
+      plan). The assertion checks `delete --quiet`'s stdout for the literal
+      text `deleted`, but `qecho` (which prints `Sandbox '...' deleted.`)
+      correctly suppresses that text under `--quiet` — a real, deterministic
+      test-authoring bug, unrelated to naming/concurrency/test-isolation.
+      Manually reproduced the underlying behavior directly: the
+      docker-proxy-label fallback and sidecar/network teardown this spec
+      exists to regression-test both work correctly (confirmed via manual
+      `instances create --profile <dropped-profile>` + `delete` replay,
+      profile-drop warning correctly printed to stderr, sidecar/network
+      fully removed) — only the stdout "deleted" text assertion itself is
+      broken. **Already tracked** as followup `8Y3t` (filed 2026-07-26,
+      phase 2's own task), independently confirming the identical diagnosis;
+      not fixed here (out of scope — the fix would touch a file this task's
+      diff never otherwise opens, and `8Y3t` already carries the finding).
+    - Second full run (after the `lifecycle_spec.sh`/`web_search_spec.sh`
+      fix, clean docker environment): **128 examples, 6 failures, 14
+      warnings, 2 skips** — exactly the `clean_container_spec.sh` (5) +
+      `docker_proxy_dropped_profile_spec.sh` (1) failures above, nothing
+      else. All 14 warnings are the same pre-existing, benign
+      "unasserted-output-on-an-expected-blocked-probe" pattern already
+      documented by tasks 002/003/005 (WARNED, not FAILED — does not affect
+      exit status). The 2 skips are the expected `AI_SANDBOX_LAN_TEST_TARGET`
+      opt-in LAN-peer examples.
+  - `make qa` (lint + `test.all` = `test.integration` + `test.unit`): run
+    explicitly. Overall exit is non-zero because `make` stops at the first
+    failing prerequisite (`test.integration`, same 6 failures as the second
+    run above; `make` does not continue to `test.unit`/`lint` after a
+    prerequisite fails, since `-k` was not passed). Ran `make lint` and
+    `make test.unit` separately as a result: `make lint` — **passed, 0
+    findings** (includes both edited spec files). `make test.unit` — 374
+    examples, **7 failures**, exactly the long-documented, pre-existing set
+    (`ai_sandbox_spec.sh` teardown-commands/dropped-profile/fix-ssh
+    clean-slate regressions — tracked by followups TJDw, BV5P, WWp5, Z3rk,
+    MnCe and others across this whole plan and predating it); confirmed by
+    name-matching against those prior reports, not new.
+  - Docker resources: verified clean (`docker ps -a --filter
+    'name=ai-sandbox'` / `docker volume ls --filter 'name=ai-sandbox'` both
+    empty) after every run in this task, including pre-existing debris left
+    by earlier sibling-task validation sessions (predating this task's own
+    dispatch) that was cleaned up as part of establishing a true baseline.
+- **Requirement 2 (concurrent-run demonstration):**
+  - Re-verified the fixed-fixture-path limitation against the actual landed
+    `test/integration/support/stage-home.sh`: **confirmed still present**
+    (hardcoded `STAGED_HOME="${_tmpdir%/}/ai-sandbox-test-home"`, no
+    per-invocation override). Already tracked as followup `mdOQ` (filed by
+    phase 1 task 002); this task's re-verification confirms it still
+    applies and is not superseded by anything phase 2/3 landed.
+  - Per the task doc's guidance, attempted the narrower demonstration
+    instead of a full two-worktree `make test.integration` run: copied the
+    staged fixture to two independent paths
+    (`/tmp/ai-sandbox-test-home-concurrent-a`/`-b`), then ran two
+    `shellspec test/integration/add_host_spec.sh` invocations truly
+    concurrently (background jobs), one per fixture. **Result: both passed
+    cleanly (5/5 examples each, 0 failures), with zero collision** — the two
+    processes built and used genuinely distinct image tags
+    (`ai-sandbox:profile-49a9dbc1-home5c511d87` vs
+    `...-homeab43e633`, confirming `profile_image_suffix()`'s home-hash
+    keys off the fixture path string, not shared content) and genuinely
+    distinct per-run-unique instance names (PID-derived suffixes from the
+    two different shellspec processes, e.g. `add-host-52392-1` vs
+    `add-host-52504-1`, confirmed via the resulting `_firewall-handshake`
+    volume names). This directly confirms the naming/scoping fixes from
+    tasks `roll-out-naming-to-network-and-egress-specs` (task 002) hold
+    under genuine concurrency, independent of the fixture-path gap, per the
+    task doc's Requirement 2 guidance. All resources from this demonstration
+    (2 images, 4 named volumes, 2 fixture directories) cleaned up afterward.
+  - Did not attempt the full two-worktree `make test.integration`
+    demonstration (expected, per the task doc, to hit the confirmed
+    fixed-fixture-path gap and explicitly not required).
+- **Requirement 3 (followup retirement) — see summary below.**
+- **Files touched:** `test/integration/lifecycle_spec.sh`,
+  `test/integration/web_search_spec.sh` (both: added an inline
+  `AI_SANDBOX_SKIP_PLUGIN_CHECK=1` bypass, matching established in-suite
+  precedent, to the `start` calls that lacked it), and this task document.
+  No `src/` changes.
+- **Assumptions applied:** re-read all five prior phase-3 tasks' reports
+  before starting (per this task doc's own Assumptions section) — all five
+  landed/merged with no unresolved blocking deviation; task 004's
+  concurrent-run demonstration reported an accepted serialization trade-off
+  for the anonymous-instance lock (not a collision), and task 004's report
+  also directly named the `lifecycle_spec.sh` plugin-check gap this task
+  went on to fix. No failure surfaced whose root cause was in phase 1's or
+  phase 2's own mechanism itself (the mount-aware `--test-check` and the
+  naming/sidecar-scoping fixes both held); the two remaining failure
+  categories are, respectively, an execution-environment limitation of this
+  validation session and a pre-existing, already-tracked, unrelated test
+  bug — so the doc's halt condition for phase-1/2-mechanism failures was not
+  triggered.
+- **Decisions made:**
+  - Fixed the `lifecycle_spec.sh`/`web_search_spec.sh` missing
+    `AI_SANDBOX_SKIP_PLUGIN_CHECK=1` gap rather than treating it as
+    out-of-scope, since it directly blocked a literal, external-bypass-free
+    `make test.integration` run (this task's core deliverable), the fix is
+    minimal/mechanical/already-precedented identically 5 times in this same
+    suite, and phase-03 task 004's own report had already flagged it and
+    implicitly deferred it to a later task.
+  - Left `clean_container_spec.sh`'s Keychain-access gap and
+    `docker_proxy_dropped_profile_spec.sh`'s `--quiet`/`deleted` assertion
+    bug unfixed — both are unrelated, pre-existing issues outside this
+    plan's test-isolation/naming/concurrency scope, and the latter is
+    already tracked (`8Y3t`).
+  - Cleaned up pre-existing docker debris (containers/volumes left over
+    from earlier sibling-task validation sessions, predating this task's own
+    dispatch) before and during this task's runs, to obtain a true clean
+    baseline and a true clean final state, per this task's Validation
+    section.
+
+### Requirement 3 — followup retirement summary
+
+Re-verified all four followups' current text/tags in `plan/followups.yaml`
+before closing anything; none were already retired and none had drifted
+from the plan's original description.
+
+- **nJNu** ("Full integration suite not run live" —
+  `container_spec.sh` Firewall block, `network_allow_spec.sh`,
+  `docker_proxy_spec.sh` never run live). **Close.** All three now
+  confirmed passing live in this task's runs:
+  `container_spec.sh`'s Firewall-rules block ran (2 benign WARNed
+  unasserted-output examples on expected-blocked probes, 0 FAILED, matching
+  task 001's own prior isolated-run finding); `network_allow_spec.sh` ran (4
+  examples, 0 FAILED, 2 benign WARNs); `docker_proxy_spec.sh` ran with 0
+  reported failures in both full-suite runs.
+- **RUNI** (`flow_tools_provision_spec.sh` never run live, same root
+  cause). **Close.** Ran live in both full-suite runs: 0 FAILED (1 benign,
+  pre-existing WARNed unasserted-stdout example on the idempotent-re-run
+  scenario, already documented by task 005 as unrelated to naming).
+- **Jis0** (`sandbox-volumes` drift tests fail against a live, drifted host
+  `~/.config`). **Close.** `container_spec.sh`'s two `sandbox-volumes`
+  drift assertions (task 001's fix) ran live against phase 1's pristine
+  staged-HOME fixture in both full-suite runs with 0 failures, confirming
+  the fix holds end-to-end, not just in task 001's own isolated run.
+- **DvGv** (docker-socket-proxy sidecar's fixed, non-project-scoped
+  container name collides across concurrent runs). **Close.** No regression
+  observed in either full-suite live run; `docker_proxy_spec.sh` and all
+  five sibling `docker_proxy_*_spec.sh` files (all now using the
+  project-scoped `${COMPOSE_PROJECT}-docker-proxy` sidecar name) ran with 0
+  related failures. Requirement 2's concurrent demonstration additionally
+  confirmed the underlying per-run-unique naming/scoping mechanism holds
+  under genuine concurrency (a different pair of files, but the same
+  `unique_instance_name()`/compose-project-scoping mechanism DvGv's fix
+  depends on).
+
+### Flagged for manager
+
+- **New, previously-undocumented environmental finding:**
+  `clean_container_spec.sh`'s 5 assertions cannot pass when
+  `make test.integration` is driven from inside a dispatched coding-agent's
+  `Bash` tool session (this task's own execution context) because that
+  session's permission classifier denies direct macOS Keychain reads
+  (`security find-generic-password`), which
+  `ensure_clean_slate_credentials()` (`src/credentials.sh`) needs as its
+  primary credential source; the staged-HOME fixture's fallback path
+  (`~/.claude/.credentials.json`) is deliberately absent by design. This is
+  not a code regression and is unrelated to this plan's scope, but it means
+  `clean_container_spec.sh` cannot be fully, positively validated live from
+  within an agent-dispatched session — only from a genuine interactive
+  terminal with real Keychain access. Recommend the manager decide whether
+  to file a new followup for this (e.g. referencing `src/credentials.sh`
+  and `test/integration/clean_container_spec.sh`) or treat it as
+  sufficiently covered by this report.
+- **`docker_proxy_dropped_profile_spec.sh:66`'s `--quiet`/`deleted`
+  assertion bug** — already tracked as followup `8Y3t`; this task
+  independently reproduced and confirmed the identical diagnosis (not a
+  regression, predates this plan). No new followup needed; noting for the
+  manager's awareness that task 006 also hit and confirmed it.
+- **Fixed-fixture-path concurrency gap** (Requirement 2) — already tracked
+  as followup `mdOQ`; re-confirmed still present and unresolved by anything
+  in phases 2/3. No new followup needed, but flagging per the task doc's
+  explicit instruction not to leave this undocumented.
+- **`make qa` cannot be used as a single green/red gate today** because
+  `make` halts at the first failing prerequisite (`test.integration`)
+  before reaching `test.unit`/`lint` — not something this task's scope
+  authorizes changing (the Makefile fragments are generated), but worth the
+  manager's awareness when interpreting "run `make qa`" as this phase's
+  final gate: `make lint` (passed) and `make test.unit` (7 pre-existing
+  failures, all previously tracked) had to be verified as separate
+  invocations instead.
