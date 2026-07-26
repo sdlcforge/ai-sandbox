@@ -123,6 +123,7 @@ phases:
     - number: 3
       slug: spec-rollout-and-followup-closure
       title: Spec Rollout and Followup Closure
+      diff_base: 16d49c826492c85f051ae9e157d43fff85dfca8a
       tasks:
         - number: 1
           slug: convert-container-spec-and-fix-volume-drift-assertions
