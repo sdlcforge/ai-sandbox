@@ -72,7 +72,7 @@ phases:
           done: false
           tier: sonnet-high
           git:
-            branch: null
+            branch: phase-01-task-06-fix-staged-home-mirror-mode-va
             commit: []
             merge: null
     - number: 2
