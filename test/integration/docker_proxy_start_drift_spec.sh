@@ -41,10 +41,10 @@ Describe 'Bare start with profile drift still preserves the docker capability (r
   # never fires and (pre-fix) the capability was silently lost with no
   # prompt at all.
   #
-  # The sidecar container name is a fixed literal (`ai-sandbox-docker-proxy`,
-  # not scoped per compose project -- see docker_proxy_teardown_spec.sh's
-  # header comment), so at most one docker-capable instance may exist at a
-  # time; this Describe block fully tears down before/after itself.
+  # The sidecar container name is scoped per compose project
+  # (`${COMPOSE_PROJECT}-docker-proxy`, see docker_proxy_teardown_spec.sh's
+  # header comment); this Describe block fully tears down its own
+  # instance-scoped sidecar before/after itself.
 
   CUSTOM_PROFILE_NAME="td-startdrift-docker"
   CUSTOM_PROFILE_PATH="./profiles/${CUSTOM_PROFILE_NAME}.yaml"
@@ -78,7 +78,7 @@ PROFILE_YAML
   cleanup_docker_td_startdrift() {
     rm -f "${CUSTOM_PROFILE_PATH}"
     ./bin/ai-sandbox.sh "${INSTANCE_NAME}" delete --quiet 2>/dev/null || true
-    docker rm -f ai-sandbox-docker-proxy >/dev/null 2>&1 || true
+    docker rm -f "ai-sandbox-${INSTANCE_NAME}-docker-proxy" >/dev/null 2>&1 || true
     docker network rm "ai-sandbox-${INSTANCE_NAME}_docker-proxy" >/dev/null 2>&1 || true
     docker network rm "ai-sandbox-${INSTANCE_NAME}_default" >/dev/null 2>&1 || true
   }

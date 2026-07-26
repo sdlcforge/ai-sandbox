@@ -45,7 +45,7 @@ Describe 'Explicit capability-removing --profile on fix-ssh actually takes effec
   }
   cleanup_docker_td_fixsshoverride() {
     ./bin/ai-sandbox.sh "${INSTANCE_NAME}" delete --quiet 2>/dev/null || true
-    docker rm -f ai-sandbox-docker-proxy >/dev/null 2>&1 || true
+    docker rm -f "ai-sandbox-${INSTANCE_NAME}-docker-proxy" >/dev/null 2>&1 || true
     docker network rm "ai-sandbox-${INSTANCE_NAME}_docker-proxy" >/dev/null 2>&1 || true
     docker network rm "ai-sandbox-${INSTANCE_NAME}_default" >/dev/null 2>&1 || true
   }
