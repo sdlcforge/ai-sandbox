@@ -687,3 +687,12 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: docker_proxy_dropped_profile_spec.sh:66 ("The output should include 'deleted'") fails against the current codebase, independent of this task's changes — reproduced on a standalone re-run. The assertion checks delete --quiet's stdout for the literal 'deleted' text, but src/index.sh's qecho correctly suppresses that output under --quiet — likely the same tracked pre-existing qecho()/QUIET stdout-leak inconsistency other specs in this suite already call out (followups Trit/zSwd). Out of this task's scope to fix.
+    - title: Two stopped-but-not-removed containers remain
+      id: mj50
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:concurrent-resource-namespacing
+        - priority:unspecified
+        - effort:unspecified
+      text: Two stopped-but-not-removed containers remain on the host from the live spec run's own pre-existing stop-only (not delete) teardown for the default/unnamed instance in docker_proxy_spec.sh — that spec's existing designed behavior, not a leak introduced by this task.
