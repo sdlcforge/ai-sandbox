@@ -181,3 +181,80 @@ doc and this project's own shellcheck/style conventions (`CLAUDE.md`).
 ## Metadata
 
 architectural_impact: false
+
+## Status
+
+- **Outcome:** succeeded (2026-07-25).
+- **Implementation:**
+  - `test/integration/support/stage-home.sh` (new) — idempotent, fixed-path
+    (`${TMPDIR:-/tmp}/ai-sandbox-test-home`) HOME-staging fixture builder.
+    Prints the fixture's absolute path to stdout. Creates `.claude.json`
+    (minimal `{}` stub, only if missing), `playground/`, and `.claude/`
+    (both `mkdir -p`, so pre-existing content and ownership are left
+    untouched on re-run). Does not stage `.claude-mem` or any other
+    live/mutable plugin-worker state. Header comment documents the fixed-
+    path rationale, the HOME-export contract, and what's staged and why, for
+    task 003/004 and future phase 2/3 tasks to read directly.
+  - `make/60-test.integration-bash.mk` — **generated file, manually edited**
+    (per this plan's hard constraint). Both the `./bin/ai-sandbox.sh detail
+    --test-check` preflight line and the `$(SDLC_SHELLSPEC)
+    $(SHELL_TESTS)/integration` line now get `HOME="$$(test/integration/support/stage-home.sh)"`
+    prefixed via shell command substitution; no other lines changed. The
+    file's "Do not edit manually" header and trailing
+    `# @sdlcforge/gen-make hash: 305f7ef684ee` comment are unchanged/still
+    present, and are now **stale** (the hash was computed before this manual
+    edit) — a future `gen-make` regeneration will not know about this
+    customization and could silently drop the `HOME=` wiring; whoever next
+    regenerates `make/` needs to reapply this change (or move the staging
+    invocation into a `gen-make`-aware extension point if one exists).
+- **Validation results:**
+  - `make lint` — passed; `test/integration/support/stage-home.sh` is picked
+    up automatically by the existing `.sh`-glob lint scope (no extensionless-
+    file handling needed) and shellchecks clean with the `# shellcheck
+    shell=bash` directive plus a normal `#!/usr/bin/env bash` shebang.
+  - Ran `test/integration/support/stage-home.sh` twice in a row: both runs
+    exit 0, print the same fixed path, and the fixture directory contains
+    `.claude.json`, `playground/`, and `.claude/`, all owned by the invoking
+    user (verified via `stat -f %Su`, not root). A marker file dropped into
+    `.claude/` after run 1 survived run 2 unchanged, confirming idempotency
+    doesn't reset/accumulate content.
+  - `HOME=<fixture> ./bin/ai-sandbox.sh detail` (default human-readable
+    mode) — exit 0, no `.claude.json`-related or other missing-fixture-
+    content failure. It does report `Runnable: no` due to this live
+    session's own real `claude` processes (the `AI_SANDBOX_SKIP_PLUGIN_CHECK`-
+    gated conflict path) — expected and out of scope per the task doc.
+  - `cat make/60-test.integration-bash.mk` / `git diff` — confirmed the edit
+    is exactly the two `HOME=` prefixes described above; header, footer, and
+    (now-stale) hash comment untouched.
+  - `make test.unit` — still fails the same 7 pre-existing examples (profile-
+    restore-warning / dropped-docker-capability / fix-ssh regression specs
+    in `test/unit/ai_sandbox_spec.sh`) both before and after this task's
+    changes. Reproduced independently against the pre-task baseline commit
+    (`c959803`, the commit this task's worktree branched from) in a scratch
+    worktree: identical 7 failures, identical count (363 examples, 7
+    failures) — confirmed pre-existing, not a regression introduced by this
+    task. This task did not touch any `src/` file.
+  - Full `make test.integration` deliberately not run from this task, per
+    the task doc (`--test-check` mount-awareness is task 003's job; this
+    live session would still be correctly refused).
+- **`.claude/` directory pre-creation (Requirement 3):** kept, per the
+  requirement's own default-safe instruction. Could not be independently
+  verified as necessary or unnecessary from *within this task's declared
+  validation scope* — the validation checks (`stage-home.sh` directly, and
+  `ai-sandbox detail` without `--test-check`) never reach an actual `docker
+  compose up`/mount step, which is the only place Docker's bind-mount
+  auto-create behavior would actually matter. Verifying this would require
+  an actual container start (task 003/004's job, explicitly out of scope
+  here). Kept as a defensive default consistent with the `playground/`
+  precedent rather than silently dropped.
+- **Assumptions applied:** fixture path lives outside the git-tracked tree
+  (confirmed: `${TMPDIR:-/tmp}/ai-sandbox-test-home`, nothing added to
+  `.gitignore` since nothing under it is ever committed). Pre-task
+  `make test.integration` inapplicability (task 003 not yet landed) was not
+  independently exercised since this task's validation explicitly excludes
+  running the full integration target.
+- **Known limitation flagged per Requirement 2:** the fixed fixture path is
+  not concurrency-safe against two *simultaneous* staged-HOME runs (both
+  would target the same fixture directory and the same task-001 image tag).
+  Deferred to phase 2/3's broader concurrent-run namespacing work, per this
+  phase's stated scope.
