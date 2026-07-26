@@ -102,7 +102,13 @@ Describe 'web-search capability (--profile web-search)' integration
       # instance_name already exists by this point (created by the "with
       # --profile web-search active" block above), so a per-instance
       # 'start' -- not 'instances create' -- is the correct verb here.
-      ./bin/ai-sandbox.sh "${instance_name}" start --profile base --quiet 2> ./.ai-sandbox.web-search-off.startup.log || {
+      # AI_SANDBOX_SKIP_PLUGIN_CHECK=1: `start` in mirror mode runs the same
+      # host-plugin-conflict preflight (src/plugin-conflicts.sh) that
+      # docker_proxy_start_drift_spec.sh/docker_proxy_explicit_profile_override_spec.sh
+      # already bypass identically -- an environmental precondition of
+      # running `start` from a live Claude session, unrelated to what this
+      # block verifies.
+      AI_SANDBOX_SKIP_PLUGIN_CHECK=1 ./bin/ai-sandbox.sh "${instance_name}" start --profile base --quiet 2> ./.ai-sandbox.web-search-off.startup.log || {
         cat ./.ai-sandbox.web-search-off.startup.log 1>&2
         echo "Container (without --profile web-search) failed to become ready" 1>&2
         return 1
