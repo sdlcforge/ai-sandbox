@@ -13,9 +13,13 @@ TEST_TARGETS+=$(SDLC_INTEGRATION_SHELL_TEST_REPORT) $(SDLC_INTEGRATION_SHELL_TES
 
 .PRECIOUS: $(SDLC_INTEGRATION_SHELL_TEST_REPORT)
 
+# MANUAL EDIT (plan/concurrent-test-isolation, phase-01/002): stages an isolated HOME so make
+# test.integration is safe from a live Claude Code session — see test/integration/support/stage-home.sh
+STAGED_HOME := $(shell test/integration/support/stage-home.sh)
+
 $(SDLC_INTEGRATION_SHELL_TEST_REPORT) $(SDLC_INTEGRATION_SHELL_TEST_PASS_MARKER) &: $(SDLC_INTEGRATION_SHELL_TEST_FILES) $(BUILD_TARGETS)
 	@mkdir -p $(dir $@)
-	@if ! HOME="$$(test/integration/support/stage-home.sh)" ./bin/ai-sandbox.sh detail --test-check; then \
+	@if ! HOME="$(STAGED_HOME)" ./bin/ai-sandbox.sh detail --test-check; then \
 	  echo "Preflight checks failed; test not run." 1>&2; \
 	  echo "For additinoal informatino, try:" 1>&2; \
 	  echo "" 1>&2; \
@@ -24,7 +28,7 @@ $(SDLC_INTEGRATION_SHELL_TEST_REPORT) $(SDLC_INTEGRATION_SHELL_TEST_PASS_MARKER)
 	  exit 1; \
 	fi
 	( set -e; set -o pipefail; \
-	  HOME="$$(test/integration/support/stage-home.sh)" $(SDLC_SHELLSPEC) $(SHELL_TESTS)/integration \
+	  HOME="$(STAGED_HOME)" $(SDLC_SHELLSPEC) $(SHELL_TESTS)/integration \
 	    | tee $(SDLC_INTEGRATION_SHELL_TEST_REPORT); \
 	  touch $(SDLC_INTEGRATION_SHELL_TEST_PASS_MARKER) )
 
