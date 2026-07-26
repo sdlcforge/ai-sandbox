@@ -91,7 +91,8 @@ unique_instance_name() {
   local max_len=40
   local label_budget=$(( max_len - ${#suffix} ))
   if [ "${label_budget}" -lt 1 ]; then
-    label_budget=1
+    echo "unique_instance_name: uniqueness suffix '${suffix}' alone is ${#suffix} characters, leaving no room for a label within the ${max_len}-character limit" >&2
+    return 1
   fi
 
   printf '%s%s\n' "${label:0:label_budget}" "${suffix}"
