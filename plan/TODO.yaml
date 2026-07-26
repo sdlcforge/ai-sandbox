@@ -37,6 +37,7 @@ phases:
           path: phase-01-test-isolation-foundation/003-make-test-check-mount-aware.md
           done: false
           tier: sonnet-high
+          digest: Made detail --test-check mount-aware by adding home_differs_from_canonical_system_home() (src/utils.sh), a security-load-bearing predicate that compares $HOME against the OS's canonical home directory via dscl (not against $HOME itself, so it can't be spoofed by exporting a different $HOME), with a macOS-only guard that fails soft on other platforms. do_status()'s STATUS_TEST_CHECK branch now skips the host-process conflict check and returns success only when the home is demonstrably different and EFFECTIVE_MODE is mirror — the only mode that ever mounts host identity state — leaving the real start/enter/up gate (check_host_plugin_conflicts()) completely untouched (verified via grep/diff). End-to-end manual testing confirmed both the real-hazard path (still exits 1 against the live session's real $HOME) and the new skip path (exits 0 against task 002's staged-HOME fixture) work correctly, closing the loop that lets make test.integration run without a live host claude session blocking it. docs/architecture.md documents the new behavior alongside the existing --test-check description.
           git:
             branch: phase-01-task-03-make-test-check-mount-aware
             commit:
