@@ -102,3 +102,143 @@ must be genuinely true, not just reported as true.
 ## Metadata
 
 architectural_impact: false
+
+## Status
+
+- **Outcome:** succeeded (2026-07-25).
+- **Requirement 1 (remove `--clean`):** removed `--clean` from
+  `create_instance()` in
+  `test/integration/staged_home_named_instance_boot_spec.sh`; updated the
+  spec's header/inline comments to explain why (`--clean` unconditionally
+  forces `EFFECTIVE_MODE=static` in `src/index.sh`, independent of any
+  `--mode` flag) and why it's safe to drop (a freshly-named, per-run
+  instance that `AfterAll` always deletes has no stale-credential state to
+  guard against).
+- **Requirement 2 (positive mount assertion):** added a `stage_mirror_marker`
+  `BeforeAll` step that writes a PID-suffixed marker file into
+  `"${HOME}/.claude/mirror-mount-marker"` on the host before the instance is
+  created, and a third `It` block that reads the file back from inside the
+  running container via `user-exec ... sh -c 'cat ~/.claude/mirror-mount-marker'`
+  and asserts the content round-trips exactly. This distinguishes an actual
+  mirror-mode bind mount (`docker/docker-compose.mirror-claude.yaml`, which
+  binds `${HOST_HOME}/.claude:${HOST_HOME}/.claude`) from a fresh, empty,
+  container-local `~/.claude` a static-mode boot would instead see — the gap
+  the original spec's boot-completion-only assertions could not detect.
+  `~` (not `$HOME`) is used inside the `user-exec` shell, matching
+  `clean_container_spec.sh`'s own precedent, so the assertion doesn't depend
+  on whether `docker compose exec` itself propagates a `HOME` env var — it
+  resolves via the container user's passwd entry
+  (`docker/create-user.sh -d "$HOST_HOME"`).
+- **Requirement 3 (live re-run):** ran the fixed spec live, from inside this
+  same live orchestrating session, under the same named-instance safety
+  precautions task 004 established:
+  ```
+  FIXTURE_HOME="$(test/integration/support/stage-home.sh)"
+  HOME="${FIXTURE_HOME}" AI_SANDBOX_SKIP_PLUGIN_CHECK=1 \
+    shellspec test/integration/staged_home_named_instance_boot_spec.sh
+  ```
+  Result: **3 examples, 0 failures** (~15s). The new third example
+  positively confirmed the staged-HOME `.claude/` marker file was visible
+  inside the running `staged-home-smoke` container at the mirror-mount
+  path, i.e. the spec now actually exercises mirror mode end-to-end, unlike
+  its pre-fix version.
+- **Requirement 4 (correct task 004's record):** updated
+  `plan/phase-01-test-isolation-foundation/004-validate-staged-home-test-run.md`'s
+  `## Status` section only, adding a leading "Correction" bullet explaining
+  the `--clean`/`EFFECTIVE_MODE=static` defect and cross-referencing this
+  task as the corrected re-validation. No other section of task 004's
+  document was modified; task 004's `git`/digest history in `plan/TODO.yaml`
+  was left untouched (out of this task's scope, per this task's own
+  Requirement 4 and the manager's `apply-task-report` ownership).
+- **Requirement 5 (re-confirm image-cache isolation):** captured
+  `docker image ls | grep ai-sandbox` immediately before and immediately
+  after Requirement 3's live run. `diff` of the two snapshots was empty —
+  all 7 pre-existing images (including task 004's own
+  `ai-sandbox:profile-49a9dbc1-homed268276c`, home-hash-tagged) were
+  byte-identical before and after, confirming the staged-HOME build resolved
+  to the already-cached home-tagged image (a full build-cache hit — every
+  Dockerfile step reported `CACHED`) rather than evicting or rebuilding any
+  image, and no non-home-tagged (default-`$HOME`) image was touched. This
+  re-confirms task 001/004's image-cache isolation guarantee still holds
+  under this corrected (now-actually-mirror-mode) run.
+- **Cleanup:** the spec's own `AfterAll` (`instances staged-home-smoke
+  delete --quiet --yes`) ran automatically; verified via `docker ps -a`
+  showing no `staged-home-smoke` container afterward. One residual
+  artifact found and removed manually, matching task 004's own precedent
+  exactly: `docker volume rm ai-sandbox-staged-home-smoke_firewall-handshake`
+  (the pre-existing, project-wide `delete`-does-not-remove-named-volumes gap
+  task 004 already flagged for the manager — not fixed here, for the same
+  reason task 004 gave: a real fix would touch `src/index.sh`'s `delete`
+  dispatch, outside this task's diff). Confirmed throughout, via a
+  `docker ps -a` snapshot before and after this task's work, that the
+  pre-existing default (unnamed) `ai-sandbox-` instance/container was never
+  started, stopped, or otherwise touched (`Exited (0)`, identical
+  "5 hours ago" timestamp both times).
+- **Validation results:**
+  - Fixed spec passes live, in mirror mode, with the new positive mount
+    assertion — **passed** (see Requirement 3 above).
+  - `make lint` — **passed** (shellcheck clean across `src/`, `docker/`,
+    `test/`, including the modified spec).
+  - `make test.unit` — **371 examples, 7 failures**, the same 7
+    pre-existing, unrelated dispatch-command failures already documented in
+    task 004's own Status section (`teardown commands survive an
+    unresolvable restored profile` x3, `dropped custom profile ... does not
+    orphan the sidecar` x3, `fix-ssh on a clean-slate instance preserves
+    credentials across --force-recreate` x1). This task's diff never
+    touches `src/`, only `test/integration/staged_home_named_instance_boot_spec.sh`
+    and the `## Status` sections of this doc and task 004's doc, so these
+    failures cannot be a regression from this task's changes.
+  - No residual test-only container/instance left running — **passed**
+    (see Cleanup above).
+  - Task 004's `## Status` section corrected — **passed** (see Requirement 4
+    above).
+- **Assumptions applied:**
+  - Ran from inside the same live orchestrating session task 004 used, per
+    this task's own Assumptions section.
+  - Task 005 (hardening `home_differs_from_canonical_system_home()`) had not
+    landed in this worktree's history at the time this task ran (confirmed
+    via `git log`); per this task's Assumptions, that's expected and this
+    task does not depend on it. No interaction between the two tasks' diffs
+    was observed — this task's diff never touches
+    `home_differs_from_canonical_system_home()` or any other `src/`
+    predicate.
+  - Removing `--clean` surfaced no new, unrelated failure in the mirror-mode
+    boot path — the re-run passed cleanly on the first attempt, so the
+    Assumptions section's "flag a different unrelated failure" branch did
+    not apply.
+- **Decisions made:**
+  - Used a PID-suffixed marker-file content string
+    (`staged-home-mirror-mount-check-$$`) rather than a fixed constant, so a
+    stale marker left behind by a hypothetically interrupted prior run can't
+    be misread as this run's own successful mount.
+  - Wrote the marker via a dedicated `stage_mirror_marker` `BeforeAll` step
+    (rather than folding it into `create_instance`) to keep the "arrange
+    fixture content" and "provision the instance" concerns separately named
+    and independently readable, matching this file's existing
+    one-function-per-concern style (`create_instance`, `delete_instance`,
+    `wait_for_full_boot`, `container_running`).
+  - Added the mount assertion as a third, separate `It` block rather than
+    folding it into the existing "stays running" example, so a future
+    reader/reviewer can see boot-completion and mirror-mount-correctness as
+    two independently-reportable outcomes.
+- **Flagged for manager:**
+  - (Not a new finding — reconfirming task 004's own flag still applies)
+    the pre-existing, project-wide gap where `delete`'s `docker compose ...
+    down` never removes the compose-project-scoped `firewall-handshake`
+    named volume was observed again on this task's own named instance and
+    manually cleaned up, exactly as task 004 already flagged. No new fix
+    attempted here, for the same out-of-scope reasoning task 004 gave.
+  - Minor, unrelated observation noticed while working: the untracked
+    per-run log file `create_instance()` writes
+    (`./.ai-sandbox.staged-home-smoke.log`, stderr from `instances create`)
+    is not covered by `.gitignore`'s existing
+    `/.ai-sandbox*.startup.log` pattern (that pattern only matches
+    `*.startup.log` filenames; this spec's redirect target is
+    `.ai-sandbox.staged-home-smoke.log`, which doesn't end in
+    `.startup.log`). This redirect line was already present, unchanged, in
+    the spec before this task's diff — not introduced here — so fixing
+    `.gitignore` would mean touching a file outside this task's own diff.
+    Manually removed the stray file this run produced before finalizing;
+    worth a small follow-up to broaden the `.gitignore` pattern (e.g.
+    `/.ai-sandbox*.log`) so future live runs of any named-instance spec
+    don't leave an untracked log file behind.
