@@ -606,3 +606,12 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Reconfirmation (not new) of task 004''s already-flagged, pre-existing, project-wide gap: delete''s docker compose down never removes the compose-project-scoped firewall-handshake named volume. Observed again on this task''s own named instance and manually cleaned up. Note: this duplicates already-tracked followup K4K8.'
+    - title: New minor observation, but duplicates already
+      id: vmfw
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:test-isolation-foundation
+        - priority:unspecified
+        - effort:unspecified
+      text: 'New minor observation, but duplicates already-tracked followup MVL1: the untracked per-run log file create_instance() redirects stderr to is not covered by .gitignore''s existing /.ai-sandbox*.startup.log pattern (only matches filenames ending in .startup.log). Manually removed the stray file this run produced before finalizing the commit.'
