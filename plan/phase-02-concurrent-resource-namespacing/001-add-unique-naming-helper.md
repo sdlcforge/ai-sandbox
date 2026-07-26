@@ -118,6 +118,52 @@ macOS-first bash 3.2 compatibility for any new host-side shell code.
 - `test/spec_helper.sh` — the existing auto-loaded integration-test helper file.
 - `src/options.sh`'s `validate_sandbox_name()` and `src/create.sh`'s `do_create()` — the two naming constraints this helper must satisfy.
 
+## Status
+
+- **Outcome:** succeeded
+- **Date:** 2026-07-25
+- **Implementation:** Added `unique_instance_name()` to
+  `test/integration/support/unique-instance-name.sh` (the phase 1
+  `test/integration/support/` directory already existed, so this task used
+  that placement option rather than inlining into `test/spec_helper.sh`),
+  sourced unconditionally from `test/spec_helper.sh` so every spec — unit
+  and integration alike — gets it without a per-spec `Include`. No spec's
+  existing hardcoded instance name was touched; the helper has no consumer
+  yet (phase 3's job, per `## Assumptions`).
+- **Design note (not anticipated by the Requirements' literal wording):**
+  the per-run counter cannot be a plain in-process bash variable as the
+  Requirements section's parenthetical literally describes, because the
+  function's own "echoes a name" contract means every real caller captures
+  its output via command substitution (`"$(unique_instance_name ...)"`),
+  and bash always runs command substitution in a forked subshell — a plain
+  variable incremented there is discarded when the subshell exits, so two
+  calls in the very same spec file would each restart the counter at 1 and
+  collide. Verified empirically before settling on the fix. The counter is
+  instead backed by a small per-PID state file
+  (`${TMPDIR:-/tmp}/ai-sandbox-unique-instance-name.$$.count`), reset once
+  at *source* time (unforked) so a stale file from an earlier process that
+  reused the same PID can't leak a nonzero starting count into a fresh run.
+  This preserves every effect the Requirements section actually cares about
+  (PID + monotonic per-run counter; two concurrent runs never collide; N
+  calls in one run/file get N distinct names) — see the full rationale in
+  the doc comment directly above the function.
+- **Validation summary:** `make lint` passes (0 shellcheck findings across
+  `src/`, `docker/`, `test/`, including the new file and the modified
+  `spec_helper.sh`, after adding an inline-justified
+  `# shellcheck disable=SC1091` for the dynamic `$SHELLSPEC_PROJECT_ROOT`
+  source path — see that comment for why `source=` directives don't resolve
+  it). All four manual/ad-hoc checks in `## Validation` were run directly
+  (see below) and passed. `make test.unit` was also run as a sanity check;
+  it has 7 pre-existing failures unrelated to this change, confirmed
+  identical with this task's changes `git stash`-ed out (baseline == with
+  changes), so left untouched per the task's file-scope limits.
+- **Affected files:**
+  - `test/integration/support/unique-instance-name.sh` (new)
+  - `test/spec_helper.sh` (modified: sources the new file)
+  - `plan/phase-02-concurrent-resource-namespacing/001-add-unique-naming-helper.md` (this file)
+- **Assumptions applied:** both `## Assumptions` bullets, as written — no
+  spec was touched, and no coordination with phase 1 was needed.
+
 ## Metadata
 
 architectural_impact: false
