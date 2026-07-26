@@ -561,3 +561,12 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Generated-file manual edit: make/60-test.integration-bash.mk was hand-edited to add the HOME= staging prefix to its two recipe lines. The file''s header/footer are intact but its trailing ''# @sdlcforge/gen-make hash: 305f7ef684ee'' comment is now stale/mismatched against the manual edit. A future gen-make regeneration will not know about this customization and could silently drop the wiring — whoever next regenerates make/ needs to reapply this two-line change.'
+    - title: Concurrency limitation (deliberately deferred
+      id: mdOQ
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:test-isolation-foundation
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Concurrency limitation (deliberately deferred to phase 2/3 per plan): the fixed fixture path is not safe against two simultaneous staged-HOME make test.integration runs — both would target the same fixture directory and the same task-001-derived image tag. Not a defect in this task''s scope.'
