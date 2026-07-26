@@ -18,7 +18,7 @@ phases:
             branch: phase-01-task-01-key-image-tag-to-mirrored-home
             commit:
                 - f0869ae
-            merge: null
+            merge: 8fa9362f747329871b94eff8fc3e9d881f062a2a
         - number: 2
           slug: build-home-staging-fixture
           title: Build Home Staging Fixture
