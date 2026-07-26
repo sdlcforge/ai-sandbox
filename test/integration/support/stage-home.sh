@@ -68,11 +68,14 @@
 #     path/description). No credentials live in these files -- Docker
 #     Desktop's credsStore keeps actual registry credentials in the OS
 #     keychain, not in config.json -- so this carries no more risk than the
-#     rest of this fixture. Skipped entirely when the host's active context
-#     is already "default" (nothing to stage; the CLI's built-in default
-#     already applies). Refreshed (overwritten) on every run rather than
-#     create-if-missing, unlike .claude.json above -- this is derived,
-#     read-only infrastructure state, not something a caller would
+#     rest of this fixture. Nothing is staged when the host's active context
+#     is already "default" (the CLI's built-in default already applies) or
+#     when docker is unavailable -- and in that case any non-default
+#     .docker/ content a prior run may have staged here is removed, so a
+#     later reversion of the host's active context back to "default" doesn't
+#     leave stale non-default state behind. Refreshed (overwritten) on every
+#     run rather than create-if-missing, unlike .claude.json above -- this is
+#     derived, read-only infrastructure state, not something a caller would
 #     deliberately customize inside the fixture, so staying in sync with the
 #     host's current context is more useful than preserving stale content.
 #
@@ -93,30 +96,41 @@ if [ ! -f "${STAGED_HOME}/.claude.json" ]; then
   printf '{}' >"${STAGED_HOME}/.claude.json"
 fi
 
+_docker_ctx=""
 if command -v docker >/dev/null 2>&1; then
   _docker_ctx="$(docker context show 2>/dev/null || true)"
-  if [ -n "${_docker_ctx}" ] && [ "${_docker_ctx}" != "default" ]; then
-    mkdir -p "${STAGED_HOME}/.docker"
-    printf '{\n  "currentContext": "%s"\n}\n' "${_docker_ctx}" \
-      >"${STAGED_HOME}/.docker/config.json"
-    _host_ctx_meta_dir="${HOME}/.docker/contexts/meta"
-    if [ -d "${_host_ctx_meta_dir}" ]; then
-      mkdir -p "${STAGED_HOME}/.docker/contexts/meta"
-      # Copy each context's meta.json (endpoint/socket definitions only, no
-      # credentials), keyed by docker's own content-hash directory names --
-      # simplest way to guarantee the fixture's directory name matches what
-      # `docker` looks up, without recomputing docker's internal hash here.
-      for _ctx_dir in "${_host_ctx_meta_dir}"/*/; do
-        [ -d "${_ctx_dir}" ] || continue
-        _ctx_name="$(basename "${_ctx_dir}")"
-        if [ -f "${_ctx_dir}meta.json" ]; then
-          mkdir -p "${STAGED_HOME}/.docker/contexts/meta/${_ctx_name}"
-          cp "${_ctx_dir}meta.json" \
-            "${STAGED_HOME}/.docker/contexts/meta/${_ctx_name}/meta.json"
-        fi
-      done
-    fi
+fi
+
+if [ -n "${_docker_ctx}" ] && [ "${_docker_ctx}" != "default" ]; then
+  mkdir -p "${STAGED_HOME}/.docker"
+  printf '{\n  "currentContext": "%s"\n}\n' "${_docker_ctx}" \
+    >"${STAGED_HOME}/.docker/config.json"
+  _host_ctx_meta_dir="${HOME}/.docker/contexts/meta"
+  if [ -d "${_host_ctx_meta_dir}" ]; then
+    mkdir -p "${STAGED_HOME}/.docker/contexts/meta"
+    # Copy only the meta.json whose top-level "Name" field matches the
+    # host's current context -- not every configured context -- keyed by
+    # docker's own content-hash directory names -- simplest way to
+    # guarantee the fixture's directory name matches what `docker` looks
+    # up, without recomputing docker's internal hash here.
+    for _ctx_dir in "${_host_ctx_meta_dir}"/*/; do
+      [ -d "${_ctx_dir}" ] || continue
+      _ctx_name="$(basename "${_ctx_dir}")"
+      if [ -f "${_ctx_dir}meta.json" ] \
+        && [ "$(jq -r '.Name // empty' "${_ctx_dir}meta.json" 2>/dev/null)" = "${_docker_ctx}" ]; then
+        mkdir -p "${STAGED_HOME}/.docker/contexts/meta/${_ctx_name}"
+        cp "${_ctx_dir}meta.json" \
+          "${STAGED_HOME}/.docker/contexts/meta/${_ctx_name}/meta.json"
+      fi
+    done
   fi
+else
+  # Host's active context is the built-in "default" (or docker is
+  # unavailable/unreadable): clear any non-default .docker state a prior run
+  # may have staged here, so the fixture's docker-context state reflects the
+  # host's *current* context rather than a stale one from an earlier
+  # invocation.
+  rm -rf "${STAGED_HOME}/.docker"
 fi
 
 printf '%s\n' "${STAGED_HOME}"
