@@ -52,6 +52,29 @@
 #   - .claude/ -- pre-created for the same auto-create/root-ownership
 #     reason: mirror mode (the default identity mode) bind-mounts
 #     ${HOST_HOME}/.claude (docker/docker-compose.mirror-claude.yaml).
+#   - .docker/config.json + .docker/contexts/meta/<hash>/meta.json --
+#     discovered during phase-01 task 004's live-session validation: the
+#     `docker` CLI itself (not just ai-sandbox) resolves which daemon socket
+#     to talk to via ${HOME}/.docker/config.json's "currentContext" plus that
+#     context's endpoint metadata. Neither file exists under a fresh staged
+#     HOME, so on a host whose active docker context is not the built-in
+#     "default" (e.g. Docker Desktop's "desktop-linux"), every `docker`
+#     invocation under the staged HOME -- including ai-sandbox's own
+#     `docker info` preflight -- silently falls back to the built-in
+#     "default" context (unix:///var/run/docker.sock) and fails to connect,
+#     independent of any HOME-mount-awareness logic. Mirrored (not copied
+#     wholesale) from the invoking user's real ~/.docker: only the
+#     currentContext name and the matching context's meta.json (socket
+#     path/description). No credentials live in these files -- Docker
+#     Desktop's credsStore keeps actual registry credentials in the OS
+#     keychain, not in config.json -- so this carries no more risk than the
+#     rest of this fixture. Skipped entirely when the host's active context
+#     is already "default" (nothing to stage; the CLI's built-in default
+#     already applies). Refreshed (overwritten) on every run rather than
+#     create-if-missing, unlike .claude.json above -- this is derived,
+#     read-only infrastructure state, not something a caller would
+#     deliberately customize inside the fixture, so staying in sync with the
+#     host's current context is more useful than preserving stale content.
 #
 # Deliberately NOT staged: .claude-mem or any other live, mutable
 # plugin-worker state. Cloning that state into the fixture would make the
@@ -68,6 +91,32 @@ mkdir -p "${STAGED_HOME}/.claude"
 
 if [ ! -f "${STAGED_HOME}/.claude.json" ]; then
   printf '{}' >"${STAGED_HOME}/.claude.json"
+fi
+
+if command -v docker >/dev/null 2>&1; then
+  _docker_ctx="$(docker context show 2>/dev/null || true)"
+  if [ -n "${_docker_ctx}" ] && [ "${_docker_ctx}" != "default" ]; then
+    mkdir -p "${STAGED_HOME}/.docker"
+    printf '{\n  "currentContext": "%s"\n}\n' "${_docker_ctx}" \
+      >"${STAGED_HOME}/.docker/config.json"
+    _host_ctx_meta_dir="${HOME}/.docker/contexts/meta"
+    if [ -d "${_host_ctx_meta_dir}" ]; then
+      mkdir -p "${STAGED_HOME}/.docker/contexts/meta"
+      # Copy each context's meta.json (endpoint/socket definitions only, no
+      # credentials), keyed by docker's own content-hash directory names --
+      # simplest way to guarantee the fixture's directory name matches what
+      # `docker` looks up, without recomputing docker's internal hash here.
+      for _ctx_dir in "${_host_ctx_meta_dir}"/*/; do
+        [ -d "${_ctx_dir}" ] || continue
+        _ctx_name="$(basename "${_ctx_dir}")"
+        if [ -f "${_ctx_dir}meta.json" ]; then
+          mkdir -p "${STAGED_HOME}/.docker/contexts/meta/${_ctx_name}"
+          cp "${_ctx_dir}meta.json" \
+            "${STAGED_HOME}/.docker/contexts/meta/${_ctx_name}/meta.json"
+        fi
+      done
+    fi
+  fi
 fi
 
 printf '%s\n' "${STAGED_HOME}"
