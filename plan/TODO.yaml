@@ -153,7 +153,8 @@ phases:
           tier: sonnet-med
           git:
             branch: phase-03-task-03-roll-out-naming-to-capability
-            commit: []
+            commit:
+                - a862bcb
             merge: null
         - number: 4
           slug: serialize-anonymous-instance-lifecycle-specs
