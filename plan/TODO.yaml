@@ -15,7 +15,8 @@ phases:
           tier: sonnet-med
           git:
             branch: phase-01-task-01-key-image-tag-to-mirrored-home
-            commit: []
+            commit:
+                - f0869ae
             merge: null
         - number: 2
           slug: build-home-staging-fixture
