@@ -579,3 +579,12 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: '.claude/ pre-creation necessity unverified within this task''s own scope: kept per Requirement 3''s default-safe instruction, but this task''s validation never reaches an actual docker compose up/bind-mount step, so whether Docker/macOS auto-create behavior would have handled .claude/ gracefully on its own remains unconfirmed. Task 003/004 (which do exercise real container starts) are better positioned to confirm or refute.'
+    - title: The 7 pre-existing test/unit failures (all in
+      id: O17j
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:test-isolation-foundation
+        - priority:unspecified
+        - effort:unspecified
+      text: The 7 pre-existing test/unit failures (all in dispatch-regression Describe blocks unrelated to this task's diff, confirmed via baseline comparison) mean make test.unit does not exit 0 in this environment even though the task's own validation checks and new tests all pass. Not something this task's diff caused or can fix within scope. Worth the manager's awareness in case it affects how 'validation passes' is interpreted for this and subsequent phase-01 tasks, or is already a known/tracked issue elsewhere in the plan.
