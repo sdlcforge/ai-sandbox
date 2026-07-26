@@ -93,6 +93,73 @@ internal comparison and binary-resolution robustness are being hardened.
 - `plan/phase-01-test-isolation-foundation/003-make-test-check-mount-aware.md` — introduces the function this task hardens.
 - `src/utils.sh` — `compute_lan_cidr()` — existing macOS-only/fail-soft precedent this function follows.
 
+## Status
+
+**Outcome:** succeeded — 2026-07-25
+
+Both review findings hardened in `src/utils.sh`'s `home_differs_from_canonical_system_home()`:
+
+- **security-001 (path canonicalization).** Both `$HOME` and the `dscl`-reported
+  `canonical_home` are now resolved to a physical path via `cd ... && pwd -P`
+  before comparing (BSD `readlink` has no `-f` on this macOS-first target,
+  so `pwd -P` is the portable idiom, matching `compute_lan_cidr()`'s
+  existing precedent). A directory that fails to canonicalize (doesn't
+  exist / unreadable) fails soft — returns 1 ("not demonstrably
+  different"), the same shape as the pre-existing `dscl`-unavailable
+  fallback — rather than treating an unresolved comparison as "differs".
+- **security-002 (absolute-path binary resolution).** `dscl`/`id` are now
+  invoked as `/usr/bin/dscl` / `/usr/bin/id` rather than bare names, closing
+  the `$PATH`-shim spoofing vector the function's own doc comment already
+  claimed to resist.
+
+Gating (`EFFECTIVE_MODE == mirror`) and the `do_status()` call site are
+unchanged, per Requirement 4.
+
+**Test-strategy note (flagged for manager visibility):** bash never performs
+function-name lookup for a command word containing a slash, so hardening to
+absolute-path invocation (security-002) made the pre-existing `dscl()`/`id()`
+shell-function mocks in `test/unit/ai_sandbox_spec.sh` permanently unable to
+intercept those calls — this is inherent to the fix, not a testing gap that
+could be closed with more mock plumbing. The affected cases were adapted to
+exercise the real system `/usr/bin/dscl`/`/usr/bin/id` (present on this
+macOS-first project's target platform) against the real current-user
+canonical home instead of mocked output:
+- same-home / different-home cases (Requirement 3a) — retained, now against
+  the real canonical home.
+- two new path-alias cases (Requirement 3b) — trailing slash and a symlinked
+  alias, both must now report "not different" post-fix.
+- the old "mocked `dscl` returns nothing" fail-soft case (Requirement 3c)
+  could not be preserved verbatim (a mocked `dscl()` function can no longer
+  intercept `/usr/bin/dscl`, and the real `id -un`/`dscl` pair on a working
+  macOS account cannot be forced to fail deterministically from a test). The
+  fail-soft *behavior class* it exercised ("comparison can't be made ⇒ fail
+  soft, return 1") remains covered by two other deterministic cases instead:
+  the pre-existing non-macOS-host case (never reaches `dscl`/`id`) and a new
+  case added for Requirement 1 (`$HOME` pointing at a nonexistent directory,
+  which fails canonicalization).
+
+**Validation:**
+- `make lint` — passed, clean.
+- `make test.unit` — 373 examples, 7 failures; all 7 failures are the
+  documented pre-existing, unrelated dispatch-command failures (see
+  `plan/followups.yaml`, id `TJDw`); no regressions. All 6
+  `home_differs_from_canonical_system_home()` cases and all 4 `do_status()`
+  mount-aware-skip cases pass.
+- Manual/local confirmation (per this task's Validation section): sourced
+  the built `bin/ai-sandbox.sh` directly and called the hardened function —
+  the real, unstaged `$HOME` reports "not different" (exit 1, real hazard
+  check still fires); a staged fixture `$HOME` (fresh `mktemp -d`) reports
+  "different" (exit 0, skip still fires); a trailing-slash alias of the real
+  `$HOME` also correctly reports "not different" (exit 1), confirming the
+  canonicalization fix.
+
+**Files touched:** `src/utils.sh`, `test/unit/ai_sandbox_spec.sh` (plus this
+task document). `docs/architecture.md` was left unchanged — its existing
+"Mount-aware `--test-check`" section describes the function's overall
+anti-spoofing property at a level that remains accurate post-fix; it doesn't
+describe the raw-string-comparison or bare-name-invocation implementation
+details this task corrected.
+
 ## Metadata
 
 architectural_impact: false

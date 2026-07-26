@@ -2851,40 +2851,70 @@ Describe 'ai-sandbox.sh'
   End
 
   Describe 'home_differs_from_canonical_system_home()'
-    It 'returns failure (same home) when HOME matches the dscl-reported canonical home'
+    # dscl/id are invoked by absolute path (/usr/bin/dscl, /usr/bin/id --
+    # phase-01/005, review finding security-002) so a test-defined
+    # dscl()/id() shell function can no longer intercept them: bash never
+    # performs function-name lookup for a command word that contains a
+    # slash. These cases therefore exercise the real system dscl/id (always
+    # present at those absolute paths on macOS, this project's target
+    # platform) against the real current-user canonical home, rather than
+    # mocking dscl/id output.
+    real_canonical_home() {
+      /usr/bin/dscl . -read "/Users/$(/usr/bin/id -un)" NFSHomeDirectory 2>/dev/null | awk '{print $2}'
+    }
+
+    setup() {
+      TMPDIR_HDFCSH="$(mktemp -d)"
+    }
+    cleanup() {
+      rm -rf "${TMPDIR_HDFCSH}"
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'returns failure (same home) when HOME matches the real canonical home'
       uname() { printf 'Darwin\n'; }
-      id() { printf 'tester\n'; }
-      dscl() { printf '%s\n' 'NFSHomeDirectory: /Users/tester'; }
-      HOME=/Users/tester
+      HOME="$(real_canonical_home)"
       When call home_differs_from_canonical_system_home
       The status should be failure
     End
 
-    It 'returns success (differs) when HOME does not match the dscl-reported canonical home'
+    It 'returns success (differs) when HOME does not match the real canonical home'
       uname() { printf 'Darwin\n'; }
-      id() { printf 'tester\n'; }
-      dscl() { printf '%s\n' 'NFSHomeDirectory: /Users/tester'; }
-      HOME=/tmp/ai-sandbox-test-home
+      HOME="${TMPDIR_HDFCSH}"
       When call home_differs_from_canonical_system_home
       The status should be success
     End
 
+    It 'returns failure (not different) when HOME is a trailing-slash alias of the real canonical home (security-001 regression)'
+      uname() { printf 'Darwin\n'; }
+      HOME="$(real_canonical_home)/"
+      When call home_differs_from_canonical_system_home
+      The status should be failure
+    End
+
+    It 'returns failure (not different) when HOME is a symlinked alias of the real canonical home (security-001 regression)'
+      uname() { printf 'Darwin\n'; }
+      ln -s "$(real_canonical_home)" "${TMPDIR_HDFCSH}/home-alias"
+      HOME="${TMPDIR_HDFCSH}/home-alias"
+      When call home_differs_from_canonical_system_home
+      The status should be failure
+    End
+
     It 'fails soft (warning, failure status) on a non-macOS host, since dscl-based detection is macOS-only'
       uname() { printf 'Linux\n'; }
-      HOME=/tmp/ai-sandbox-test-home
+      HOME="${TMPDIR_HDFCSH}"
       When call home_differs_from_canonical_system_home
       The status should be failure
       The stderr should include 'macOS-only'
     End
 
-    It 'fails soft (warning, failure status) when the dscl lookup itself fails or returns nothing'
+    It 'fails soft (warning, failure status) when HOME cannot be canonicalized (nonexistent directory)'
       uname() { printf 'Darwin\n'; }
-      id() { printf 'tester\n'; }
-      dscl() { return 1; }
-      HOME=/tmp/ai-sandbox-test-home
+      HOME="${TMPDIR_HDFCSH}/does-not-exist"
       When call home_differs_from_canonical_system_home
       The status should be failure
-      The stderr should include 'could not determine the canonical system home directory'
+      The stderr should include "could not resolve \$HOME"
     End
   End
 

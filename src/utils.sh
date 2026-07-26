@@ -523,11 +523,23 @@ function compute_lan_cidr() {
 # caller trivially "pass" this check by exporting a throwaway $HOME while
 # still mirroring the real profile through some other path. `dscl` reads the
 # system's own user-record database, which an ordinary process cannot
-# rewrite by setting an env var.
+# rewrite by setting an env var. `dscl`/`id` are invoked by absolute path
+# (`/usr/bin/dscl`, `/usr/bin/id`) rather than bare name, so a `$PATH` entry
+# ahead of `/usr/bin` shimming either binary can't substitute a spoofed
+# result -- otherwise the anti-spoofing property above would not hold.
+# Both sides of the comparison are canonicalized to a resolved, physical
+# path (`cd ... && pwd -P`; BSD `readlink` on this project's macOS-first
+# target has no `-f`, so `pwd -P` is the portable idiom -- same precedent as
+# compute_lan_cidr() above) before comparing, so a path alias -- a symlink,
+# an alternate mount path for the same volume, a trailing slash, or (since
+# most macOS installs default to a case-insensitive, case-preserving APFS
+# volume) a letter-case variation -- can't make $HOME and canonical_home
+# reference the same real directory while comparing unequal as raw strings.
 # Returns failure (1, treat as "not demonstrably different" -- callers must
 # fall back to the existing, unconditional behavior) when the comparison
 # can't be made at all: non-macOS (dscl unavailable; macOS-only, same
-# precedent as compute_lan_cidr() above) or a `dscl` lookup failure.
+# precedent as compute_lan_cidr() above), a `dscl` lookup failure, or either
+# side failing to canonicalize (e.g. the directory doesn't exist).
 function home_differs_from_canonical_system_home() {
     if [ "$(uname)" != "Darwin" ]; then
         echo "Warning: test-check: host-side canonical-home detection (dscl) is macOS-only; cannot verify \$HOME is safely non-canonical on this platform" >&2
@@ -535,15 +547,27 @@ function home_differs_from_canonical_system_home() {
     fi
 
     local user canonical_home
-    user="$(id -un)"
+    user="$(/usr/bin/id -un)"
     # shellcheck disable=SC2016 # single-quoted '{print $2}' is awk syntax, not a shell variable to expand
-    canonical_home="$(dscl . -read "/Users/${user}" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
+    canonical_home="$(/usr/bin/dscl . -read "/Users/${user}" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
     if [ -z "${canonical_home}" ]; then
         echo "Warning: test-check: could not determine the canonical system home directory for user '${user}' via dscl; cannot verify \$HOME is safely non-canonical" >&2
         return 1
     fi
 
-    [ "${HOME}" != "${canonical_home}" ]
+    local resolved_home resolved_canonical_home
+    resolved_home="$(cd "${HOME}" 2>/dev/null && pwd -P)"
+    if [ -z "${resolved_home}" ]; then
+        echo "Warning: test-check: could not resolve \$HOME ('${HOME}') to a physical path; cannot verify it is safely non-canonical" >&2
+        return 1
+    fi
+    resolved_canonical_home="$(cd "${canonical_home}" 2>/dev/null && pwd -P)"
+    if [ -z "${resolved_canonical_home}" ]; then
+        echo "Warning: test-check: could not resolve the canonical system home directory ('${canonical_home}') to a physical path; cannot verify \$HOME is safely non-canonical" >&2
+        return 1
+    fi
+
+    [ "${resolved_home}" != "${resolved_canonical_home}" ]
 }
 
 # Restore PROFILES / MODE_OVERRIDE / NO_ISOLATE_CONFIG / CLEAN_SLATE /
