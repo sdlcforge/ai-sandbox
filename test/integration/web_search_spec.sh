@@ -116,7 +116,7 @@ Describe 'web-search capability (--profile web-search)' integration
       return 0
     }
     stop_default() {
-      ./bin/ai-sandbox.sh "${instance_name}" stop --profile base --quiet 2>/dev/null || true
+      ./bin/ai-sandbox.sh "${instance_name}" delete --quiet 2>/dev/null || true
     }
 
     BeforeAll 'start_default'

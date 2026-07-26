@@ -70,8 +70,15 @@ Describe 'Container boot (default, no-capability composition)' integration
   BeforeAll 'acquire_anonymous_instance_lock'
   BeforeAll 'ensure_clean_slate'
   BeforeAll 'boot_fresh_container'
-  AfterAll 'teardown_container'
+  # ShellSpec runs same-type hooks in reverse declaration order, so
+  # release_anonymous_instance_lock (declared first) actually executes AFTER
+  # teardown_container (declared second) -- this ordering is intentional and
+  # load-bearing: teardown must fully complete before the anonymous-instance
+  # lock is released, or a second concurrent `make test.integration` run could
+  # acquire the lock and start mutating this container while teardown is
+  # still in flight.
   AfterAll 'release_anonymous_instance_lock'
+  AfterAll 'teardown_container'
 
   # Poll (bounded) until the container's own boot log reports the
   # legacy-cont-init stage's terminal success marker, or until the container
