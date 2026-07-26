@@ -525,3 +525,12 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'The live-Docker shellspec test/integration/flow_tools_provision_spec.sh run (all four scenarios: enabled marker-write, idempotent re-run to 2 lines, absent-case marker absence under --mode static, and non-fatal-on-failure boot-success) has not been executed against real containers in this session and needs to be run in an environment where ./bin/ai-sandbox.sh detail --test-check reports clean (e.g. CI, or a host with no other concurrently-running Flow/claude sessions) before this task can be considered fully validated end-to-end.'
+    - title: src/index.sh exports a PROFILE_IMAGE_TAG vari
+      id: 7UqC
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:test-isolation-foundation
+        - priority:unspecified
+        - effort:unspecified
+      text: src/index.sh exports a PROFILE_IMAGE_TAG variable (sourced from bin/profile-installer.js's output) that appears to be dead/unused downstream — the actual AI_SANDBOX_IMAGE_TAG is built solely via profile_image_suffix() reading PROFILE_COMPOSITION_HASH, never PROFILE_IMAGE_TAG. Pre-existing, unrelated to this task's fix, out of scope to change here — potential cleanup follow-up.
