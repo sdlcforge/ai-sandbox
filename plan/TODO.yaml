@@ -82,6 +82,7 @@ phases:
     - number: 2
       slug: concurrent-resource-namespacing
       title: Concurrent Resource Namespacing
+      diff_base: b30d41a6a1629814082b23cb437fd7a1336c415a
       tasks:
         - number: 1
           slug: add-unique-naming-helper
