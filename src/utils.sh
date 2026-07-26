@@ -830,8 +830,30 @@ function confirm_stop_running() {
 # image. Reads PROFILE_COMPOSITION_HASH from caller scope (set by
 # profile-installer.js via Task 004's profile resolution phase).
 # The hash is owned by profile-installer.js — do NOT recompute it here.
+#
+# Also folds in a short digest of the effective mirrored home ($HOME, read
+# directly rather than $HOST_HOME -- at the call site in index.sh, HOST_HOME
+# has not been exported yet, but $HOME is already correct for the invocation,
+# including under a staged-HOME test run that exports HOME before invoking
+# ai-sandbox). docker/Dockerfile.base bakes the build-time HOST_HOME into the
+# image's own Linux user and WORKDIR, so two builds with the same profile
+# composition but a different $HOME would otherwise collide on the same tag
+# and silently overwrite each other's image. Applied unconditionally
+# (including for the real, unstaged host $HOME) so the fix stays
+# self-contained here with no dependency on separately detecting "is this the
+# real home". This changes the default interactive image tag once on
+# upgrade, forcing a one-time rebuild -- an accepted, explicitly-scoped
+# trade-off, not a regression.
 function profile_image_suffix() {
-    printf 'profile-%s\n' "${PROFILE_COMPOSITION_HASH:-default}"
+    local home_hash
+    if command -v shasum >/dev/null 2>&1; then
+        home_hash="$(printf '%s' "${HOME:-}" | shasum -a 256 | cut -c1-8)"
+    else
+        # Portable fallback when shasum is unavailable: cksum ships with both
+        # macOS and Linux and gives a deterministic, if weaker, digest.
+        home_hash="$(printf '%s' "${HOME:-}" | cksum | cut -d' ' -f1)"
+    fi
+    printf 'profile-%s-home%s\n' "${PROFILE_COMPOSITION_HASH:-default}" "${home_hash}"
 }
 
 function variant_image_tag() {

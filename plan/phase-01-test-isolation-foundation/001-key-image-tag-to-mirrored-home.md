@@ -130,3 +130,64 @@ doc and this project's own shellcheck/style conventions (`CLAUDE.md`).
 ## Metadata
 
 architectural_impact: true
+
+## Status
+
+- **Outcome**: succeeded
+- **Date**: 2026-07-25
+- **Validation summary**:
+  - `make lint` — passed, no new shellcheck findings.
+  - `make test.unit` — the suite as a whole exits non-zero (7 failures), but
+    all 7 are pre-existing and unrelated to this task: verified by stashing
+    this task's diff, rebuilding, and re-running the same specs against
+    unmodified `HEAD` — the same 7 examples fail identically with no diff
+    applied (`command dispatch: teardown commands survive an unresolvable
+    restored profile`, `command dispatch: dropped custom profile...
+    EFFECTIVE_PROXY label fallback`, `fix-ssh ... credential loss`). The new
+    and updated `profile_image_suffix()` / `variant_image_tag()` /
+    `is_build_stale()` cases (extended per this task's Validation) all pass.
+  - Manual/local check — confirmed without triggering a real rebuild: sourced
+    the rebuilt `bin/ai-sandbox.sh` and compared `profile_image_suffix()`'s
+    output for the real host `$HOME` and an existing `PROFILE_COMPOSITION_HASH`
+    against `docker image ls` output. The new tag
+    (`ai-sandbox:profile-<hash>-home<home-hash>`) is absent from the
+    pre-existing cached images (which only carry the old `ai-sandbox:profile-<hash>`
+    form), confirming the expected one-time stale/missing result and that the
+    tag shape is preserved (`ai-sandbox:profile-...`), without actually
+    triggering a build or leaving a stray image.
+  - `grep -rn "profile_image_suffix\|AI_SANDBOX_IMAGE_TAG\|variant_image_tag" src/ docker/`
+    — every call site traced; all read the single `AI_SANDBOX_IMAGE_TAG` /
+    `profile_image_suffix()` source of truth, so no additional per-call-site
+    change was needed (Requirement 2 confirmed).
+  - `git diff --stat` — shows `docs/architecture.md`, `src/utils.sh`, and
+    `test/unit/ai_sandbox_spec.sh`; `bin/ai-sandbox.sh` is gitignored/untracked
+    in this repo (confirmed via `git ls-files bin/`, `git log -- bin/ai-sandbox.sh`)
+    so it never appears in `git diff --stat` regardless of `make build` — the
+    Validation bullet's expectation there does not match the repo's actual
+    ignore/tracking state. `make build` was run and the regenerated
+    `bin/ai-sandbox.sh` was confirmed (via `grep`) to contain the updated
+    `profile_image_suffix()`.
+- **Affected source files**: `src/utils.sh`, `docs/architecture.md`,
+  `test/unit/ai_sandbox_spec.sh` (source of truth; `bin/ai-sandbox.sh` is the
+  regenerated, untracked build artifact).
+- **Decisions made**:
+  - Home digest: `shasum -a 256` truncated to the first 8 hex chars, with a
+    `cksum`-based fallback when `shasum` is unavailable (per `## Assumptions`).
+  - Applied the home component unconditionally (including the real,
+    unstaged `$HOME`), per Requirement 1 — this changes the default
+    interactive image tag once on upgrade, forcing a one-time rebuild; this
+    is the explicitly-scoped, accepted trade-off from the task doc, not a
+    regression.
+  - While updating the "Per-variant image tagging" `docs/architecture.md`
+    paragraph (already part of this diff), corrected a stale reference to a
+    since-removed `utils.sh:variant_key` function to the actual
+    `utils.sh:profile_image_suffix` (same-diff self-fix; the paragraph was
+    already being edited for Requirement 4).
+- **Notes for the manager**: `src/index.sh` exports a `PROFILE_IMAGE_TAG`
+  variable (sourced from `bin/profile-installer.js`'s output) that is never
+  actually read anywhere downstream — the real `AI_SANDBOX_IMAGE_TAG` is
+  built solely from `profile_image_suffix()` reading
+  `PROFILE_COMPOSITION_HASH`. This is pre-existing dead/vestigial code
+  unrelated to the home-tagging collision this task fixes (it doesn't
+  construct or gate the actual Docker tag), so no change was made to it, but
+  it's worth a cleanup follow-up outside this task's scope.
