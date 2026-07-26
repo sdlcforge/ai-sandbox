@@ -179,6 +179,7 @@ phases:
           path: phase-03-spec-rollout-and-followup-closure/005-migrate-already-named-specs-to-per-run-unique-convention.md
           done: false
           tier: sonnet-med
+          digest: 'Completed the naming-convention migration for all four in-scope specs (static_playground_spec.sh, flow_tools_provision_spec.sh, plugin_install_spec.sh, firewall_fail_closed_spec.sh), then across two coordinator-directed retries resolved every blocker: merged the plan branch''s .shellspec/__SOURCED__ infra fix, fixed a newly-surfaced static_playground_spec.sh overlay-mount race as a same-diff self-fix, and closed the last gap by staging a minimal, deterministic playground/ai-sandbox/README.md fixture stub in stage-home.sh (phase 1''s fixture helper), mirroring its existing .claude.json stub philosophy. The task doc''s literal ## Validation shellspec command now passes 20/20 examples reliably. All test-created docker resources were cleaned up after every run.'
           git:
             branch: phase-03-task-05-migrate-already-named-specs-to
             commit:
