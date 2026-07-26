@@ -62,7 +62,7 @@ Describe 'Explicit capability-removing --profile on start actually takes effect 
   }
   cleanup_docker_td_explicit_override() {
     ./bin/ai-sandbox.sh "${INSTANCE_NAME}" delete --quiet 2>/dev/null || true
-    docker rm -f ai-sandbox-docker-proxy >/dev/null 2>&1 || true
+    docker rm -f "ai-sandbox-${INSTANCE_NAME}-docker-proxy" >/dev/null 2>&1 || true
     docker network rm "ai-sandbox-${INSTANCE_NAME}_docker-proxy" >/dev/null 2>&1 || true
     docker network rm "ai-sandbox-${INSTANCE_NAME}_default" >/dev/null 2>&1 || true
   }
@@ -79,13 +79,13 @@ Describe 'Explicit capability-removing --profile on start actually takes effect 
     # `docker` to `base`). stderr is redirected to a log file (same pattern as
     # the BeforeAll helper above) rather than left for ShellSpec to check,
     # since `docker compose up -d` expectedly logs a harmless "Found orphan
-    # containers ([ai-sandbox-docker-proxy])" warning here -- compose doesn't
-    # remove a service dropped from this invocation's file list without
-    # --remove-orphans, which this codebase deliberately doesn't pass (an
-    # unrelated, pre-existing orphan-cleanup gap, not in this task's scope).
-    # That warning is incidental log noise, not a test assertion target; the
-    # two Its below assert the actual outcome directly (the label + DOCKER_HOST
-    # on the recreated container).
+    # containers ([ai-sandbox-${INSTANCE_NAME}-docker-proxy])" warning here --
+    # compose doesn't remove a service dropped from this invocation's file
+    # list without --remove-orphans, which this codebase deliberately doesn't
+    # pass (an unrelated, pre-existing orphan-cleanup gap, not in this task's
+    # scope). That warning is incidental log noise, not a test assertion
+    # target; the two Its below assert the actual outcome directly (the label
+    # + DOCKER_HOST on the recreated container).
     AI_SANDBOX_SKIP_PLUGIN_CHECK=1 ./bin/ai-sandbox.sh "${INSTANCE_NAME}" start --profile base --yes --quiet \
       > "./.ai-sandbox.${INSTANCE_NAME}.start.log" 2>&1 || {
       cat "./.ai-sandbox.${INSTANCE_NAME}.start.log" >&2

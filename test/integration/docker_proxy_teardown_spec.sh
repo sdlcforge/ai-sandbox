@@ -16,21 +16,19 @@ Describe 'Docker-capable instance teardown (regression: orphaned sidecar bug)' i
   # Empirically confirmed during development of this test (via a manual
   # `instances create <name> --profile docker` + `docker ps -a`/
   # `docker network ls` inspection): the sidecar container's compose-assigned
-  # name is a fixed literal (`container_name: ai-sandbox-docker-proxy` in
-  # docker/docker-compose.proxy.yaml), not scoped per compose project --
-  # so at most one docker-capable instance can exist at a time across the
-  # whole suite. Compose still labels the container with the owning project
+  # name is scoped per compose project (`container_name:
+  # ${COMPOSE_PROJECT}-docker-proxy` in docker/docker-compose.proxy.yaml,
+  # closing followup DvGv), matching the `docker-proxy` *network*'s existing
+  # project scoping (`ai-sandbox-<name>_docker-proxy`, the same pattern every
+  # other compose-managed network in this codebase already uses). Compose
+  # also labels the container with the owning project
   # (`com.docker.compose.project=ai-sandbox-<name>`), so the project-label
   # filters below correctly scope assertions to just the instance under test.
-  # The `docker-proxy` *network*, by contrast, is project-scoped
-  # (`ai-sandbox-<name>_docker-proxy`), matching every other compose-managed
-  # network in this codebase.
   #
-  # Each Describe below therefore fully deletes its instance (and force-cleans
-  # the singleton sidecar container name / project-scoped network as a
+  # Each Describe below still fully deletes its instance (and force-cleans its
+  # own instance-scoped sidecar container name / project-scoped network as a
   # fallback in case the assertion under test fails and leaves something
-  # behind) before the next Describe creates its own instance, so no two
-  # scenarios' docker-capable instances are ever alive at the same time.
+  # behind) before the next Describe creates its own instance.
 
   Describe 'delete orphans nothing'
     create_docker_td_delete() {
@@ -43,7 +41,7 @@ Describe 'Docker-capable instance teardown (regression: orphaned sidecar bug)' i
     }
     cleanup_docker_td_delete() {
       ./bin/ai-sandbox.sh docker-td-delete delete --quiet 2>/dev/null || true
-      docker rm -f ai-sandbox-docker-proxy >/dev/null 2>&1 || true
+      docker rm -f ai-sandbox-docker-td-delete-docker-proxy >/dev/null 2>&1 || true
       docker network rm ai-sandbox-docker-td-delete_docker-proxy >/dev/null 2>&1 || true
       docker network rm ai-sandbox-docker-td-delete_default >/dev/null 2>&1 || true
     }
@@ -81,7 +79,7 @@ Describe 'Docker-capable instance teardown (regression: orphaned sidecar bug)' i
     }
     cleanup_docker_td_stop() {
       ./bin/ai-sandbox.sh docker-td-stop delete --quiet 2>/dev/null || true
-      docker rm -f ai-sandbox-docker-proxy >/dev/null 2>&1 || true
+      docker rm -f ai-sandbox-docker-td-stop-docker-proxy >/dev/null 2>&1 || true
       docker network rm ai-sandbox-docker-td-stop_docker-proxy >/dev/null 2>&1 || true
       docker network rm ai-sandbox-docker-td-stop_default >/dev/null 2>&1 || true
     }
@@ -98,7 +96,7 @@ Describe 'Docker-capable instance teardown (regression: orphaned sidecar bug)' i
     End
 
     It 'leaves the sidecar container stopped, not running (regression: previously left running/orphaned)'
-      When call docker ps -a --filter 'name=ai-sandbox-docker-proxy' --format '{{.State}}'
+      When call docker ps -a --filter 'name=ai-sandbox-docker-td-stop-docker-proxy' --format '{{.State}}'
       The output should not include 'running'
       The output should be present
     End
@@ -115,7 +113,7 @@ Describe 'Docker-capable instance teardown (regression: orphaned sidecar bug)' i
     }
     cleanup_docker_td_fixssh() {
       ./bin/ai-sandbox.sh docker-td-fixssh delete --quiet 2>/dev/null || true
-      docker rm -f ai-sandbox-docker-proxy >/dev/null 2>&1 || true
+      docker rm -f ai-sandbox-docker-td-fixssh-docker-proxy >/dev/null 2>&1 || true
       docker network rm ai-sandbox-docker-td-fixssh_docker-proxy >/dev/null 2>&1 || true
       docker network rm ai-sandbox-docker-td-fixssh_default >/dev/null 2>&1 || true
     }
@@ -158,7 +156,7 @@ Describe 'Docker-capable instance teardown (regression: orphaned sidecar bug)' i
     }
     cleanup_docker_td_clean() {
       ./bin/ai-sandbox.sh docker-td-clean delete --quiet 2>/dev/null || true
-      docker rm -f ai-sandbox-docker-proxy >/dev/null 2>&1 || true
+      docker rm -f ai-sandbox-docker-td-clean-docker-proxy >/dev/null 2>&1 || true
       docker network rm ai-sandbox-docker-td-clean_docker-proxy >/dev/null 2>&1 || true
       docker network rm ai-sandbox-docker-td-clean_default >/dev/null 2>&1 || true
     }
