@@ -110,7 +110,7 @@ phases:
           slug: fix-do-create-error-swallowing
           title: Fix do_create Error Swallowing on Provisioning Failure
           path: phase-02-concurrent-resource-namespacing/003-fix-do-create-error-swallowing.md
-          done: false
+          done: true
           tier: sonnet-med
           digest: 'Fixed the set -e/||-compound-command errexit exemption that let a real do_create() provisioning failure (e.g. docker compose up -d failing on a container-name conflict) fall through silently and still print the success message. Both currently-unguarded steps (ensure_image, docker compose up -d) now explicitly check and propagate their own exit status; the up -d failure path additionally emits an ai-sandbox-authored Error: ... stderr line, while ensure_image''s path relies on do_build()''s own clear compose-build error output. Added a new Describe ''do_create() — provisioning failure'' unit test reproducing the swallowed-failure scenario; both existing do_create() collision-check examples were confirmed to still pass unchanged. make lint is clean; the whole-file shellspec run and make test.unit both show only the 7 pre-existing, already-tracked, unrelated command-dispatch failures.'
           git:
