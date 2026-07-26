@@ -23,7 +23,7 @@ phases:
           slug: build-home-staging-fixture
           title: Build Home Staging Fixture
           path: phase-01-test-isolation-foundation/002-build-home-staging-fixture.md
-          done: false
+          done: true
           tier: sonnet-high
           digest: Built test/integration/support/stage-home.sh, an idempotent helper that creates (or reuses) a fixed-path, isolated HOME fixture (${TMPDIR:-/tmp}/ai-sandbox-test-home) containing a minimal .claude.json stub plus empty, correctly-owned playground//.claude/ directories, and prints the fixture's absolute path to stdout. Deliberately never stages .claude-mem or other live plugin-worker state, preserving the safety property task 003's mount-aware check depends on. Wired make/60-test.integration-bash.mk's two command lines (the --test-check preflight and the shellspec run) to invoke the helper via HOME="$(...)" command substitution, keeping the diff to the generated file to exactly those two prefixes. Confirmed idempotency, correct non-root ownership, no missing-fixture-content errors on ai-sandbox detail, and that make test.unit's 7 failures are pre-existing (reproduced against the pre-task baseline) rather than caused by this change.
           git:
