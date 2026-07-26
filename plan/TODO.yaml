@@ -164,7 +164,7 @@ phases:
           done: false
           tier: sonnet-med
           git:
-            branch: null
+            branch: phase-03-task-04-serialize-anonymous-instance-l
             commit: []
             merge: null
         - number: 5
