@@ -16,6 +16,12 @@
 # first flag as the sandbox name; see this task's own report for the
 # pre-existing-bug writeup (out of this task's file scope to fix).
 Describe 'network.allow / marketplace-derived firewall rules' integration
+  # Explicitly Include the naming helper rather than relying on
+  # test/spec_helper.sh's own source line, which .shellspec's missing
+  # `--helperdir test` currently makes unreachable at runtime -- see
+  # add_host_spec.sh's identical Include for the full explanation.
+  Include "$PWD/test/integration/support/unique-instance-name.sh"
+
   Describe 'profile network.allow' integration
     # Inject a throwaway profile via XDG_CONFIG_HOME (same technique
     # test/unit/ai_sandbox_spec.sh's profiles_delete() coverage uses) rather
@@ -44,8 +50,8 @@ EOF
     }
     create_na_instance() {
       ./bin/ai-sandbox.sh instances create "${instance_name}" --profile base --profile mirror --profile "${na_profile}" \
-        --quiet 2> "./.ai-sandbox.${instance_name}.log" || {
-        cat "./.ai-sandbox.${instance_name}.log" 1>&2
+        --quiet 2> "./.ai-sandbox.${instance_name}.startup.log" || {
+        cat "./.ai-sandbox.${instance_name}.startup.log" 1>&2
         echo "Instance '${instance_name}' (with --profile ${na_profile}) failed to become ready" 1>&2
         return 1
       }
@@ -93,8 +99,8 @@ EOF
 
     create_mp_instance() {
       ./bin/ai-sandbox.sh instances create "${instance_name}" --add-marketplace "${mp_ref}" \
-        --quiet 2> "./.ai-sandbox.${instance_name}.log" || {
-        cat "./.ai-sandbox.${instance_name}.log" 1>&2
+        --quiet 2> "./.ai-sandbox.${instance_name}.startup.log" || {
+        cat "./.ai-sandbox.${instance_name}.startup.log" 1>&2
         echo "Instance '${instance_name}' (with --add-marketplace ${mp_ref}) failed to become ready" 1>&2
         return 1
       }

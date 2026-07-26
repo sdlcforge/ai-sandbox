@@ -29,6 +29,12 @@
 # established precedent for no allow-egress-specific reason; see this task's
 # own report for the fuller reasoning.
 Describe '--allow-egress' integration
+  # Explicitly Include the naming helper rather than relying on
+  # test/spec_helper.sh's own source line, which .shellspec's missing
+  # `--helperdir test` currently makes unreachable at runtime -- see
+  # add_host_spec.sh's identical Include for the full explanation.
+  Include "$PWD/test/integration/support/unique-instance-name.sh"
+
   # 1.1.1.1 is the same well-known public (non-private) IPv4 host
   # web_search_spec.sh / multi_capability_spec.sh use -- not on the default
   # allow-list (github.com / Anthropic API hosts) and not a real
@@ -54,8 +60,8 @@ Describe '--allow-egress' integration
 
     create_with_ip_egress() {
       ./bin/ai-sandbox.sh instances create "${instance_name}" --allow-egress "${test_ip}:443" \
-        --quiet 2> "./.ai-sandbox.${instance_name}.log" || {
-        cat "./.ai-sandbox.${instance_name}.log" 1>&2
+        --quiet 2> "./.ai-sandbox.${instance_name}.startup.log" || {
+        cat "./.ai-sandbox.${instance_name}.startup.log" 1>&2
         echo "Instance '${instance_name}' (with --allow-egress ${test_ip}:443) failed to become ready" 1>&2
         return 1
       }
@@ -96,8 +102,8 @@ Describe '--allow-egress' integration
 
     create_with_name_egress() {
       ./bin/ai-sandbox.sh instances create "${instance_name}" --allow-egress "${test_hostname}:443" \
-        --quiet 2> "./.ai-sandbox.${instance_name}.log" || {
-        cat "./.ai-sandbox.${instance_name}.log" 1>&2
+        --quiet 2> "./.ai-sandbox.${instance_name}.startup.log" || {
+        cat "./.ai-sandbox.${instance_name}.startup.log" 1>&2
         echo "Instance '${instance_name}' (with --allow-egress ${test_hostname}:443) failed to become ready" 1>&2
         return 1
       }
@@ -175,8 +181,8 @@ Describe '--allow-egress' integration
 
     create_with_multiple_egress() {
       ./bin/ai-sandbox.sh instances create "${instance_name}" --allow-egress "${test_ip}:443" --allow-egress "${test_hostname}:443" \
-        --quiet 2> "./.ai-sandbox.${instance_name}.log" || {
-        cat "./.ai-sandbox.${instance_name}.log" 1>&2
+        --quiet 2> "./.ai-sandbox.${instance_name}.startup.log" || {
+        cat "./.ai-sandbox.${instance_name}.startup.log" 1>&2
         echo "Instance '${instance_name}' (with two --allow-egress flags) failed to become ready" 1>&2
         return 1
       }

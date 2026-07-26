@@ -34,6 +34,12 @@
 # exists for environments lacking real internet egress -- see
 # plan/phase-01-firewall-enforcement/001-author-failing-egress-test.md).
 Describe 'host-access capability (--profile host-access)' integration
+  # Explicitly Include the naming helper rather than relying on
+  # test/spec_helper.sh's own source line, which .shellspec's missing
+  # `--helperdir test` currently makes unreachable at runtime -- see
+  # add_host_spec.sh's identical Include for the full explanation.
+  Include "$PWD/test/integration/support/unique-instance-name.sh"
+
   # Fixed, high, almost-certainly-unused ports. Deliberately not derived
   # from mktemp/$$/etc: this Describe block's top-level statements are
   # translated into plain shell once, and BeforeAll/AfterAll hooks (which
@@ -83,8 +89,8 @@ Describe 'host-access capability (--profile host-access)' integration
 
     create_with_host_access() {
       ./bin/ai-sandbox.sh instances create "${instance_name}" --profile host-access --quiet \
-        2> "./.ai-sandbox.${instance_name}.log" || {
-        cat "./.ai-sandbox.${instance_name}.log" 1>&2
+        2> "./.ai-sandbox.${instance_name}.startup.log" || {
+        cat "./.ai-sandbox.${instance_name}.startup.log" 1>&2
         echo "Instance '${instance_name}' (with --profile host-access) failed to become ready" 1>&2
         return 1
       }
@@ -120,8 +126,8 @@ Describe 'host-access capability (--profile host-access)' integration
 
     create_default() {
       ./bin/ai-sandbox.sh instances create "${instance_name}" --profile base --quiet \
-        2> "./.ai-sandbox.${instance_name}.log" || {
-        cat "./.ai-sandbox.${instance_name}.log" 1>&2
+        2> "./.ai-sandbox.${instance_name}.startup.log" || {
+        cat "./.ai-sandbox.${instance_name}.startup.log" 1>&2
         echo "Instance '${instance_name}' (without --profile host-access) failed to become ready" 1>&2
         return 1
       }

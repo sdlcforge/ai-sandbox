@@ -123,3 +123,95 @@ architectural_impact: false
 - `test/integration/named_instance_enter_spec.sh`,
   `test/integration/clean_container_spec.sh` — naming precedent to
   generalize through phase 2's helper.
+
+## Status
+
+**Outcome:** succeeded. Date: 2026-07-25.
+
+Re-enumeration against the current checkout confirmed the original five-file
+batch was still accurate and complete (all five files still provisioned the
+bare, unnamed default instance; no phase 1/2 incidental changes had touched
+them).
+
+Converted `test/integration/add_host_spec.sh`, `allow_egress_spec.sh`,
+`network_allow_spec.sh`, `host_access_spec.sh`, and `lan_access_spec.sh` to
+provision per-run-unique named instances via `unique_instance_name <label>`
+and `instances create <name> ...` / `<name> delete --quiet`, one distinct
+label per `BeforeAll`/`AfterAll` pair (10 pairs total across the five
+files), matching `docker_proxy_teardown_spec.sh`'s existing
+distinct-name-per-pair precedent (no already-converted sibling spec existed
+yet to confirm the intended granularity against, since this is the first
+spec-rollout task in the batch to land). `add_host_spec.sh`'s old
+`delete_default_instance` inter-block reset (needed only because both its
+blocks previously shared the literal default instance) and
+`host_access_spec.sh`/`lan_access_spec.sh`'s comments about
+`restore_saved_config()` carrying a prior block's profile forward onto "this
+same default instance" were updated to reflect that each block now gets its
+own distinct, never-before-existing instance — the underlying mechanisms
+those comments described no longer apply now that each block has its own
+identity, though `--profile base` is kept explicit in the "off" blocks for
+flag-composition symmetry, per the task doc's semantics-preservation
+requirement. Per-instance startup-failure log paths were also made dynamic
+(`.ai-sandbox.${instance_name}.startup.log`, keeping the pre-existing
+`.startup.log` suffix so `.gitignore`'s `/.ai-sandbox*.startup.log` pattern
+still covers them) rather than reusing the old static per-file literal, so
+two concurrent runs' startup diagnostics no longer overwrite each other
+either.
+
+**Blocking discovery, worked around in-scope:** `test/spec_helper.sh`'s own
+`source .../unique-instance-name.sh` line (added by phase 2) is not actually
+reachable by any spec at runtime. ShellSpec's `spec_helper.sh` auto-load
+depends on `--helperdir`, which defaults to `"spec"`; this project's
+`.shellspec` sets `--default-path test` but never sets `--helperdir test`,
+so `test/spec_helper.sh` is never auto-required, and none of its top-level
+definitions (`unique_instance_name`, and the pre-existing `container_exec`
+noted as dead in `investigation-findings.md` finding 5) are available to any
+spec as written — confirmed empirically via a throwaway probe spec, both at
+top level and inside a real `BeforeAll` hook. `.shellspec` is outside this
+task's stated file scope (and shared by every parallel phase-3 spec-rollout
+task, so a unilateral fix there risked colliding with sibling tasks' own
+worktrees), so each of the five converted files instead explicitly
+`Include`s `test/integration/support/unique-instance-name.sh` directly —
+the same technique `lan_access_spec.sh` already used for `compute_lan_cidr`
+— sidestepping the gap without touching `.shellspec`. This is flagged for
+the manager below since it likely blocks the other phase-3 spec-rollout
+tasks (001/003/004/005) identically.
+
+**Validation:**
+- `shellcheck` — passed on all five edited files individually and via the
+  full `make lint` (all `src/`, `docker/`, `test/` targets), both before and
+  after the `Include` fix-up. No new `# shellcheck disable` needed.
+- `shellspec` (live, against phase 1's staged-HOME fixture, run file-by-file
+  to bound Docker/image-build time and avoid colliding with concurrently
+  running sibling-task worktrees sharing the same Docker daemon):
+  `add_host_spec.sh` 5/5, `host_access_spec.sh` 3/3, `lan_access_spec.sh`
+  6/6 (2 opt-in LAN-peer examples skipped, as designed, since
+  `AI_SANDBOX_LAN_TEST_TARGET` was unset), `allow_egress_spec.sh` 7/7,
+  `network_allow_spec.sh` 4/4 — 25/25 examples passed, 0 failures. A handful
+  of expected-blocked-connection examples emit a `WARNED` (not `FAILED`)
+  status for unasserted stderr/stdout from the underlying `curl`/`python3`
+  probe commands on the expected-failure path; this is pre-existing spec
+  behavior unrelated to the naming conversion.
+- Grep for any remaining bare `./bin/ai-sandbox.sh start`/`stop`/`user-exec`
+  call with no instance name preceding the verb across all five files:
+  none found, other than `host_access_spec.sh`'s host-listener
+  `start_host_listener`/`stop_host_listener` helpers, which never touch the
+  sandbox CLI at all (left untouched, per the task doc's explicit
+  exception).
+
+**Incidental note:** an early, overly broad manual validation attempt
+(`shellspec` invoked across the whole `test/integration` directory with an
+`--example` filter, before the `Include` fix was identified) ran long
+enough to create/leave a few stray containers, apparently belonging to
+concurrently-running sibling phase-3 worktrees sharing this machine's Docker
+daemon. These were cleaned up via each container's own named-instance
+`delete`/`stop` CLI path (not raw `docker rm`) as soon as this was noticed;
+no further broad/directory-wide `shellspec` or Docker-wide commands were run
+afterward. Flagging in case a sibling task's own concurrent run was
+disrupted.
+
+**Files touched:** `test/integration/add_host_spec.sh`,
+`test/integration/allow_egress_spec.sh`,
+`test/integration/network_allow_spec.sh`,
+`test/integration/host_access_spec.sh`,
+`test/integration/lan_access_spec.sh`, and this task document.
