@@ -34,9 +34,11 @@ Describe 'Flow tools provisioning (11-flow-tools-provision)' integration
   }
 
   Describe 'plugin enabled via --enable-plugin flow'
-    # Distinct instance name ("flowtoolstest") to avoid colliding with
-    # "plugintest"/other named instances other specs create.
-    instance_name='flowtoolstest'
+    # Per-run-unique instance name (unique_instance_name, test/spec_helper.sh)
+    # so this instance can't collide with "plugin-install"/other named
+    # instances other specs create, or with a concurrent invocation of this
+    # same spec file.
+    instance_name="$(unique_instance_name flow-tools)"
 
     create_flowtoolstest_instance() {
       ./bin/ai-sandbox.sh instances create "${instance_name}" --clean --quiet \
@@ -92,7 +94,7 @@ Describe 'Flow tools provisioning (11-flow-tools-provision)' integration
     # make this "absent" assertion spuriously fail. Matches
     # static_playground_spec.sh / named_instance_enter_spec.sh's `--mode
     # static` usage.
-    instance_name='flowtoolsabsent'
+    instance_name="$(unique_instance_name flow-tools-absent)"
 
     create_flowtoolsabsent_instance() {
       ./bin/ai-sandbox.sh instances create "${instance_name}" --mode static --clean --quiet \
@@ -124,7 +126,7 @@ Describe 'Flow tools provisioning (11-flow-tools-provision)' integration
     # failure fatal). Uses a second fixture marketplace
     # (fake-flow-marketplace-failing) whose scripts/provision-flow-tools.sh
     # unconditionally exits 1.
-    instance_name='flowtoolsfail'
+    instance_name="$(unique_instance_name flow-tools-fail)"
     container_name="ai-sandbox-${instance_name}"
 
     create_flowtoolsfail_instance() {

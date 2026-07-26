@@ -3,15 +3,18 @@
 Describe 'Static playground overlay' integration
   # Dedicated named instance -- --static-playground is opt-in and must not
   # affect the shared default container that container_spec.sh/others use.
-  # Mirrors named_instance_enter_spec.sh's create/delete lifecycle.
-  instance_name="playground-test"
+  # Mirrors named_instance_enter_spec.sh's create/delete lifecycle. The name
+  # itself is per-run-unique (unique_instance_name, test/spec_helper.sh) so
+  # two concurrent `make test.integration` invocations don't fight over the
+  # same compose project / overlay volume.
+  instance_name="$(unique_instance_name static-playground)"
   compose_project="ai-sandbox-${instance_name}"
   overlay_volume="${compose_project}_playground-overlay"
 
   create_instance() {
     ./bin/ai-sandbox.sh instances create "${instance_name}" --static-playground --clean --quiet \
-      2> ./.ai-sandbox.playground-test.log || {
-      cat ./.ai-sandbox.playground-test.log >&2
+      2> "./.ai-sandbox.${instance_name}.log" || {
+      cat "./.ai-sandbox.${instance_name}.log" >&2
       echo "Named instance '${instance_name}' failed to be created" >&2
       return 1
     }

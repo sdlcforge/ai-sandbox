@@ -163,3 +163,151 @@ architectural_impact: false
   `test/integration/clean_container_spec.sh` — the original fixed-literal
   precedent these four files' current approach also follows; phase 2's
   helper is what generalizes all of it to per-run-uniqueness.
+
+## Status
+
+**Outcome: validation failed** (implementation complete and independently
+confirmed correct; the literal `## Validation` shellspec runs are blocked by
+a pre-existing, out-of-scope infrastructure gap — see below). 2026-07-25.
+
+### Re-enumeration against the current checkout
+
+Confirmed via `grep -rn "unique_instance_name" test/` before starting: none
+of the four files, nor any spec file in this worktree, used
+`unique_instance_name` yet — phase 2's spec-file conversions (the six
+`docker_proxy_*_spec.sh` files) are not present in this worktree/branch, so
+there was no overlap to skip. All four files were in scope as described.
+
+### Changes made
+
+- `test/integration/static_playground_spec.sh` — `instance_name` now
+  `unique_instance_name static-playground`; the per-spec `.ai-sandbox.<name>.log`
+  path (previously a hardcoded `playground-test` literal) now interpolates
+  `${instance_name}` too, matching `flow_tools_provision_spec.sh`'s existing
+  convention and removing the last hardcoded occurrence of the old literal.
+  `compose_project`/`overlay_volume` derivation untouched (still computed
+  from `instance_name`) and confirmed still correct live (see below).
+- `test/integration/flow_tools_provision_spec.sh` — the three
+  `instance_name` literals (`flowtoolstest`, `flowtoolsabsent`,
+  `flowtoolsfail`) replaced with `unique_instance_name flow-tools` /
+  `flow-tools-absent` / `flow-tools-fail`. Updated the first block's
+  stale "distinct instance name to avoid colliding with plugintest" comment
+  to describe the per-run-unique mechanism instead. Log-file paths already
+  interpolated `${instance_name}`, so no further hardcoded literals remained.
+- `test/integration/plugin_install_spec.sh` — introduced a top-level
+  `instance_name="$(unique_instance_name plugin-install)"` (this file
+  previously passed the bare literal `plugintest` directly at every call
+  site, with no variable at all) and threaded it through `create_instance`,
+  `delete_instance`, the log-file path, and `plugin_list()`'s nested
+  `user-exec` call. Updated the header comment accordingly.
+- `test/integration/firewall_fail_closed_spec.sh` — `fail_closed_container`
+  / `fail_open_container` now `unique_instance_name firewall-failclosed` /
+  `firewall-failopen`, called directly as raw `docker run --name` values per
+  the task doc's guidance (confirmed callable standalone with no side effects
+  beyond the helper's own per-PID counter file — see
+  `test/integration/support/unique-instance-name.sh`), rather than the local
+  ad hoc-suffix fallback.
+
+### Validation
+
+- `shellcheck` on all four edited files: **passed**. `make lint` (full
+  project): **passed**.
+- Grep for the old fixed literals (`playground-test`, `flowtoolstest`,
+  `flowtoolsabsent`, `flowtoolsfail`, `plugintest`,
+  `ai-sandbox-failclosed-test`, `ai-sandbox-failopen-test`) as hardcoded
+  values: **none remain** (confirmed clean).
+- **Live `shellspec test/integration/<file>` runs, exactly as specified in
+  this task's `## Validation` section, are blocked by a pre-existing
+  infrastructure gap outside this task's file scope** (`.shellspec` /
+  `test/spec_helper.sh`, neither of which this task doc's `## Purpose and
+  scope` names as in-scope files):
+  1. `.shellspec` (project root) has no `--require spec_helper` (and no
+     `--helperdir test`, needed because shellspec's built-in default helper
+     directory is the literal string `spec`, not this project's `test/`
+     layout). Confirmed against shellspec 0.28.1's own scaffold generator
+     (`shellspec-init.sh`'s `default_options()`, which always emits
+     `--require spec_helper`) that this is a missing, not merely
+     nonstandard, setting. As a direct result, `test/spec_helper.sh` — and
+     therefore phase 2's `unique_instance_name()` — is **never actually
+     auto-loaded** by a bare `shellspec`/`make test.integration` invocation
+     today, for any spec file, not just these four. Reproduced the identical
+     `unique_instance_name: command not found` failure running this task's
+     unmodified sibling `test/integration/named_instance_enter_spec.sh`
+     (outside this task's scope, still on the old fixed-literal convention)
+     with the same bare invocation once a call to the helper was attempted
+     interactively — the gap is in the harness, not in any spec file's own
+     content.
+  2. Once `--require spec_helper --helperdir test` is supplied ad hoc (not
+     persisted to `.shellspec` — that file is outside this task's scope),
+     a second, independent, also-pre-existing bug surfaces:
+     `test/spec_helper.sh`'s `spec_helper_configure() { export
+     __SOURCED__=1; }` exports globally, and that export leaks into every
+     child-process invocation of `./bin/ai-sandbox.sh` a spec's
+     hooks/examples shell out to (not just the `Include`-based sourcing it
+     was written for, e.g. `lan_access_spec.sh`/`lifecycle_spec.sh`) — the
+     real CLI then hits its own top-level `${__SOURCED__:+return}` guard
+     (`bin/ai-sandbox.sh:3357`) and returns immediately instead of
+     executing, so every `instances create`/`delete`/`user-exec` call made
+     from inside a spec's hook or example fails with `return: can only
+     'return' from a function or sourced script`. Reproduced identically on
+     the unmodified `named_instance_enter_spec.sh`.
+  Both gaps predate this task, are not scoped to any file this task doc
+  names, and affect every integration spec that relies on
+  `test/spec_helper.sh` — very likely including phase 3 tasks 001-004's own
+  live validation of specs that call `unique_instance_name`, and task 006's
+  planned full-suite live run. This looks like a blocking, plan-level
+  infrastructure item that belongs in a small dedicated fix (a `.shellspec`
+  one-line addition, plus scoping `spec_helper.sh`'s `__SOURCED__` export so
+  it no longer leaks into subprocess `./bin/ai-sandbox.sh` invocations) —
+  flagged for the manager rather than self-fixed here, since `.shellspec`
+  and `test/spec_helper.sh` are not files this task doc's `## Purpose and
+  scope`/`## Requirements` name, and fixing them has a much broader blast
+  radius (every integration spec, not just this task's four).
+- **Functional correctness independently confirmed** despite the above,
+  using the exact same commands each converted file's hooks/examples issue,
+  run manually with `--require spec_helper --helperdir test` supplied as
+  ad hoc CLI flags (never persisted to `.shellspec`) and, where needed,
+  `env -u __SOURCED__` to work around bug 2 above for direct
+  `./bin/ai-sandbox.sh` invocations:
+  - `firewall_fail_closed_spec.sh` — ran the **actual, unmodified spec file**
+    via `shellspec --require spec_helper --helperdir test
+    test/integration/firewall_fail_closed_spec.sh` against the staged-HOME
+    fixture end to end: **7 examples, 0 failures**. This file's own commands
+    never call `./bin/ai-sandbox.sh instances create`, so it isn't affected
+    by bug 2, and its `unique_instance_name`-derived container names
+    (`firewall-failclosed-<pid>-<n>` / `firewall-failopen-<pid>-<n>`)
+    resolved and asserted correctly throughout.
+  - `static_playground_spec.sh` — manually replayed `create_instance`'s
+    `instances create ... --static-playground --clean --quiet`,
+    `AI_SANDBOX_STATIC_PLAYGROUND` check, `findmnt` overlay check,
+    `sandbox-volumes list`, and `delete` against a
+    `unique_instance_name static-playground`-derived name
+    (`static-playground-<pid>-1`): all passed, including this task's own
+    stated Validation bullet (`docker volume ls | grep playground-overlay`
+    against the running instance) — the derived `overlay_volume`
+    (`ai-sandbox-static-playground-<pid>-1_playground-overlay`) resolved to
+    a real, existing named volume, then was correctly removed on `delete`.
+  - `plugin_install_spec.sh` — manually replayed `create_instance` and the
+    `plugin_list()` poll against a `unique_instance_name
+    plugin-install`-derived name: `hello-world@hello-world-marketplace`
+    appeared in `claude plugin list` as expected.
+  - `flow_tools_provision_spec.sh` — manually replayed the first
+    (`--enable-plugin flow`) scenario's `create_instance` and
+    `wait_for_marker_lines` against a `unique_instance_name
+    flow-tools`-derived name: the marker file showed a `ran ...` line as
+    expected. The `flowtoolsabsent`/`flowtoolsfail` scenarios were not
+    separately replayed live (time-bounded); their `instance_name`
+    conversions are structurally identical to the first scenario's and to
+    the already-confirmed `static_playground_spec.sh`/`plugin_install_spec.sh`
+    conversions.
+  - All manually-created instances/volumes were deleted/cleaned up
+    afterward; no docker resources from this verification were left
+    running.
+
+### Followup reference (RUNI)
+
+Not retired by this task. `flow_tools_provision_spec.sh`'s scenarios could
+not be run live end-to-end through the actual `## Validation`-specified
+`shellspec` invocation for the reasons above (though the first scenario was
+confirmed correct via the manual replay above); task 6's formal full-suite
+live run is also blocked on the same infrastructure gap.

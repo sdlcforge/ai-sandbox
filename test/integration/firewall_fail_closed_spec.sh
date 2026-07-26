@@ -35,8 +35,15 @@ Describe 'firewall fail-closed halt (S6_BEHAVIOUR_IF_STAGE2_FAILS=2)' integratio
   # is evaluated (s6-overlay runs every cont-init.d script before deciding
   # pass/fail, then brings the container down -- see the task doc's Status).
   wait_timeout=5
-  fail_closed_container='ai-sandbox-failclosed-test'
-  fail_open_container='ai-sandbox-failopen-test'
+  # Per-run-unique container names (unique_instance_name, test/spec_helper.sh)
+  # so two concurrent `make test.integration` invocations don't collide on
+  # the same raw `docker run --name`. This file bypasses `instances create`
+  # entirely (see header comment), but unique_instance_name's constraints
+  # (^[a-z0-9][a-z0-9_-]*$, <= 40 chars) are a strict subset of what Docker
+  # itself accepts for a container name, so calling it directly here is
+  # simpler than deriving a separate ad hoc suffix.
+  fail_closed_container="$(unique_instance_name firewall-failclosed)"
+  fail_open_container="$(unique_instance_name firewall-failopen)"
 
   # Resolve any built ai-sandbox variant image (they all inherit the base ENV);
   # build the default composition if none exists yet. Echoes the image ref.
