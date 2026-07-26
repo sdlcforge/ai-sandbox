@@ -72,36 +72,68 @@ Describe 'ai-sandbox.sh'
   End
 
   Describe 'profile_image_suffix()'
-    It 'returns profile-<hash> when PROFILE_COMPOSITION_HASH is set'
+    # The suffix now folds in a digest of $HOME (task phase-01/001) so two
+    # builds with the same profile composition but a different effective
+    # mirrored home never collide on the same image tag. Tests below pin
+    # HOME to fixed values so the home-hash component is deterministic
+    # without depending on the real invoking user's $HOME.
+    setup() {
+      export HOME='/tmp/ai-sandbox-test-home-a'
+    }
+    Before 'setup'
+
+    It 'returns profile-<hash>-home<hash> when PROFILE_COMPOSITION_HASH is set'
       PROFILE_COMPOSITION_HASH=a1b2c3d4
       When call profile_image_suffix
-      The output should eq 'profile-a1b2c3d4'
+      The output should match pattern 'profile-a1b2c3d4-home????????'
     End
 
-    It 'returns profile-default when PROFILE_COMPOSITION_HASH is unset'
+    It 'returns profile-default-home<hash> when PROFILE_COMPOSITION_HASH is unset'
       unset PROFILE_COMPOSITION_HASH
       When call profile_image_suffix
-      The output should eq 'profile-default'
+      The output should match pattern 'profile-default-home????????'
     End
 
-    It 'returns profile-default when PROFILE_COMPOSITION_HASH is empty'
+    It 'returns profile-default-home<hash> when PROFILE_COMPOSITION_HASH is empty'
       PROFILE_COMPOSITION_HASH=
       When call profile_image_suffix
-      The output should eq 'profile-default'
+      The output should match pattern 'profile-default-home????????'
+    End
+
+    It 'produces the same suffix for the same HOME and PROFILE_COMPOSITION_HASH'
+      PROFILE_COMPOSITION_HASH=a1b2c3d4
+      first="$(profile_image_suffix)"
+      second="$(profile_image_suffix)"
+      When call test "${first}" = "${second}"
+      The status should be success
+    End
+
+    It 'produces a different suffix for a different HOME with the same PROFILE_COMPOSITION_HASH'
+      PROFILE_COMPOSITION_HASH=a1b2c3d4
+      first="$(profile_image_suffix)"
+      HOME='/tmp/ai-sandbox-test-home-b'
+      second="$(profile_image_suffix)"
+      When call test "${first}" != "${second}"
+      The status should be success
     End
   End
 
   Describe 'variant_image_tag()'
-    It 'returns ai-sandbox:profile-<hash> when PROFILE_COMPOSITION_HASH is set'
+    setup() {
+      export HOME='/tmp/ai-sandbox-test-home-a'
+    }
+    Before 'setup'
+
+    It 'returns ai-sandbox:profile-<hash>-home<hash> when PROFILE_COMPOSITION_HASH is set'
       PROFILE_COMPOSITION_HASH=a1b2c3d4
       When call variant_image_tag
-      The output should eq 'ai-sandbox:profile-a1b2c3d4'
+      The output should match pattern 'ai-sandbox:profile-a1b2c3d4-home????????'
     End
 
-    It 'returns ai-sandbox:profile-default when PROFILE_COMPOSITION_HASH is unset'
+    It 'returns ai-sandbox:profile-default-home<hash> when PROFILE_COMPOSITION_HASH is unset'
       unset PROFILE_COMPOSITION_HASH
       When call variant_image_tag
-      The output should eq 'ai-sandbox:profile-default'
+      The output should match pattern 'ai-sandbox:profile-default-home????????'
     End
   End
 
@@ -2818,6 +2850,140 @@ Describe 'ai-sandbox.sh'
     End
   End
 
+  Describe 'home_differs_from_canonical_system_home()'
+    # dscl/id are invoked by absolute path (/usr/bin/dscl, /usr/bin/id --
+    # phase-01/005, review finding security-002) so a test-defined
+    # dscl()/id() shell function can no longer intercept them: bash never
+    # performs function-name lookup for a command word that contains a
+    # slash. These cases therefore exercise the real system dscl/id (always
+    # present at those absolute paths on macOS, this project's target
+    # platform) against the real current-user canonical home, rather than
+    # mocking dscl/id output.
+    real_canonical_home() {
+      /usr/bin/dscl . -read "/Users/$(/usr/bin/id -un)" NFSHomeDirectory 2>/dev/null | awk '{print $2}'
+    }
+
+    setup() {
+      TMPDIR_HDFCSH="$(mktemp -d)"
+    }
+    cleanup() {
+      rm -rf "${TMPDIR_HDFCSH}"
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'returns failure (same home) when HOME matches the real canonical home'
+      uname() { printf 'Darwin\n'; }
+      HOME="$(real_canonical_home)"
+      When call home_differs_from_canonical_system_home
+      The status should be failure
+    End
+
+    It 'returns success (differs) when HOME does not match the real canonical home'
+      uname() { printf 'Darwin\n'; }
+      HOME="${TMPDIR_HDFCSH}"
+      When call home_differs_from_canonical_system_home
+      The status should be success
+    End
+
+    It 'returns failure (not different) when HOME is a trailing-slash alias of the real canonical home (security-001 regression)'
+      uname() { printf 'Darwin\n'; }
+      HOME="$(real_canonical_home)/"
+      When call home_differs_from_canonical_system_home
+      The status should be failure
+    End
+
+    It 'returns failure (not different) when HOME is a symlinked alias of the real canonical home (security-001 regression)'
+      uname() { printf 'Darwin\n'; }
+      ln -s "$(real_canonical_home)" "${TMPDIR_HDFCSH}/home-alias"
+      HOME="${TMPDIR_HDFCSH}/home-alias"
+      When call home_differs_from_canonical_system_home
+      The status should be failure
+    End
+
+    It 'fails soft (warning, failure status) on a non-macOS host, since dscl-based detection is macOS-only'
+      uname() { printf 'Linux\n'; }
+      HOME="${TMPDIR_HDFCSH}"
+      When call home_differs_from_canonical_system_home
+      The status should be failure
+      The stderr should include 'macOS-only'
+    End
+
+    It 'fails soft (warning, failure status) when HOME cannot be canonicalized (nonexistent directory)'
+      uname() { printf 'Darwin\n'; }
+      HOME="${TMPDIR_HDFCSH}/does-not-exist"
+      When call home_differs_from_canonical_system_home
+      The status should be failure
+      The stderr should include "could not resolve \$HOME"
+    End
+  End
+
+  Describe 'do_status() — STATUS_TEST_CHECK mount-aware skip (phase-01/003)'
+    # Stub out the container/image/config/host-access gather calls with a
+    # no-op docker() so these tests exercise only the STATUS_TEST_CHECK
+    # branch's own logic (already-covered gather behavior is exercised by
+    # the Describe blocks above).
+    setup() {
+      SANDBOX_NAME="test"
+      STATUS_JSON=false
+      STATUS_TEST_CHECK=true
+      unset AI_SANDBOX_SKIP_PLUGIN_CHECK
+      docker() { return 0; }
+    }
+    Before 'setup'
+
+    # Simulates a live host-side conflict (e.g. a `claude` process running on
+    # the host) by stubbing gather_plugin_conflicts() directly, rather than
+    # pgrep/list_installed_plugins -- has_plugin_conflicts() itself is left
+    # real, so it still reads whatever gather_plugin_conflicts() populates.
+    conflict_present() {
+      gather_plugin_conflicts() {
+        _PLUGIN_CONFLICTS_CLAUDE="1234 claude"
+        _PLUGIN_CONFLICTS_WORKERS=""
+      }
+    }
+
+    It 'still fails (exit 1) on a real conflict when HOME matches the canonical home -- the real-hazard path is unchanged'
+      conflict_present
+      home_differs_from_canonical_system_home() { return 1; }
+      EFFECTIVE_MODE=mirror
+      When call do_status
+      The status should be failure
+    End
+
+    It 'skips the host-process check and succeeds when HOME demonstrably differs and EFFECTIVE_MODE is mirror'
+      conflict_present
+      home_differs_from_canonical_system_home() { return 0; }
+      EFFECTIVE_MODE=mirror
+      When call do_status
+      The status should be success
+    End
+
+    It 'does not skip when HOME differs but EFFECTIVE_MODE is not mirror (e.g. static) -- the same conflict still fails the check'
+      # static mode never mounts host identity state, so it has no host-mount
+      # collision risk to begin with -- but the mount-aware skip added here
+      # is deliberately gated on EFFECTIVE_MODE == mirror only (symmetry with
+      # check_host_plugin_conflicts()'s own start/enter/up call site, which
+      # is likewise mirror-only), so this case falls through to the existing,
+      # unconditional check rather than taking a second, broader skip path.
+      conflict_present
+      home_differs_from_canonical_system_home() { return 0; }
+      EFFECTIVE_MODE=static
+      When call do_status
+      The status should be failure
+    End
+
+    It 'falls back to the existing unconditional check on a non-macOS host, even though HOME differs (exercises the real helper, not a stub)'
+      conflict_present
+      uname() { printf 'Linux\n'; }
+      HOME=/tmp/ai-sandbox-test-home
+      EFFECTIVE_MODE=mirror
+      When call do_status
+      The status should be failure
+      The stderr should include 'macOS-only'
+    End
+  End
+
   Describe 'generate_volume_override() clean-slate mode' unit
     setup() {
       export TMPDIR_VO="$(mktemp -d)"
@@ -3088,6 +3254,23 @@ Describe 'ai-sandbox.sh'
       When call is_build_stale
       The status should be success
     End
+
+    # phase-01/001: is_build_stale() itself does not inspect $HOME/HOST_HOME --
+    # a tag that encodes a different home is simply a tag no image exists
+    # under yet, so the existing "image does not exist" path (docker image
+    # inspect fails) already covers it. This case pins that behavior
+    # explicitly against a home-suffixed tag rather than relying on the
+    # generic missing-image case above to stand in for it.
+    It 'returns stale (missing image) when the tag encodes a different home'
+      AI_SANDBOX_IMAGE_TAG="ai-sandbox:profile-test-homedeadbeef"
+      docker() {
+        case "$1 $2" in
+          "image inspect") return 1 ;;
+        esac
+      }
+      When call is_build_stale
+      The status should be success
+    End
   End
 
   Describe 'assemble-dockerfile.sh (docker/scripts)'
@@ -3339,6 +3522,36 @@ Describe 'ai-sandbox.sh'
       When run do_create
       The status should be failure
       The stderr should include 'already exists as a profile'
+    End
+  End
+
+  Describe 'do_create() — provisioning failure'
+    # Regression coverage for followup 1C2m: do_create() is invoked as
+    # `do_create || exit $?` in index.sh, and bash's documented `set -e`
+    # exception for a compound command (a function call) used as the left
+    # operand of `||` suppresses errexit for do_create()'s entire body, so an
+    # unguarded failing command inside it (e.g. `docker compose ... up -d`
+    # failing on a concurrent-creation name conflict) would otherwise be
+    # silently swallowed and do_create() would still report success. No
+    # instance/profile collision is found here, so the collision checks
+    # (steps 1-2) pass through and the failure below is reached.
+    It 'fails and does not print success when "docker compose up -d" fails'
+      SANDBOX_NAME="newbox"
+      COMPOSE_PROJECT="ai-sandbox-newbox"
+      COMPOSE_FILES="-f docker-compose.yaml"
+      docker() {
+        case "$1" in
+          ps) return 1 ;;      # no existing instance/profile collision
+          compose) return 1 ;; # simulate 'up -d' failure (e.g. name conflict)
+          *) return 0 ;;
+        esac
+      }
+      profile_exists() { return 1; }
+      ensure_image() { return 0; }
+      When run do_create
+      The status should be failure
+      The stderr should include 'docker compose up -d failed'
+      The output should not include 'created and started'
     End
   End
 

@@ -511,6 +511,65 @@ function compute_lan_cidr() {
     printf '%s/%s\n' "${network}" "${prefix}"
 }
 
+# Security-load-bearing predicate for do_status()'s STATUS_TEST_CHECK branch
+# (src/status.sh) -- NOT a general-purpose "is HOME overridden" helper.
+# Returns success (0) only when this invocation's effective $HOME is
+# demonstrably NOT the live session's real system home directory, so the
+# caller can safely conclude there is no possible collision with the real
+# session's own ~/.claude / ~/.claude-mem state. Deliberately compares
+# against the OS's canonical home directory for the current user (via
+# `dscl`) rather than trusting $HOME alone: $HOME is just an env var, so
+# comparing it to itself (or to some other env-derived value) would let a
+# caller trivially "pass" this check by exporting a throwaway $HOME while
+# still mirroring the real profile through some other path. `dscl` reads the
+# system's own user-record database, which an ordinary process cannot
+# rewrite by setting an env var. `dscl`/`id` are invoked by absolute path
+# (`/usr/bin/dscl`, `/usr/bin/id`) rather than bare name, so a `$PATH` entry
+# ahead of `/usr/bin` shimming either binary can't substitute a spoofed
+# result -- otherwise the anti-spoofing property above would not hold.
+# Both sides of the comparison are canonicalized to a resolved, physical
+# path (`cd ... && pwd -P`; BSD `readlink` on this project's macOS-first
+# target has no `-f`, so `pwd -P` is the portable idiom -- same precedent as
+# compute_lan_cidr() above) before comparing, so a path alias -- a symlink,
+# an alternate mount path for the same volume, a trailing slash, or (since
+# most macOS installs default to a case-insensitive, case-preserving APFS
+# volume) a letter-case variation -- can't make $HOME and canonical_home
+# reference the same real directory while comparing unequal as raw strings.
+# Returns failure (1, treat as "not demonstrably different" -- callers must
+# fall back to the existing, unconditional behavior) when the comparison
+# can't be made at all: non-macOS (dscl unavailable; macOS-only, same
+# precedent as compute_lan_cidr() above), a `dscl` lookup failure, or either
+# side failing to canonicalize (e.g. the directory doesn't exist).
+function home_differs_from_canonical_system_home() {
+    if [ "$(uname)" != "Darwin" ]; then
+        echo "Warning: test-check: host-side canonical-home detection (dscl) is macOS-only; cannot verify \$HOME is safely non-canonical on this platform" >&2
+        return 1
+    fi
+
+    local user canonical_home
+    user="$(/usr/bin/id -un)"
+    # shellcheck disable=SC2016 # single-quoted '{print $2}' is awk syntax, not a shell variable to expand
+    canonical_home="$(/usr/bin/dscl . -read "/Users/${user}" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
+    if [ -z "${canonical_home}" ]; then
+        echo "Warning: test-check: could not determine the canonical system home directory for user '${user}' via dscl; cannot verify \$HOME is safely non-canonical" >&2
+        return 1
+    fi
+
+    local resolved_home resolved_canonical_home
+    resolved_home="$(cd "${HOME}" 2>/dev/null && pwd -P)"
+    if [ -z "${resolved_home}" ]; then
+        echo "Warning: test-check: could not resolve \$HOME ('${HOME}') to a physical path; cannot verify it is safely non-canonical" >&2
+        return 1
+    fi
+    resolved_canonical_home="$(cd "${canonical_home}" 2>/dev/null && pwd -P)"
+    if [ -z "${resolved_canonical_home}" ]; then
+        echo "Warning: test-check: could not resolve the canonical system home directory ('${canonical_home}') to a physical path; cannot verify \$HOME is safely non-canonical" >&2
+        return 1
+    fi
+
+    [ "${resolved_home}" != "${resolved_canonical_home}" ]
+}
+
 # Restore PROFILES / MODE_OVERRIDE / NO_ISOLATE_CONFIG / CLEAN_SLATE /
 # CLI_MARKETPLACES / CLI_PLUGINS / CLI_ENABLE_ALL / CLI_ALLOW_EGRESS /
 # STATIC_PLAYGROUND / CLI_ADD_HOST -- the complete ten-dimension config-input
@@ -830,8 +889,30 @@ function confirm_stop_running() {
 # image. Reads PROFILE_COMPOSITION_HASH from caller scope (set by
 # profile-installer.js via Task 004's profile resolution phase).
 # The hash is owned by profile-installer.js — do NOT recompute it here.
+#
+# Also folds in a short digest of the effective mirrored home ($HOME, read
+# directly rather than $HOST_HOME -- at the call site in index.sh, HOST_HOME
+# has not been exported yet, but $HOME is already correct for the invocation,
+# including under a staged-HOME test run that exports HOME before invoking
+# ai-sandbox). docker/Dockerfile.base bakes the build-time HOST_HOME into the
+# image's own Linux user and WORKDIR, so two builds with the same profile
+# composition but a different $HOME would otherwise collide on the same tag
+# and silently overwrite each other's image. Applied unconditionally
+# (including for the real, unstaged host $HOME) so the fix stays
+# self-contained here with no dependency on separately detecting "is this the
+# real home". This changes the default interactive image tag once on
+# upgrade, forcing a one-time rebuild -- an accepted, explicitly-scoped
+# trade-off, not a regression.
 function profile_image_suffix() {
-    printf 'profile-%s\n' "${PROFILE_COMPOSITION_HASH:-default}"
+    local home_hash
+    if command -v shasum >/dev/null 2>&1; then
+        home_hash="$(printf '%s' "${HOME:-}" | shasum -a 256 | cut -c1-8)"
+    else
+        # Portable fallback when shasum is unavailable: cksum ships with both
+        # macOS and Linux and gives a deterministic, if weaker, digest.
+        home_hash="$(printf '%s' "${HOME:-}" | cksum | cut -d' ' -f1)"
+    fi
+    printf 'profile-%s-home%s\n' "${PROFILE_COMPOSITION_HASH:-default}" "${home_hash}"
 }
 
 function variant_image_tag() {

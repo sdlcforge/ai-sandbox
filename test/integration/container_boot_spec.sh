@@ -22,7 +22,28 @@
 # own container down afterward so it neither depends on nor leaks state
 # relative to container_spec.sh / lifecycle_spec.sh, which exercise the same
 # default instance name for their own purposes.
+#
+# Unlike most of the integration suite, this file intentionally does NOT
+# adopt test/integration/support/unique-instance-name.sh's per-run-unique
+# naming convention: its whole test purpose is to exercise the anonymous/
+# default (unparameterized SANDBOX_NAME) instance-naming path itself
+# (container_name below), so renaming it away would defeat what this file
+# exists to test. Because that makes the anonymous instance a genuine
+# singleton shared with lifecycle_spec.sh (same rationale, same tension), the
+# BeforeAll/AfterAll hooks below wrap the whole ensure_clean_slate ->
+# boot_fresh_container -> teardown_container sequence in
+# test/spec_helper.sh's acquire_anonymous_instance_lock()/
+# release_anonymous_instance_lock() mutex, so two concurrent
+# `make test.integration` runs serialize (bounded wait) on this file rather
+# than colliding on the same container/compose project.
 Describe 'Container boot (default, no-capability composition)' integration
+  # test/spec_helper.sh isn't auto-required by .shellspec (no `--require
+  # spec_helper` there), so acquire_anonymous_instance_lock()/
+  # release_anonymous_instance_lock() (referenced by the BeforeAll/AfterAll
+  # hooks below) need this explicit Include to be defined in this file's
+  # scope -- same technique lifecycle_spec.sh uses for bin/ai-sandbox.sh.
+  Include "$PWD/test/spec_helper.sh"
+
   container_name='ai-sandbox-'
 
   ensure_clean_slate() {
@@ -43,8 +64,20 @@ Describe 'Container boot (default, no-capability composition)' integration
     AI_SANDBOX_SKIP_PLUGIN_CHECK=1 ./bin/ai-sandbox.sh clean >/dev/null 2>&1 || true
   }
 
+  # acquire_anonymous_instance_lock()/release_anonymous_instance_lock() (see
+  # test/spec_helper.sh) hold the anonymous-instance lock for this file's
+  # full BeforeAll..AfterAll span, not just around individual examples.
+  BeforeAll 'acquire_anonymous_instance_lock'
   BeforeAll 'ensure_clean_slate'
   BeforeAll 'boot_fresh_container'
+  # ShellSpec runs same-type hooks in reverse declaration order, so
+  # release_anonymous_instance_lock (declared first) actually executes AFTER
+  # teardown_container (declared second) -- this ordering is intentional and
+  # load-bearing: teardown must fully complete before the anonymous-instance
+  # lock is released, or a second concurrent `make test.integration` run could
+  # acquire the lock and start mutating this container while teardown is
+  # still in flight.
+  AfterAll 'release_anonymous_instance_lock'
   AfterAll 'teardown_container'
 
   # Poll (bounded) until the container's own boot log reports the

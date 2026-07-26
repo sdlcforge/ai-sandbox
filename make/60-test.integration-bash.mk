@@ -13,9 +13,20 @@ TEST_TARGETS+=$(SDLC_INTEGRATION_SHELL_TEST_REPORT) $(SDLC_INTEGRATION_SHELL_TES
 
 .PRECIOUS: $(SDLC_INTEGRATION_SHELL_TEST_REPORT)
 
+# MANUAL EDIT (plan/concurrent-test-isolation, phase-01/002): stages an isolated HOME so make
+# test.integration is safe from a live Claude Code session — see test/integration/support/stage-home.sh.
+# STAGED_HOME is deliberately "=" (recursive), not ":=", and memoized via _STAGED_HOME_CACHE: a
+# plain ":=" -- even target-specific -- expands $(shell ...) immediately while the Makefile is
+# read, so it would run stage-home.sh on every `make` invocation (e.g. `make lint`) via the
+# top-level `include make/*.mk`, not just `make test.integration`. This pattern instead defers
+# the shell call to the first actual reference of $(STAGED_HOME) -- i.e. only when this recipe's
+# command line is expanded -- and caches the result so it still runs exactly once per invocation.
+_STAGED_HOME_CACHE :=
+STAGED_HOME = $(if $(_STAGED_HOME_CACHE),,$(eval _STAGED_HOME_CACHE := $(shell test/integration/support/stage-home.sh)))$(_STAGED_HOME_CACHE)
+
 $(SDLC_INTEGRATION_SHELL_TEST_REPORT) $(SDLC_INTEGRATION_SHELL_TEST_PASS_MARKER) &: $(SDLC_INTEGRATION_SHELL_TEST_FILES) $(BUILD_TARGETS)
 	@mkdir -p $(dir $@)
-	@if ! ./bin/ai-sandbox.sh detail --test-check; then \
+	@if ! HOME="$(STAGED_HOME)" ./bin/ai-sandbox.sh detail --test-check; then \
 	  echo "Preflight checks failed; test not run." 1>&2; \
 	  echo "For additinoal informatino, try:" 1>&2; \
 	  echo "" 1>&2; \
@@ -24,7 +35,7 @@ $(SDLC_INTEGRATION_SHELL_TEST_REPORT) $(SDLC_INTEGRATION_SHELL_TEST_PASS_MARKER)
 	  exit 1; \
 	fi
 	( set -e; set -o pipefail; \
-	  $(SDLC_SHELLSPEC) $(SHELL_TESTS)/integration \
+	  HOME="$(STAGED_HOME)" $(SDLC_SHELLSPEC) $(SHELL_TESTS)/integration \
 	    | tee $(SDLC_INTEGRATION_SHELL_TEST_REPORT); \
 	  touch $(SDLC_INTEGRATION_SHELL_TEST_PASS_MARKER) )
 

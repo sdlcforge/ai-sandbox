@@ -27,15 +27,6 @@ items:
         - effort:unspecified
         - plan/phase:docs-and-help
       text: '[phase-03-docs-and-help/002-update-architecture-and-help-text.md] src/help.sh''s per-instance commands list and architecture.md''s step-11 dispatch-word enumeration both omit the ''up'' word (present in PER_INSTANCE_COMMANDS) — this gap predates the CLI restructure entirely (never documented before either) and was out of this task''s named scope.'
-    - title: sandbox-volumes tests fail on ~/.config drift
-      id: Jis0
-      date: "2026-07-10"
-      tags:
-        - type:ambiguity
-        - priority:unspecified
-        - effort:unspecified
-        - plan/phase:fix-quiet-stdout-leak-and-status-failures
-      text: 'Discovered while fixing followups Trit/zSwd, out of scope for those. test/integration/container_spec.sh''s "sandbox-volumes reports clean status on an untouched overlay" (line 51) and "sandbox-volumes shows a diff for the drifted path" (line 68) fail because they mount and diff the real host ~/.config (mirror mode) and assume it''s pristine on a fresh container boot. On the dev machine this ran on, ~/.config legitimately contains drift-triggering content unrelated to any test action (e.g. iterm2/sockets/secrets being a live socket, dangling node_modules symlinks) — confirmed by running `sandbox-volumes diff "$HOME/.config"` against a brand-new container immediately after boot, before any test executes user-exec. Fixing this requires a design decision: should sandbox-volumes ignore certain classes of pre-existing drift, should this test target an isolated scratch $XDG_CONFIG_HOME instead of the real one, or should CI run against a throwaway home directory? Needs manager/user input before implementation.'
     - title: Linux host/lan-access detection
       id: uL4v
       date: "2026-07-10"
@@ -81,15 +72,6 @@ items:
         - effort:unspecified
         - plan/phase:firewall-enforcement
       text: '[phase-review, phase-01-firewall-enforcement, architecture-002] docs/architecture.md''s "Config persistence and restore" section documents a triad pattern (docker-compose environment: entry + ai.sandbox.<field> container label + running_config_matches() comparison dimension) for profile-derived env vars like AI_SANDBOX_MARKETPLACES. The new AI_SANDBOX_NETWORK_ALLOW (Task 003) matches the environment: half but has no ai.sandbox.network-allow label and isn''t compared in running_config_matches()/surfaced in `ai-sandbox detail`''s Configuration: output. Not currently exploitable (network.allow has no CLI-delta yet, fully covered by PROFILE_COMPOSITION_HASH), but plan/notes/investigation-findings.md commits Phase 3 (--allow-egress) to the same triad shape end-to-end, so this should be closed then (or explicitly documented as deferred) rather than left silently incomplete.'
-    - title: Full integration suite not run live
-      id: nJNu
-      date: "2026-07-10"
-      tags:
-        - type:enhancement
-        - priority:unspecified
-        - effort:unspecified
-        - plan/phase:firewall-enforcement
-      text: '[phase-01-firewall-enforcement, task 004] container_spec.sh (Firewall block), network_allow_spec.sh, and docker_proxy_spec.sh could not be run via their normal `make test.integration` path during this plan''s execution: `status --test-check` refuses while a host claude session is live (this orchestrating session itself), and starting the real container concurrently would risk the exact claude-mem corruption the project''s concurrency invariant forbids. Task 004''s sidecar mechanism was instead validated empirically by running the real scripts directly in a safe harness (verified capability absence, un-flushable firewall, correct allow/deny egress, both restart lifecycles). Before this plan is considered fully done, re-run the full `make test.integration` suite (container_spec.sh, network_allow_spec.sh, docker_proxy_spec.sh) on the built image in an environment with no live host claude session, to catch anything the harness-style validation couldn''t (e.g. real s6-overlay boot-order interactions).'
     - title: test/integration/docker_proxy_spec.sh and tes
       id: AQag
       date: "2026-07-10"
@@ -144,15 +126,6 @@ items:
         - effort:unspecified
         - plan/phase:fix-orphaned-sidecar-teardown
       text: '[phase-01-fix-orphaned-sidecar-teardown/004-scope-proxy-label-fallback.md] Pre-existing, out-of-scope latent bug noticed during validation: do_create() (src/create.sh) is invoked as do_create || exit $? in src/index.sh; under bash''s documented set -e exception for compound commands used as the left side of ||, this suppresses errexit for the entire do_create() function body — so a real failure inside it (e.g. docker compose up -d failing due to a container-name conflict, which was hit once during validation from an unrelated concurrent sibling test run) is silently swallowed and do_create() still prints "Sandbox ''...'' created and started." This is unrelated to this task''s diff and was not touched; surfacing it for awareness since it could mask real creation failures.'
-    - title: Environmental/test-infrastructure observation
-      id: DvGv
-      date: "2026-07-10"
-      tags:
-        - type:bug
-        - priority:unspecified
-        - effort:unspecified
-        - plan/phase:fix-orphaned-sidecar-teardown
-      text: '[phase-01-fix-orphaned-sidecar-teardown/004-scope-proxy-label-fallback.md] Environmental/test-infrastructure observation: the docker-capable integration suite shares a single, non-project-scoped, fixed container name (ai-sandbox-docker-proxy) across the whole suite and across any concurrently-running ai-sandbox worktree/branch on the same Docker daemon. During validation, a sibling task''s concurrent make test.integration run (a different worktree, 2026-07-10-lockdown-egress) transiently collided with the new test via that shared name; the window was waited out and retried successfully. Not a defect in this change, but worth the manager''s awareness for future parallel-dispatch runs against a shared Docker daemon.'
     - title: Sidecar orphaned via new explicit-drop path
       id: iLwl
       date: "2026-07-10"
@@ -516,12 +489,309 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: '[phase-01-anthropic-egress-fix/001-adopt-anthropic-cidr-rule.md] make test.integration must be re-run in a clean environment (no live host claude/claude-mem processes) before this task''s api.anthropic.com reachability assertion and the full Firewall rules block are considered fully validated end-to-end.'
-    - title: The live-Docker shellspec test/integration/fl
-      id: RUNI
-      date: "2026-07-25"
+    - title: src/index.sh exports a PROFILE_IMAGE_TAG vari
+      id: 7UqC
+      date: "2026-07-26"
       tags:
         - type:ambiguity
-        - plan/phase:flow-tools-provisioning
+        - plan/phase:test-isolation-foundation
         - priority:unspecified
         - effort:unspecified
-      text: 'The live-Docker shellspec test/integration/flow_tools_provision_spec.sh run (all four scenarios: enabled marker-write, idempotent re-run to 2 lines, absent-case marker absence under --mode static, and non-fatal-on-failure boot-success) has not been executed against real containers in this session and needs to be run in an environment where ./bin/ai-sandbox.sh detail --test-check reports clean (e.g. CI, or a host with no other concurrently-running Flow/claude sessions) before this task can be considered fully validated end-to-end.'
+      text: src/index.sh exports a PROFILE_IMAGE_TAG variable (sourced from bin/profile-installer.js's output) that appears to be dead/unused downstream — the actual AI_SANDBOX_IMAGE_TAG is built solely via profile_image_suffix() reading PROFILE_COMPOSITION_HASH, never PROFILE_IMAGE_TAG. Pre-existing, unrelated to this task's fix, out of scope to change here — potential cleanup follow-up.
+    - title: The task doc's Validation bullet expecting gi
+      id: Mms1
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:test-isolation-foundation
+        - priority:unspecified
+        - effort:unspecified
+      text: 'The task doc''s Validation bullet expecting git diff --stat to show a regenerated bin/ai-sandbox.sh doesn''t match this repo''s state: bin/ is gitignored and bin/ai-sandbox.sh has never been a tracked file. Regeneration via make build was still performed and its content verified by inspection.'
+    - title: make test.unit exits non-zero at the gmake ta
+      id: WWp5
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:test-isolation-foundation
+        - priority:unspecified
+        - effort:unspecified
+      text: make test.unit exits non-zero at the gmake target level due to 7 pre-existing, unrelated failures (verified present on unmodified HEAD before this task's changes) — flagging in case the manager wants those tracked/fixed separately; not something this task's scope authorized touching.
+    - title: 'Generated-file manual edit: make/60-test.inte'
+      id: ZTNl
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:test-isolation-foundation
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Generated-file manual edit: make/60-test.integration-bash.mk was hand-edited to add the HOME= staging prefix to its two recipe lines. The file''s header/footer are intact but its trailing ''# @sdlcforge/gen-make hash: 305f7ef684ee'' comment is now stale/mismatched against the manual edit. A future gen-make regeneration will not know about this customization and could silently drop the wiring — whoever next regenerates make/ needs to reapply this two-line change.'
+    - title: Concurrency limitation (deliberately deferred
+      id: mdOQ
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:test-isolation-foundation
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Concurrency limitation (deliberately deferred to phase 2/3 per plan): the fixed fixture path is not safe against two simultaneous staged-HOME make test.integration runs — both would target the same fixture directory and the same task-001-derived image tag. Not a defect in this task''s scope.'
+    - title: .claude/ pre-creation necessity unverified wi
+      id: Xa30
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:test-isolation-foundation
+        - priority:unspecified
+        - effort:unspecified
+      text: '.claude/ pre-creation necessity unverified within this task''s own scope: kept per Requirement 3''s default-safe instruction, but this task''s validation never reaches an actual docker compose up/bind-mount step, so whether Docker/macOS auto-create behavior would have handled .claude/ gracefully on its own remains unconfirmed. Task 003/004 (which do exercise real container starts) are better positioned to confirm or refute.'
+    - title: The 7 pre-existing test/unit failures (all in
+      id: O17j
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:test-isolation-foundation
+        - priority:unspecified
+        - effort:unspecified
+      text: The 7 pre-existing test/unit failures (all in dispatch-regression Describe blocks unrelated to this task's diff, confirmed via baseline comparison) mean make test.unit does not exit 0 in this environment even though the task's own validation checks and new tests all pass. Not something this task's diff caused or can fix within scope. Worth the manager's awareness in case it affects how 'validation passes' is interpreted for this and subsequent phase-01 tasks, or is already a known/tracked issue elsewhere in the plan.
+    - title: Pre-existing, project-wide gap (not introduce
+      id: b2tA
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:test-isolation-foundation
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Pre-existing, project-wide gap (not introduced by this task, not fixed here): delete/stop/clean''s docker compose down never removes the compose-project-scoped firewall-handshake named volume — confirmed already present as residue for many other named-instance specs, independent of the staged-HOME mechanism. A real fix touches src/index.sh''s teardown dispatch, out of this task''s scope; worth a phase 2/3 follow-up given this plan''s resource-namespacing focus. Note: this duplicates already-tracked followup K4K8 (Orphaned firewall-handshake volume) — may be worth deduping/cross-referencing rather than filing anew.'
+    - title: Reconfirmation (not new) of task 004's alread
+      id: ShH9
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:test-isolation-foundation
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Reconfirmation (not new) of task 004''s already-flagged, pre-existing, project-wide gap: delete''s docker compose down never removes the compose-project-scoped firewall-handshake named volume. Observed again on this task''s own named instance and manually cleaned up. Note: this duplicates already-tracked followup K4K8.'
+    - title: New minor observation, but duplicates already
+      id: vmfw
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:test-isolation-foundation
+        - priority:unspecified
+        - effort:unspecified
+      text: 'New minor observation, but duplicates already-tracked followup MVL1: the untracked per-run log file create_instance() redirects stderr to is not covered by .gitignore''s existing /.ai-sandbox*.startup.log pattern (only matches filenames ending in .startup.log). Manually removed the stray file this run produced before finalizing the commit.'
+    - title: The dscl-unavailable fail-soft test case coul
+      id: ralq
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:test-isolation-foundation
+        - priority:unspecified
+        - effort:unspecified
+      text: 'The dscl-unavailable fail-soft test case could not be preserved as originally written: once dscl/id are called by absolute path, no shell-function mock can intercept them, and the real dscl/id pair cannot be forced to fail deterministically for a working macOS test account. Substituted an equivalent-class deterministic fail-soft test (nonexistent-directory $HOME) plus the retained non-macOS-host case. Flagging in case the manager wants this test-strategy trade-off reviewed explicitly.'
+    - title: Staged-HOME fixture fixed path symlink risk
+      id: fkD2
+      date: "2026-07-25"
+      tags:
+        - plan/phase:phase-01-test-isolation-foundation
+        - type:security
+        - priority:unspecified
+        - effort:unspecified
+      text: '[phase-review re-review, phase-01-test-isolation-foundation, security-003 — minor, low confidence] test/integration/support/stage-home.sh uses a fixed, predictable path (${TMPDIR:-/tmp}/ai-sandbox-test-home) rather than mktemp -d (the pattern used elsewhere in this codebase for test $HOME staging). The fixed-path choice is deliberate and documented (image-tag/build-cache stability across make test.integration runs) and already carries a documented "not concurrency-safe" caveat. On a host where $TMPDIR (or /tmp) is writable by other local users, an attacker who pre-creates a symlink at that fixed path before this script runs could redirect the mkdir -p/file-write calls into an attacker-influenced location, which would then be bind-mounted into the container as the "isolated" $HOME. macOS''s per-user, non-world-writable $TMPDIR mitigates this in the project''s primary (macOS-first, single-user-workstation) target environment; realistic only on a shared/multi-tenant host with a world-writable temp directory. If this fixture is ever expected to run on such a host, consider a symlink-safe creation pattern (e.g. an ownership check on the resolved path before writing) before treating its content as trustworthy.'
+    - title: Stale flag-based image-tagging doc section
+      id: G0Kd
+      date: "2026-07-25"
+      tags:
+        - plan/phase:phase-01-test-isolation-foundation
+        - type:conflict
+        - priority:unspecified
+        - effort:unspecified
+      text: '[phase-review re-review, phase-01-test-isolation-foundation, arch-review-004 — suggestion] docs/architecture.md''s "Per-variant image tagging" section (~lines 104-118) still frames image tagging around --no-chromium/--no-docker build flags ("Each combination of build-affecting flags... produces a distinct image tagged ai-sandbox:<variant>"), but those flags were removed project-wide in favor of the profiles system (src/options.sh now hard-errors on them, redirecting to --profile). This staleness predates phase-01''s diff_base — task 001''s edit to this section only renamed a function-pointer reference (utils.sh:variant_key -> utils.sh:profile_image_suffix, now accurate) and added the new home-hash paragraph, both correct, without addressing the surrounding paragraph''s stale flag-based premise. The doc''s own later "Image tagging by composition hash" section (~line 990+) correctly describes the current profile-hash-based mechanism, making this earlier section a redundant, partially-stale duplicate. Worth a small follow-up task to fold "Per-variant image tagging" into "Image tagging by composition hash" or rewrite it to describe the current profile-composition mechanism, removing the flag-based framing entirely.'
+    - title: Requirement 1's parenthetical (a global varia
+      id: YrpG
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:concurrent-resource-namespacing
+        - priority:unspecified
+        - effort:unspecified
+      text: Requirement 1's parenthetical (a global variable incremented on each call) is not literally achievable given the function's own echo/command-substitution calling convention — implemented as a functionally equivalent file-backed counter instead, with the discrepancy and rationale recorded in the doc comment and the task doc's Status section. Flagging in case phase 3's rollout tasks or a reviewer expected the literal in-process-variable mechanism.
+    - title: Pre-existing, unrelated make test.unit failur
+      id: MnCe
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:concurrent-resource-namespacing
+        - priority:unspecified
+        - effort:unspecified
+      text: Pre-existing, unrelated make test.unit failures (7, around profile-restore teardown warnings, dropped-profile sidecar proxy-compose-file inclusion, fix-ssh clean-slate credential preservation) confirmed present on the unmodified baseline via git stash. Out of this task's scope.
+    - title: The 7 pre-existing make test.unit failures (u
+      id: Z3rk
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:concurrent-resource-namespacing
+        - priority:unspecified
+        - effort:unspecified
+      text: 'The 7 pre-existing make test.unit failures (unrelated command-dispatch Describe blocks: teardown/dropped-profile/fix-ssh regressions) mean make test.unit does not exit 0 in this environment, even though this task''s own diff introduces no new failures. Already independently flagged multiple times elsewhere in plan/followups.yaml.'
+    - title: This task's environment could not reproduce t
+      id: COx9
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:concurrent-resource-namespacing
+        - priority:unspecified
+        - effort:unspecified
+      text: This task's environment could not reproduce the status --test-check invocation named in CLAUDE.md/the task doc's optional manual-smoke-check step — the live CLI's actual dispatch grammar has no bare status command and --test-check is apparently invoked differently than documented (detail --test-check per phase 1's own work). This looks like the same doc/CLI drift already flagged by other followups (CLAUDE.md's stale command references) rather than a defect from this task; not pursued further since the manual step is explicitly optional.
+    - title: docker_proxy_dropped_profile_spec.sh:66 ("The
+      id: 8Y3t
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:concurrent-resource-namespacing
+        - priority:unspecified
+        - effort:unspecified
+      text: docker_proxy_dropped_profile_spec.sh:66 ("The output should include 'deleted'") fails against the current codebase, independent of this task's changes — reproduced on a standalone re-run. The assertion checks delete --quiet's stdout for the literal 'deleted' text, but src/index.sh's qecho correctly suppresses that output under --quiet — likely the same tracked pre-existing qecho()/QUIET stdout-leak inconsistency other specs in this suite already call out (followups Trit/zSwd). Out of this task's scope to fix.
+    - title: Two stopped-but-not-removed containers remain
+      id: mj50
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:concurrent-resource-namespacing
+        - priority:unspecified
+        - effort:unspecified
+      text: Two stopped-but-not-removed containers remain on the host from the live spec run's own pre-existing stop-only (not delete) teardown for the default/unnamed instance in docker_proxy_spec.sh — that spec's existing designed behavior, not a leak introduced by this task.
+    - title: 'CRITICAL infrastructure gap: .shellspec is mi'
+      id: QXCp
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: 'CRITICAL infrastructure gap: .shellspec is missing --require spec_helper (and effectively --helperdir test), so test/spec_helper.sh — and therefore phase 2''s unique_instance_name() — is never actually auto-loaded by a bare shellspec/make test.integration invocation today, for ANY spec file. This very likely blocks phase 3 tasks 001-004''s own live validation and task 006''s planned full-suite live run / retirement of followup RUNI.'
+    - title: 'CRITICAL: test/spec_helper.sh''s spec_helper_c'
+      id: qbYF
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: 'CRITICAL: test/spec_helper.sh''s spec_helper_configure() exports __SOURCED__=1 globally, leaking into every child-process ./bin/ai-sandbox.sh invocation a spec''s hooks/examples shell out to, causing the real CLI to hit its own __SOURCED__ guard (bin/ai-sandbox.sh) and short-circuit instead of executing — so every instances create/delete/user-exec call from inside a spec hook fails. Reproduced on the unmodified named_instance_enter_spec.sh, outside this task''s scope. This is a small, dedicated, plan-level infrastructure fix (one .shellspec line, plus scoping the __SOURCED__ export so it doesn''t leak into subprocess CLI calls) that should land before any phase-3 task''s live validation can pass as literally specified.'
+    - title: 'Cross-cutting environmental gap: .shellspec c'
+      id: qtsh
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Cross-cutting environmental gap: .shellspec carries no --require spec_helper, so test/spec_helper.sh (and thus unique_instance_name()) is not auto-loaded into any integration spec. This affects every other phase-3 spec-rollout task the first time any of them calls unique_instance_name(). Resolved locally in these three files via Include; each parallel sibling task independently needs the same fix (or a central --require spec_helper addition). NOTE: manager is already aware — a dedicated fix task for this exact .shellspec gap (plus a related __SOURCED__-leak bug) was dispatched in parallel after phase-3 task 5 surfaced it independently; once that central fix lands, these per-file Include workarounds become redundant (though harmless) and could be cleaned up.'
+    - title: Three pre-existing ShellSpec 'unasserted outp
+      id: KLXP
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: Three pre-existing ShellSpec 'unasserted output' warnings in web_search_spec.sh's firewall-block assertions, independent of this task's naming change — left as-is, pre-existing test-quality gap out of this task's scope.
+    - title: .shellspec is missing --require spec_helper (
+      id: 3pBm
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: '.shellspec is missing --require spec_helper (and --helperdir test), so test/spec_helper.sh''s top-level function definitions are not actually auto-loaded into any spec today. Latent/unexercised until specs actually call those functions. NOTE: manager is already aware and has a dedicated fix task in flight for this exact .shellspec gap plus the __SOURCED__-leak bug (confirmed independently by this task too — export __SOURCED__=1 breaks test/unit/ai_sandbox_spec.sh''s run script examples when leaked into subprocess CLI calls). Once that central fix lands, this task''s per-file Include workaround becomes redundant (though harmless).'
+    - title: Per Requirement 3 (document the accepted limi
+      id: 0N1q
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Per Requirement 3 (document the accepted limitation): two concurrent make test.integration runs will serialize (bounded ~180s wait) on these two files specifically — an accepted, intentional trade-off, not a regression, and not a complete instance of success criterion (b) for these two files. Visible for task 6''s full-suite live-run assessment.'
+    - title: Blocking infrastructure gap (independently co
+      id: Ssp0
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Blocking infrastructure gap (independently confirmed by multiple sibling tasks): .shellspec never sets --helperdir test, so test/spec_helper.sh — and therefore unique_instance_name and the pre-existing container_exec helper — is never actually reachable by any spec at runtime. Worked around in-scope via per-file Include statements. NOTE: manager already has a dedicated fix task in flight for this exact gap plus a related __SOURCED__-leak bug.'
+    - title: 'Incidental: an early, overly-broad manual val'
+      id: lnXP
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Incidental: an early, overly-broad manual validation attempt (before identifying the Include fix) ran shellspec across the whole test/integration directory and, before being killed for timing out, appears to have touched/created a few containers likely belonging to concurrently-running sibling worktrees sharing the Docker daemon (dbgprobe, docker-proxy-28350-1, web-search-28350-1, possibly failopen-test). Cleaned these up via each container''s own named-instance delete/stop CLI path (not raw docker rm) as soon as noticed; made no further directory-wide calls afterward. Flagging in case a sibling task''s own concurrent run was transiently disrupted.'
+    - title: .shellspec infrastructure gap (4th independen
+      id: iS5I
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: '.shellspec infrastructure gap (4th independent confirmation): test/spec_helper.sh (and therefore unique_instance_name()) is never actually auto-loaded by a plain shellspec invocation — .shellspec has neither --helperdir test nor --require spec_helper. Worked around locally via an explicit Include. NOTE: manager already has a dedicated fix task in flight for this exact gap.'
+    - title: sandbox-volumes diff directory-vs-absent-dire
+      id: ypaH
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: 'sandbox-volumes diff directory-vs-absent-directory behavior: docker/rootfs/usr/local/bin/sandbox-volumes''s cmd_diff() (diff -urN) hard-errors (''Is a directory'', exit 2) when asked to diff a top-level directory that exists only on the container-overlay side against a host side where that directory is entirely absent — a real, reproducible GNU diffutils 3.12 limitation a real user would also hit. Worked around in the test by diffing the file directly; the underlying tool behavior is worth a UX fix (e.g. mkdir -p the absent lower-side directory before diffing) — out of this task''s file scope.'
+    - title: 'Unexplained mid-session anomaly: during valid'
+      id: qxxG
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Unexplained mid-session anomaly: during validation, .shellspec briefly picked up a modification (content-identical to the in-flight infra-fix task''s change) at the same moment this task''s own container_spec.sh edits were reverted, without either being made deliberately via this session''s edit tools. Recovered by reverting .shellspec and rewriting container_spec.sh from previously-validated content, then re-validating (shellcheck + live shellspec run both green afterward). Root cause not determined — likely a stray cd into a sibling worktree given multiple parallel worktrees were active; no corrective action needed since the final committed state was independently re-validated.'
+    - title: git stash is repo-wide across worktrees
+      id: d1Wp
+      date: "2026-07-25"
+      tags:
+        - plan/phase:phase-03-spec-rollout-and-followup-closure
+        - type:bug
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Discovered during phase-3 of concurrent-test-isolation: this repo uses many concurrent `git worktree`s sharing one `.git` directory, and `git stash` operates on a single repo-wide `refs/stash`, not per-worktree. An agent working in one worktree ran `git stash`/`git stash pop` around an edit to get a clean baseline; the pop applied a *different* concurrently-running agent''s uncommitted WIP (from an entirely different task''s worktree) into its own working tree instead of restoring its own edit, while its own edit reverted to HEAD content in the wrong worktree. Diagnosed via `git worktree list`/`git reflog --all`; both agents independently recovered and re-validated cleanly, so no data was permanently lost this time, but this is a real, silent-corruption hazard whenever multiple task agents run `git stash` concurrently across sibling worktrees of the same repo (as this plan''s execution flow routinely does). Worth documenting as a hard rule for future task-agent dispatches in this and similar Flow-managed repos: never use `git stash` inside a task worktree when sibling worktrees may be concurrently active — use direct file Read/Write-based content swaps, or a worktree-local mechanism (e.g. a scratch commit + reset), instead.'
+    - title: New environmental finding (not previously tra
+      id: DCkM
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: 'New environmental finding (not previously tracked): clean_container_spec.sh cannot be positively validated from inside a dispatched coding-agent''s Bash-tool session because that session''s permission classifier denies direct Keychain reads that ensure_clean_slate_credentials() (src/credentials.sh) needs. Recommend filing a followup referencing src/credentials.sh and test/integration/clean_container_spec.sh so future validation runs know this file needs a genuine interactive terminal session with real Keychain access.'
+    - title: make qa cannot serve as a single pass/fail ga
+      id: Xp1s
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: make qa cannot serve as a single pass/fail gate today since make halts at the first failing prerequisite before reaching lint/test.unit (Makefile fragments are generated, not in this task's scope to change) — worth tracking so future phase-closeout validation tasks know to verify make lint and make test.unit as separate invocations instead of relying on make qa's exit code alone.
+    - title: Stale .shellspec-gap comments across 10 specs
+      id: 1ej4
+      date: "2026-07-26"
+      tags:
+        - plan/phase:phase-03-spec-rollout-and-followup-closure
+        - type:documentation
+        - priority:unspecified
+        - effort:unspecified
+      text: '[phase-review, phase-03-spec-rollout-and-followup-closure, correctness-006] Ten integration spec files (add_host_spec.sh, allow_egress_spec.sh, host_access_spec.sh, lan_access_spec.sh, network_allow_spec.sh, container_spec.sh, docker_proxy_spec.sh, multi_capability_spec.sh, web_search_spec.sh, container_boot_spec.sh, lifecycle_spec.sh) carry an explicit `Include "$PWD/test/spec_helper.sh"` (or the unique-instance-name.sh equivalent) accompanied by a comment asserting .shellspec never auto-loads spec_helper.sh via --require/--helperdir. This same phase''s diff actually fixed .shellspec to add --helperdir test and --require spec_helper, so the comments now misdescribe the current, final state — the explicit Include calls are harmless (idempotent re-sourcing) but the comments could mislead a future reader into thinking the gap is still open. Recommend either removing the now-redundant Include lines, or updating the comments across all ten files to note .shellspec has since been fixed and the Include is now belt-and-suspenders.'

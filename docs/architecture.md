@@ -105,10 +105,14 @@ the file.
 
 Each combination of build-affecting flags (`--no-chromium`, `--no-docker`)
 produces a distinct image tagged `ai-sandbox:<variant>` (derived in
-`utils.sh:variant_key`). Switching flags selects a different tag rather than
-invalidating the previously built image. `is_build_stale` compares the image's
-`docker image inspect .Created` timestamp against the newest file under
-`docker/` — no marker file to get out of sync.
+`utils.sh:profile_image_suffix`). Switching flags selects a different tag
+rather than invalidating the previously built image. `is_build_stale` compares
+the image's `docker image inspect .Created` timestamp against the newest file
+under `docker/` — no marker file to get out of sync. The tag suffix also folds
+in a short digest of the effective mirrored home (`$HOME`), since
+`docker/Dockerfile.base` bakes the build-time home into the image's own Linux
+user and `WORKDIR`; without this, two builds with the same flags/profile but a
+different home would collide on the same tag.
 
 Trade-off: more disk usage vs. cheap mode switching. Since variants are small
 in number (chromium × docker = 4 possible), it's worth it.
@@ -935,6 +939,36 @@ The `--test-check` mode is specifically designed as a gate for test harnesses
 (`make test.integration` calls it before running ShellSpec), so it stays
 silent and honors `AI_SANDBOX_SKIP_PLUGIN_CHECK` / `--force`.
 
+**Mount-aware `--test-check` (phase-01/003).** `--test-check`'s host-process
+conflict check (`gather_plugin_conflicts()`/`has_plugin_conflicts()`,
+`src/plugin-conflicts.sh`) exists to prevent a test run from mounting the
+live session's real, mutable `~/.claude`/`~/.claude-mem` state into a
+container while a host-side `claude`/plugin-worker process is also writing
+to it (see *Concurrency invariant* above). That hazard only exists when the
+invocation would actually mount the real home, so `do_status()` first asks
+`home_differs_from_canonical_system_home()` (`src/utils.sh`) whether this
+invocation's effective `$HOME` is demonstrably not the live session's real
+system home directory — compared against the OS's own canonical home
+record for the current user (`dscl` on macOS), not against `$HOME` itself,
+so the check can't be defeated by simply exporting a different `$HOME`
+while still mirroring the real profile through some other path. When the
+home is demonstrably different *and* `EFFECTIVE_MODE` resolves to `mirror`
+(the only mode that ever mounts host identity state — mirrors
+`check_host_plugin_conflicts()`'s own `start`/`enter`/`up` gate,
+`src/index.sh`, itself already scoped to mirror mode only), there is no
+possible collision with the live session's real state, so `--test-check`
+skips the host-process check and returns success unconditionally. A bare
+`detail --test-check` with no `$HOME` override, or genuine real-mirror-mode
+usage, still resolves to the live session's real home, so the existing,
+unconditional host-process check applies exactly as before — this is what
+lets `make test.integration` run against a staged, isolated `$HOME` (see
+`test/integration/support/stage-home.sh`) without a live host `claude`
+session blocking the test run, while a bare invocation against the real
+`$HOME` is still blocked exactly as before. On a non-macOS host (`dscl`
+unavailable), the comparison can't be made at all, so it fails soft to
+"not demonstrably different" and the existing unconditional check applies
+— same fail-soft precedent as `compute_lan_cidr()` (`src/utils.sh`).
+
 Since the full-config-restore work, both the default and `--json` modes also
 decode and surface the persisted `ai.sandbox.config` label (when present) as a
 fourth data source alongside container state, image list, and blocking-process
@@ -956,7 +990,7 @@ The profiles system replaces the former ad-hoc build flags (`--docker`, `--no-do
 
 **The Node boundary.** `bin/profile-installer.js` sits between the YAML world and bash. It handles YAML parsing, profile discovery, composition, path resolution, `required_env` validation, and the composition-hash computation. It outputs three blocks to stdout: a shell-sourceable `KEY=VALUE` block (consumed via `eval`), newline-delimited `src\tdst` path pairs for file-copy operations, and a JSON blob for structured data consumed via `jq`. The boundary is Node because YAML parsing and structured merge logic are brittle in bash, and because the output formats are designed for easy consumption by a bash caller without a full-stack Node dependency on the hot path. The script runs on the host (not inside the container) and exits nonzero on any error, which halts the bash launcher cleanly.
 
-**Image tagging by composition hash.** Profile-based images are tagged `ai-sandbox:profile-<hash>`, where `<hash>` is derived from the ordered, resolved list of composed profile names. The hash is stable — the same profile composition always produces the same tag. `is_build_stale` checks the `docker/` directory mtime (existing behavior) plus the mtime of each resolved profile YAML and each `src` file referenced by `skills`, `hooks`, `agents`, and `setup_script` in the merged profile. This extends the existing no-marker-file freshness check to cover profile content without adding new state files. Trade-off: disk usage scales with unique compositions, but the hash-based scheme avoids the combinatorial tag explosion that a flag-name scheme would produce for arbitrary profile combinations.
+**Image tagging by composition hash.** Profile-based images are tagged `ai-sandbox:profile-<hash>-home<home-hash>`, where `<hash>` is derived from the ordered, resolved list of composed profile names and `<home-hash>` is a short digest of the effective mirrored home (`$HOME`) at invocation time. The composition hash is stable — the same profile composition always produces the same tag component — and the home component keys the tag to the mirrored home so two builds with the same composition but a different `$HOME` (e.g. a real interactive run vs. a staged-HOME test run) never collide on the same tag; `docker/Dockerfile.base` bakes the build-time home into the image's own Linux user and `WORKDIR`, so a collision there would mean whichever build ran second silently overwrote the image the other depends on. `is_build_stale` checks the `docker/` directory mtime (existing behavior) plus the mtime of each resolved profile YAML and each `src` file referenced by `skills`, `hooks`, `agents`, and `setup_script` in the merged profile; it does not need to inspect `$HOME` itself, since a differing home already resolves to a different (and typically non-existent) tag, which `ensure_image` treats as missing and builds fresh. This extends the existing no-marker-file freshness check to cover profile content without adding new state files. Trade-off: disk usage scales with unique compositions and homes, but the hash-based scheme avoids the combinatorial tag explosion that a flag-name scheme would produce for arbitrary profile combinations.
 
 **Standard profiles and the Dockerfile.** The base Dockerfile becomes thinner: it carries the OS, core utilities, and the ai-sandbox toolchain, but not the language runtimes. The `base` standard profile carries Go, Node.js via nvm, Bun, and the developer tools previously baked into the Dockerfile. This separates "what the image needs to run" from "what an agent needs to work" — a team that doesn't use Go can compose a leaner image by omitting `base` and providing their own profile, without patching the Dockerfile.
 
@@ -972,7 +1006,11 @@ ShellSpec with two tiers:
   individual functions. Fast, no Docker needed.
 - `test/integration/` — gated by `detail --test-check`; drives real
   `docker compose` and pokes at the live container via `container_exec`
-  (defined in `test/spec_helper.sh`).
+  (defined in `test/spec_helper.sh`). `make test.integration` stages an
+  isolated `$HOME` before this gate runs — see "Mount-aware `--test-check`"
+  under
+  [Status as both human and machine interface](#status-as-both-human-and-machine-interface)
+  above for how that interacts with the preflight.
 
 Tags (`integration` marker, filter with `--tag integration` or `--tag
 '!integration'`) separate the tiers inside ShellSpec itself.

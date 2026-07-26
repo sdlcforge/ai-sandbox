@@ -21,11 +21,9 @@ Describe 'Dropped custom docker-granting profile does not orphan the sidecar (re
   # profile) so that deleting the profile file simulates a profile becoming
   # unresolvable between `create` time and a later teardown command -- the
   # exact scenario the task doc's Requirement 2 asks for. The sidecar
-  # container name is a fixed literal (`ai-sandbox-docker-proxy`, not scoped
-  # per compose project -- see docker_proxy_teardown_spec.sh's header
-  # comment), so at most one docker-capable instance may exist at a time; the
-  # single Describe block below fully tears down before any other
-  # docker-capable integration Describe block in this suite runs.
+  # container name is scoped per compose project (`${COMPOSE_PROJECT}-docker-proxy`,
+  # see docker_proxy_teardown_spec.sh's header comment), so this Describe
+  # block's own cleanup targets its own instance-scoped sidecar name.
 
   CUSTOM_PROFILE_NAME="td-capdrop-docker"
   CUSTOM_PROFILE_PATH="./profiles/${CUSTOM_PROFILE_NAME}.yaml"
@@ -50,7 +48,7 @@ PROFILE_YAML
   cleanup_docker_capdrop() {
     rm -f "${CUSTOM_PROFILE_PATH}"
     ./bin/ai-sandbox.sh docker-td-capdrop delete --quiet 2>/dev/null || true
-    docker rm -f ai-sandbox-docker-proxy >/dev/null 2>&1 || true
+    docker rm -f ai-sandbox-docker-td-capdrop-docker-proxy >/dev/null 2>&1 || true
     docker network rm ai-sandbox-docker-td-capdrop_docker-proxy >/dev/null 2>&1 || true
     docker network rm ai-sandbox-docker-td-capdrop_default >/dev/null 2>&1 || true
   }

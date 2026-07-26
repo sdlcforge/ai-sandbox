@@ -282,6 +282,25 @@ function do_status() {
     local c_workers="${_PLUGIN_CONFLICTS_WORKERS:-}"
 
     if [ "${STATUS_TEST_CHECK}" = "true" ]; then
+        # Mount-aware skip (phase-01/003): when this invocation's effective
+        # $HOME is demonstrably not the live session's real home (see
+        # home_differs_from_canonical_system_home() in src/utils.sh) *and*
+        # EFFECTIVE_MODE resolves to mirror -- the only mode that ever mounts
+        # host identity state -- there is no possible collision with the
+        # live session's real ~/.claude/~/.claude-mem, so the host-process
+        # check is skipped and this returns success unconditionally. Gated
+        # on mirror for symmetry with check_host_plugin_conflicts()'s own
+        # call site (src/index.sh), which only ever gates start/enter/up in
+        # mirror mode -- static mode mounts nothing host-identity-related
+        # regardless of $HOME, but that's a separate non-hazard, not a
+        # reason to widen this skip beyond mirror. A bare `detail
+        # --test-check` with no HOME override (EFFECTIVE_MODE default is
+        # already mirror -- see src/index.sh) or genuine real-mirror-mode
+        # usage falls through to the existing, unconditional check below,
+        # unchanged.
+        if [ "${EFFECTIVE_MODE:-mirror}" = "mirror" ] && home_differs_from_canonical_system_home; then
+            return 0
+        fi
         has_plugin_conflicts && return 1 || return 0
     fi
 
