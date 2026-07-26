@@ -163,6 +163,7 @@ phases:
           path: phase-03-spec-rollout-and-followup-closure/004-serialize-anonymous-instance-lifecycle-specs.md
           done: false
           tier: sonnet-med
+          digest: Added an mkdir-based mutex (acquire_anonymous_instance_lock()/release_anonymous_instance_lock(), 180s bounded wait) to test/spec_helper.sh and wired it into container_boot_spec.sh's and lifecycle_spec.sh's BeforeAll/AfterAll hooks, wrapping each file's full anonymous-instance exercise without renaming either file's instance or touching either file's ai-sandbox- literal-name assertions. Discovered .shellspec doesn't actually --require spec_helper, so test/spec_helper.sh's functions were never auto-loaded into any spec despite documentation claiming otherwise. A 'proper' .shellspec fix turned out to leak export __SOURCED__=1 into every subprocess ./bin/ai-sandbox.sh call and break the whole suite, so used a narrower, file-scoped Include fix instead and flagged the underlying gap. Both files pass live (8/8) against phase 1's staged-HOME fixture; the lock's serialization behavior was directly demonstrated via a concurrent two-shellspec-process run, which also confirmed the lock releases correctly even after a failing example.
           git:
             branch: phase-03-task-04-serialize-anonymous-instance-l
             commit:
