@@ -786,3 +786,12 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'sandbox-volumes diff directory-vs-absent-directory behavior: docker/rootfs/usr/local/bin/sandbox-volumes''s cmd_diff() (diff -urN) hard-errors (''Is a directory'', exit 2) when asked to diff a top-level directory that exists only on the container-overlay side against a host side where that directory is entirely absent — a real, reproducible GNU diffutils 3.12 limitation a real user would also hit. Worked around in the test by diffing the file directly; the underlying tool behavior is worth a UX fix (e.g. mkdir -p the absent lower-side directory before diffing) — out of this task''s file scope.'
+    - title: 'Unexplained mid-session anomaly: during valid'
+      id: qxxG
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Unexplained mid-session anomaly: during validation, .shellspec briefly picked up a modification (content-identical to the in-flight infra-fix task''s change) at the same moment this task''s own container_spec.sh edits were reverted, without either being made deliberately via this session''s edit tools. Recovered by reverting .shellspec and rewriting container_spec.sh from previously-validated content, then re-validating (shellcheck + live shellspec run both green afterward). Root cause not determined — likely a stray cd into a sibling worktree given multiple parallel worktrees were active; no corrective action needed since the final committed state was independently re-validated.'
