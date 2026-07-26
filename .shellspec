@@ -1,3 +1,14 @@
 --default-path test
 --pattern '*_spec.sh'
 --shell bash
+# shellspec's built-in helper-loading default is `--helperdir spec` (the
+# literal string "spec", unrelated to --default-path); this project's tests
+# live under test/, so without an explicit --helperdir here shellspec never
+# looks in test/ for spec_helper.sh and it's silently never loaded, taking
+# unique_instance_name() (test/integration/support/unique-instance-name.sh,
+# sourced by spec_helper.sh) down with it for every spec file. Confirmed via
+# shellspec 0.28.1's shellspec-init.sh scaffold default_options(), which only
+# emits `--require spec_helper` unconditionally, but `--helperdir <dir>`
+# only when the project's helper dir isn't already "spec".
+--helperdir test
+--require spec_helper

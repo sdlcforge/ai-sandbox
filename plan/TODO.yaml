@@ -129,42 +129,50 @@ phases:
           slug: convert-container-spec-and-fix-volume-drift-assertions
           title: Convert Container Spec and Fix Volume Drift Assertions
           path: phase-03-spec-rollout-and-followup-closure/001-convert-container-spec-and-fix-volume-drift-assertions.md
-          done: false
+          done: true
           tier: sonnet-high
+          digest: 'Converted container_spec.sh''s shared instance provisioning from the bare, unnamed default instance to a per-run-unique named instance via phase 2''s unique_instance_name() helper, and added user_exec()/root_exec() wrappers that all ~34 call sites now go through. Followup Jis0 is resolved: both previously-failing sandbox-volumes assertions now pass meaningfully against phase 1''s pristine staged-HOME fixture — fixed by pointing diff at the drifted file rather than its containing directory, since GNU diffutils 3.12 hard-errors when the top-level diff argument is a directory on one side and entirely absent on the other.'
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: phase-03-task-01-convert-container-spec-fix-vol
+            commit:
+                - ab26876
+            merge: b2e9a72c74a5df8bb31d810b17b97c29e1688f76
         - number: 2
           slug: roll-out-naming-to-network-and-egress-specs
           title: Roll Out Naming to Network and Egress Specs
           path: phase-03-spec-rollout-and-followup-closure/002-roll-out-naming-to-network-and-egress-specs.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: 'Converted the five network-capability/egress-flag integration specs from the shared, unnamed default sandbox instance to phase 2''s per-run-unique unique_instance_name convention, one distinct label per BeforeAll/AfterAll pair. Discovered and worked around (without touching .shellspec) the same infrastructure gap other phase-3 tasks independently found: .shellspec never sets --helperdir test, so test/spec_helper.sh is never actually loaded by ShellSpec at runtime. Worked around via explicit per-file Include statements. All 25 examples pass live against the staged-HOME fixture; shellcheck and make lint are clean.'
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: phase-03-task-02-roll-out-naming-to-network-and
+            commit:
+                - a44531e
+            merge: cfff221161b0993d4dbb6ffa7c837ba23b0431f7
         - number: 3
           slug: roll-out-naming-to-capability-and-proxy-specs
           title: Roll Out Naming to Capability and Proxy Specs
           path: phase-03-spec-rollout-and-followup-closure/003-roll-out-naming-to-capability-and-proxy-specs.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: 'Converted web_search_spec.sh, multi_capability_spec.sh, and docker_proxy_spec.sh from the shared, unnamed default sandbox instance to phase 2''s unique_instance_name() per-run-unique naming convention. docker_proxy_spec.sh''s sidecar teardown was updated from the stale ai-sandbox--docker-proxy literal to ai-sandbox-${instance_name}-docker-proxy, matching the five already-converted sibling files'' pattern — the last piece of followup DvGv''s closure. While implementing, discovered and worked around a real environmental gap: .shellspec has no project-wide --require spec_helper, so unique_instance_name() is never auto-loaded into any spec; fixed locally per file via an explicit Include, mirroring lan_access_spec.sh''s existing technique. All validation (shellcheck, live shellspec run, orphan-container check, grep checks) passed.'
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: phase-03-task-03-roll-out-naming-to-capability
+            commit:
+                - a862bcb
+            merge: 6cd84ff9cce77a21db648caaefbf98e334ed3a4e
         - number: 4
           slug: serialize-anonymous-instance-lifecycle-specs
           title: Serialize Anonymous-Instance Lifecycle Specs
           path: phase-03-spec-rollout-and-followup-closure/004-serialize-anonymous-instance-lifecycle-specs.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: Added an mkdir-based mutex (acquire_anonymous_instance_lock()/release_anonymous_instance_lock(), 180s bounded wait) to test/spec_helper.sh and wired it into container_boot_spec.sh's and lifecycle_spec.sh's BeforeAll/AfterAll hooks, wrapping each file's full anonymous-instance exercise without renaming either file's instance or touching either file's ai-sandbox- literal-name assertions. Discovered .shellspec doesn't actually --require spec_helper, so test/spec_helper.sh's functions were never auto-loaded into any spec despite documentation claiming otherwise. A 'proper' .shellspec fix turned out to leak export __SOURCED__=1 into every subprocess ./bin/ai-sandbox.sh call and break the whole suite, so used a narrower, file-scoped Include fix instead and flagged the underlying gap. Both files pass live (8/8) against phase 1's staged-HOME fixture; the lock's serialization behavior was directly demonstrated via a concurrent two-shellspec-process run, which also confirmed the lock releases correctly even after a failing example.
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: phase-03-task-04-serialize-anonymous-instance-l
+            commit:
+                - "6180336"
+            merge: 16d5dc2c426495ee092124eaaf19a0d17f112c37
         - number: 5
           slug: migrate-already-named-specs-to-per-run-unique-convention
           title: Migrate Already-Named Specs to Per-Run-Unique Convention

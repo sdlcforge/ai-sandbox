@@ -23,10 +23,29 @@ Describe 'web-search capability (--profile web-search)' integration
   # here can only be blocked by the firewall, never coincidentally succeed
   # via some route on the test runner's own network.
   private_host='10.255.255.1'
+  # unique_instance_name() (test/integration/support/unique-instance-name.sh)
+  # is sourced by test/spec_helper.sh, but .shellspec does not carry a
+  # project-wide `--require spec_helper`, so nothing auto-loads it -- an
+  # explicit Include is required in every spec that calls it, the same
+  # technique lan_access_spec.sh already uses to reach compute_lan_cidr()
+  # from bin/ai-sandbox.sh.
+  Include "$PWD/test/spec_helper.sh"
+  # Per-run-unique instance name so two concurrent `make test.integration`
+  # invocations don't collide on the shared default instance. Computed once
+  # at this outer scope, not inside either nested Describe block below,
+  # because both blocks intentionally target the SAME instance in sequence
+  # -- see the "without --profile web-search" block's own comment on
+  # restore_saved_config() persisting the previous invocation's profile set
+  # on this instance's label; that assertion only makes sense if both blocks
+  # share one instance.
+  instance_name="$(unique_instance_name web-search)"
 
   Describe 'with --profile web-search active'
     start_with_web_search() {
-      ./bin/ai-sandbox.sh start --profile web-search --quiet 2> ./.ai-sandbox.web-search.startup.log || {
+      # First provisioning of instance_name must use 'instances create' --
+      # a bare '<name> start' against an as-yet-unknown name is rejected by
+      # parse_options()'s Phase 3.5 verb-gating (see clean_container_spec.sh).
+      ./bin/ai-sandbox.sh instances create "${instance_name}" --profile web-search --quiet 2> ./.ai-sandbox.web-search.startup.log || {
         cat ./.ai-sandbox.web-search.startup.log 1>&2
         echo "Container (with --profile web-search) failed to become ready" 1>&2
         return 1
@@ -34,7 +53,7 @@ Describe 'web-search capability (--profile web-search)' integration
       return 0
     }
     stop_with_web_search() {
-      ./bin/ai-sandbox.sh stop --profile web-search --quiet 2>/dev/null || true
+      ./bin/ai-sandbox.sh "${instance_name}" stop --profile web-search --quiet 2>/dev/null || true
     }
 
     BeforeAll 'start_with_web_search'
@@ -42,7 +61,7 @@ Describe 'web-search capability (--profile web-search)' integration
 
     It 'reaches a public non-private host on port 443'
       Skip if 'network probe opted out via AI_SANDBOX_SKIP_EGRESS_NET' [ -n "${AI_SANDBOX_SKIP_EGRESS_NET:-}" ]
-      When call ./bin/ai-sandbox.sh --quiet user-exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://${public_host}"
+      When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://${public_host}"
       The status should be success
       # A real 3-digit HTTP status (as opposed to curl's '000' no-connection
       # sentinel) proves the TLS handshake and HTTP round-trip both
@@ -55,13 +74,13 @@ Describe 'web-search capability (--profile web-search)' integration
 
     It 'still blocks a private-range destination even though web-search is active'
       Skip if 'network probe opted out via AI_SANDBOX_SKIP_EGRESS_NET' [ -n "${AI_SANDBOX_SKIP_EGRESS_NET:-}" ]
-      When call ./bin/ai-sandbox.sh --quiet user-exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://${private_host}"
+      When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://${private_host}"
       The status should not be success
     End
 
     It 'still blocks a non-443 port to an otherwise-web-search-allowed public host'
       Skip if 'network probe opted out via AI_SANDBOX_SKIP_EGRESS_NET' [ -n "${AI_SANDBOX_SKIP_EGRESS_NET:-}" ]
-      When call ./bin/ai-sandbox.sh --quiet user-exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' http://${public_host}"
+      When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' http://${public_host}"
       The status should not be success
     End
   End
@@ -73,14 +92,17 @@ Describe 'web-search capability (--profile web-search)' integration
     # set on this named instance's container label and re-applies it whenever
     # start/enter is called with no config-changing flags at all. Since the
     # 'with --profile web-search active' block above just ran --profile
-    # web-search on this same default (unnamed) instance, a flag-less
+    # web-search on this same instance_name-named instance, a flag-less
     # `start --quiet` here would silently restore --profile web-search
     # instead of reverting to the default composition -- defeating the
     # opt-in check this block exists to make. Passing --profile explicitly
     # (even naming the ordinary default profile) sets
     # CONFIG_FLAGS_PROVIDED=true and skips that restore path entirely.
     start_default() {
-      ./bin/ai-sandbox.sh start --profile base --quiet 2> ./.ai-sandbox.web-search-off.startup.log || {
+      # instance_name already exists by this point (created by the "with
+      # --profile web-search active" block above), so a per-instance
+      # 'start' -- not 'instances create' -- is the correct verb here.
+      ./bin/ai-sandbox.sh "${instance_name}" start --profile base --quiet 2> ./.ai-sandbox.web-search-off.startup.log || {
         cat ./.ai-sandbox.web-search-off.startup.log 1>&2
         echo "Container (without --profile web-search) failed to become ready" 1>&2
         return 1
@@ -88,7 +110,7 @@ Describe 'web-search capability (--profile web-search)' integration
       return 0
     }
     stop_default() {
-      ./bin/ai-sandbox.sh stop --profile base --quiet 2>/dev/null || true
+      ./bin/ai-sandbox.sh "${instance_name}" stop --profile base --quiet 2>/dev/null || true
     }
 
     BeforeAll 'start_default'
@@ -96,7 +118,7 @@ Describe 'web-search capability (--profile web-search)' integration
 
     It 'does not reach the public host that web-search made reachable above (capability is opt-in)'
       Skip if 'network probe opted out via AI_SANDBOX_SKIP_EGRESS_NET' [ -n "${AI_SANDBOX_SKIP_EGRESS_NET:-}" ]
-      When call ./bin/ai-sandbox.sh --quiet user-exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://${public_host}"
+      When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://${public_host}"
       The status should not be success
     End
   End

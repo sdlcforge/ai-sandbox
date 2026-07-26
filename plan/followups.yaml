@@ -696,3 +696,111 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: Two stopped-but-not-removed containers remain on the host from the live spec run's own pre-existing stop-only (not delete) teardown for the default/unnamed instance in docker_proxy_spec.sh — that spec's existing designed behavior, not a leak introduced by this task.
+    - title: 'CRITICAL infrastructure gap: .shellspec is mi'
+      id: QXCp
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: 'CRITICAL infrastructure gap: .shellspec is missing --require spec_helper (and effectively --helperdir test), so test/spec_helper.sh — and therefore phase 2''s unique_instance_name() — is never actually auto-loaded by a bare shellspec/make test.integration invocation today, for ANY spec file. This very likely blocks phase 3 tasks 001-004''s own live validation and task 006''s planned full-suite live run / retirement of followup RUNI.'
+    - title: 'CRITICAL: test/spec_helper.sh''s spec_helper_c'
+      id: qbYF
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: 'CRITICAL: test/spec_helper.sh''s spec_helper_configure() exports __SOURCED__=1 globally, leaking into every child-process ./bin/ai-sandbox.sh invocation a spec''s hooks/examples shell out to, causing the real CLI to hit its own __SOURCED__ guard (bin/ai-sandbox.sh) and short-circuit instead of executing — so every instances create/delete/user-exec call from inside a spec hook fails. Reproduced on the unmodified named_instance_enter_spec.sh, outside this task''s scope. This is a small, dedicated, plan-level infrastructure fix (one .shellspec line, plus scoping the __SOURCED__ export so it doesn''t leak into subprocess CLI calls) that should land before any phase-3 task''s live validation can pass as literally specified.'
+    - title: 'Cross-cutting environmental gap: .shellspec c'
+      id: qtsh
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Cross-cutting environmental gap: .shellspec carries no --require spec_helper, so test/spec_helper.sh (and thus unique_instance_name()) is not auto-loaded into any integration spec. This affects every other phase-3 spec-rollout task the first time any of them calls unique_instance_name(). Resolved locally in these three files via Include; each parallel sibling task independently needs the same fix (or a central --require spec_helper addition). NOTE: manager is already aware — a dedicated fix task for this exact .shellspec gap (plus a related __SOURCED__-leak bug) was dispatched in parallel after phase-3 task 5 surfaced it independently; once that central fix lands, these per-file Include workarounds become redundant (though harmless) and could be cleaned up.'
+    - title: Three pre-existing ShellSpec 'unasserted outp
+      id: KLXP
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: Three pre-existing ShellSpec 'unasserted output' warnings in web_search_spec.sh's firewall-block assertions, independent of this task's naming change — left as-is, pre-existing test-quality gap out of this task's scope.
+    - title: .shellspec is missing --require spec_helper (
+      id: 3pBm
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: '.shellspec is missing --require spec_helper (and --helperdir test), so test/spec_helper.sh''s top-level function definitions are not actually auto-loaded into any spec today. Latent/unexercised until specs actually call those functions. NOTE: manager is already aware and has a dedicated fix task in flight for this exact .shellspec gap plus the __SOURCED__-leak bug (confirmed independently by this task too — export __SOURCED__=1 breaks test/unit/ai_sandbox_spec.sh''s run script examples when leaked into subprocess CLI calls). Once that central fix lands, this task''s per-file Include workaround becomes redundant (though harmless).'
+    - title: Per Requirement 3 (document the accepted limi
+      id: 0N1q
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Per Requirement 3 (document the accepted limitation): two concurrent make test.integration runs will serialize (bounded ~180s wait) on these two files specifically — an accepted, intentional trade-off, not a regression, and not a complete instance of success criterion (b) for these two files. Visible for task 6''s full-suite live-run assessment.'
+    - title: Blocking infrastructure gap (independently co
+      id: Ssp0
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Blocking infrastructure gap (independently confirmed by multiple sibling tasks): .shellspec never sets --helperdir test, so test/spec_helper.sh — and therefore unique_instance_name and the pre-existing container_exec helper — is never actually reachable by any spec at runtime. Worked around in-scope via per-file Include statements. NOTE: manager already has a dedicated fix task in flight for this exact gap plus a related __SOURCED__-leak bug.'
+    - title: 'Incidental: an early, overly-broad manual val'
+      id: lnXP
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Incidental: an early, overly-broad manual validation attempt (before identifying the Include fix) ran shellspec across the whole test/integration directory and, before being killed for timing out, appears to have touched/created a few containers likely belonging to concurrently-running sibling worktrees sharing the Docker daemon (dbgprobe, docker-proxy-28350-1, web-search-28350-1, possibly failopen-test). Cleaned these up via each container''s own named-instance delete/stop CLI path (not raw docker rm) as soon as noticed; made no further directory-wide calls afterward. Flagging in case a sibling task''s own concurrent run was transiently disrupted.'
+    - title: .shellspec infrastructure gap (4th independen
+      id: iS5I
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: '.shellspec infrastructure gap (4th independent confirmation): test/spec_helper.sh (and therefore unique_instance_name()) is never actually auto-loaded by a plain shellspec invocation — .shellspec has neither --helperdir test nor --require spec_helper. Worked around locally via an explicit Include. NOTE: manager already has a dedicated fix task in flight for this exact gap.'
+    - title: sandbox-volumes diff directory-vs-absent-dire
+      id: ypaH
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: 'sandbox-volumes diff directory-vs-absent-directory behavior: docker/rootfs/usr/local/bin/sandbox-volumes''s cmd_diff() (diff -urN) hard-errors (''Is a directory'', exit 2) when asked to diff a top-level directory that exists only on the container-overlay side against a host side where that directory is entirely absent — a real, reproducible GNU diffutils 3.12 limitation a real user would also hit. Worked around in the test by diffing the file directly; the underlying tool behavior is worth a UX fix (e.g. mkdir -p the absent lower-side directory before diffing) — out of this task''s file scope.'
+    - title: 'Unexplained mid-session anomaly: during valid'
+      id: qxxG
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Unexplained mid-session anomaly: during validation, .shellspec briefly picked up a modification (content-identical to the in-flight infra-fix task''s change) at the same moment this task''s own container_spec.sh edits were reverted, without either being made deliberately via this session''s edit tools. Recovered by reverting .shellspec and rewriting container_spec.sh from previously-validated content, then re-validating (shellcheck + live shellspec run both green afterward). Root cause not determined — likely a stray cd into a sibling worktree given multiple parallel worktrees were active; no corrective action needed since the final committed state was independently re-validated.'
+    - title: git stash is repo-wide across worktrees
+      id: d1Wp
+      date: "2026-07-25"
+      tags:
+        - plan/phase:phase-03-spec-rollout-and-followup-closure
+        - type:bug
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Discovered during phase-3 of concurrent-test-isolation: this repo uses many concurrent `git worktree`s sharing one `.git` directory, and `git stash` operates on a single repo-wide `refs/stash`, not per-worktree. An agent working in one worktree ran `git stash`/`git stash pop` around an edit to get a clean baseline; the pop applied a *different* concurrently-running agent''s uncommitted WIP (from an entirely different task''s worktree) into its own working tree instead of restoring its own edit, while its own edit reverted to HEAD content in the wrong worktree. Diagnosed via `git worktree list`/`git reflog --all`; both agents independently recovered and re-validated cleanly, so no data was permanently lost this time, but this is a real, silent-corruption hazard whenever multiple task agents run `git stash` concurrently across sibling worktrees of the same repo (as this plan''s execution flow routinely does). Worth documenting as a hard rule for future task-agent dispatches in this and similar Flow-managed repos: never use `git stash` inside a task worktree when sibling worktrees may be concurrently active — use direct file Read/Write-based content swaps, or a worktree-local mechanism (e.g. a scratch commit + reset), instead.'

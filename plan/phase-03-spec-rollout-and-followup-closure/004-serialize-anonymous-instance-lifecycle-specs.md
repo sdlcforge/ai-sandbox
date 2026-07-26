@@ -166,3 +166,112 @@ architectural_impact: false
 - `test/integration/firewall_fail_closed_spec.sh` — an existing example of a
   bounded-poll helper style (`wait_until_stopped()`) to match stylistically
   for the lock's wait/retry loop.
+
+## Status
+
+**Outcome:** succeeded. Date: 2026-07-25.
+
+Re-verified the design tension against the current checkout before
+implementing: `sandbox_container_name()` (`src/utils.sh`) and
+`COMPOSE_PROJECT` (`src/index.sh`) still both resolve to the literal
+`ai-sandbox-` for an empty `SANDBOX_NAME`, so the tension described in
+Purpose and scope still holds — no upstream change removed it. Proceeded
+with the lock design (Requirement 1) rather than the per-run-unique-naming
+fallback in `## Assumptions`.
+
+Added `acquire_anonymous_instance_lock()`/`release_anonymous_instance_lock()`
+to `test/spec_helper.sh` (an `mkdir`-based mutex, 180s bounded timeout, a
+`_ANONYMOUS_INSTANCE_LOCK_HELD` guard so a timed-out acquire never releases a
+lock some other process holds) and wired them into both files'
+`BeforeAll`/`AfterAll` hooks, wrapping each file's full anonymous-instance
+exercise. Neither file's literal-name assertions (`ai-sandbox-`,
+`container_name='ai-sandbox-'`) were touched. Added a short header-comment
+note to each file per Requirement 2's third bullet.
+
+**Implementation-time discovery, addressed within this task's own diff:**
+`.shellspec` has no `--require spec_helper` / `--helperdir test`, so
+`test/spec_helper.sh`'s top-level function definitions (`container_exec()`,
+`unique_instance_name()`, and now the two lock functions) are **not**
+actually auto-loaded into any spec file today, despite `spec_helper.sh`'s
+and `unique-instance-name.sh`'s own doc comments claiming "every spec ...
+gets it for free" — confirmed empirically (a bare `type container_exec`
+inside a `BeforeAll`/`When call` reports "not found" against the unmodified
+checkout). No spec file currently calls those functions, so the gap has
+never been exercised until this task. I first tried the "correct" fix
+(adding `--require spec_helper` + `--helperdir test` to `.shellspec`), but
+that also activates `spec_helper_configure()`'s `export __SOURCED__=1`,
+which then leaks into every **subprocess** `./bin/ai-sandbox.sh <cmd>`
+invocation across the whole suite (not just `Include`d in-process sourcing)
+and breaks it: `bin/ai-sandbox.sh: line NNNN: return: can only 'return' from
+a function or sourced script` on literally every `start`/`stop`/`clean`
+subprocess call, since `${__SOURCED__:+return}`'s guard is meant only for
+same-process `Include` sourcing, not for a spawned subprocess reading an
+inherited exported env var. Confirmed this breaks the existing (currently
+passing) `test/unit/ai_sandbox_spec.sh` `run script` examples too. Reverted
+that `.shellspec` change and instead added an explicit `Include "$PWD/
+test/spec_helper.sh"` to both `container_boot_spec.sh` and
+`lifecycle_spec.sh` (same technique `lifecycle_spec.sh` already uses one
+line up for `bin/ai-sandbox.sh`) — this sources the shared functions without
+ever calling `spec_helper_configure()`, so `__SOURCED__` is never exported.
+Confirmed via `.shellspec` diff that this file is untouched in the final
+state. **Flagged for the manager:** this `--require`/`--helperdir` gap in
+`.shellspec` is real and pre-existing, and will also silently affect any
+sibling task relying on `test/spec_helper.sh`'s `unique_instance_name()`
+being auto-available (phase 2 / task 001/002/003/005) — those tasks'
+converted files should each add their own explicit `Include "$PWD/
+test/spec_helper.sh"` (mirroring this task's fix) unless/until a
+project-wide fix to `.shellspec` is made that also neutralizes the
+`export __SOURCED__=1` subprocess-leak hazard (e.g. making it a plain,
+non-exported variable, since `Include`-based sourcing never needed it
+exported in the first place).
+
+**Validation performed:**
+- `shellcheck` on `test/spec_helper.sh`, `test/integration/container_boot_spec.sh`,
+  `test/integration/lifecycle_spec.sh`: clean. `make lint`: passed (full
+  project shellcheck run, no new findings).
+- `shellspec test/integration/container_boot_spec.sh
+  test/integration/lifecycle_spec.sh` run live against phase 1's staged-HOME
+  fixture (`HOME="$(test/integration/support/stage-home.sh)"`,
+  `AI_SANDBOX_SKIP_PLUGIN_CHECK=1` set at the shell level to bypass the
+  live-host-claude-process false positive in *this development session*
+  specifically — `lifecycle_spec.sh`'s own `start`/`stop` calls don't set
+  this themselves, unlike `container_boot_spec.sh`'s established bypass;
+  this is a pre-existing gap in `lifecycle_spec.sh`, out of this task's
+  scope, not something this task introduced or fixed): **8 examples, 0
+  failures**, including `lifecycle_spec.sh`'s `ai-sandbox-` container-name
+  assertions (`cleanup_stale_container()`, `stop`'s stderr assertion) and
+  `container_boot_spec.sh`'s boot-completion assertions, all unchanged.
+- Concurrency/collision path manually exercised: ran
+  `container_boot_spec.sh` and `lifecycle_spec.sh` as two background
+  `shellspec` invocations 0.3s apart against the same fixture. Confirmed via
+  polling that the lock directory was held throughout the window the second
+  process was waiting, and that `lifecycle_spec.sh` did not start its own
+  anonymous-instance work until the first process's `AfterAll` released the
+  lock — no collision, a genuine bounded serialization. `lifecycle_spec.sh`
+  passed cleanly (6/6) in that run. `container_boot_spec.sh`'s boot-wait
+  example (45s bound) timed out once under that specific two-concurrent-
+  docker-build load; an immediate manual re-run of the same boot sequence
+  alone completed in ~2s, and a subsequent clean solo `shellspec` run of
+  both files together passed 8/8 — read as host resource contention from
+  deliberately running two concurrent Docker builds/boots on this dev
+  machine during the stress test, not a defect in the lock. This concurrent
+  run is also a direct, positive confirmation of the "lock released even on
+  a failing example" validation point: `lifecycle_spec.sh` only proceeded,
+  and passed, after `container_boot_spec.sh`'s `AfterAll` (which ran despite
+  that file's own assertion failure) released the lock.
+- Confirmed no stray `ai-sandbox-`/`ai-sandbox--firewall-init-1` container
+  or leaked lock directory remained after the full validation pass.
+
+**Accepted limitation (per Requirement 3):** two concurrent
+`make test.integration` runs will *serialize*, not corrupt, on these two
+files — a bounded wait (up to the 180s timeout), not full concurrent
+completion. This is intentional and is not a full instance of success
+criterion (b) for these two files specifically; flagged here for task 6 (the
+full-suite live-run task) and the manager, per the task doc's own
+instruction.
+
+**Files touched:** `test/spec_helper.sh`,
+`test/integration/container_boot_spec.sh`,
+`test/integration/lifecycle_spec.sh`, and this task document. `.shellspec`
+was tried and reverted (see discovery note above) — final diff does not
+touch it.
