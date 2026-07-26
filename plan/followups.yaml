@@ -543,3 +543,12 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'The task doc''s Validation bullet expecting git diff --stat to show a regenerated bin/ai-sandbox.sh doesn''t match this repo''s state: bin/ is gitignored and bin/ai-sandbox.sh has never been a tracked file. Regeneration via make build was still performed and its content verified by inspection.'
+    - title: make test.unit exits non-zero at the gmake ta
+      id: WWp5
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:test-isolation-foundation
+        - priority:unspecified
+        - effort:unspecified
+      text: make test.unit exits non-zero at the gmake target level due to 7 pre-existing, unrelated failures (verified present on unmodified HEAD before this task's changes) — flagging in case the manager wants those tracked/fixed separately; not something this task's scope authorized touching.
