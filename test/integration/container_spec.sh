@@ -1,9 +1,42 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2016 # we want to send unexpected variables into the container so they expand in the container
 Describe 'Container internals' integration
-  # Ensure the container is running for these tests
+  # Explicitly Include the naming helper rather than relying on
+  # test/spec_helper.sh's auto-load: this project's .shellspec carries
+  # neither `--helperdir test` nor `--require spec_helper`, so
+  # test/spec_helper.sh (and therefore its `source
+  # .../unique-instance-name.sh` line) is never actually sourced by a plain
+  # `shellspec <path>` invocation -- confirmed empirically ("unique_instance_name:
+  # command not found" even from inside a BeforeAll hook, and independently
+  # via a throwaway spec asserting on `$__SOURCED__`, which spec_helper.sh's
+  # own spec_helper_configure() sets and which also came back unset). This
+  # contradicts phase 2 task 001's own "already auto-loaded by ShellSpec for
+  # every spec" assumption; that task's validation only `source`d the helper
+  # file directly in a bare shell, never through a live `shellspec` run, so
+  # the gap was never exercised. Flagged for the manager as a likely
+  # repo-wide `.shellspec` fix (out of this task's file-scope); this file
+  # works around it locally the same way lan_access_spec.sh already sources
+  # bin/ai-sandbox.sh directly for compute_lan_cidr() rather than depending
+  # on implicit auto-load.
+  Include "$PWD/test/integration/support/unique-instance-name.sh"
+
+  # Per-run-unique instance name rather than the shared, unnamed default
+  # instance -- so two concurrent `make test.integration` invocations (e.g.
+  # two worktrees) never fight over the same instance. `exit 1` (not `return
+  # 1`) is correct here: this assignment runs directly inside the Describe
+  # body, not inside a function.
+  INSTANCE_NAME="$(unique_instance_name container-spec)" || exit 1
+
+  # Ensure the named instance is running for these tests. `instances create`
+  # (not a bare `<name> start`) is required because INSTANCE_NAME is a
+  # brand-new name every run -- parse_options()'s Phase 3.5 verb-gating
+  # (src/options.sh) rejects any per-instance verb, including `start`,
+  # against a name that doesn't already resolve to an existing instance or
+  # profile. Symmetrically, teardown below fully `delete`s (not `stop`s) the
+  # instance so a never-reused, per-run-unique name doesn't accumulate a
+  # stopped container on every run.
   start_container() {
-    ./bin/ai-sandbox.sh start --quiet 2> ./.ai-sandbox.startup.log || {
+    ./bin/ai-sandbox.sh instances create "${INSTANCE_NAME}" --quiet 2> ./.ai-sandbox.startup.log || {
       cat ./.ai-sandbox.startup.log 1>&2
       echo "Container failed to become ready" 1>&2
       return 1
@@ -11,10 +44,21 @@ Describe 'Container internals' integration
     return 0
   }
   stop_container() {
-    ./bin/ai-sandbox.sh stop --quiet 2>/dev/null || true
+    ./bin/ai-sandbox.sh "${INSTANCE_NAME}" delete --quiet 2>/dev/null || true
   }
-  container_exec() {
-    ./bin/ai-sandbox.sh user-exec "$@" 2>/dev/null
+  # Shared per-name-instance wrappers -- interpolate INSTANCE_NAME once here
+  # rather than at every one of this file's many call sites (following
+  # docker_proxy_teardown_spec.sh / flow_tools_provision_spec.sh's
+  # "${INSTANCE_NAME}" precedent, generalized through a helper function given
+  # the number of call sites in this file). Deliberately do not redirect
+  # stderr here (unlike the old, unused container_exec() this replaces) --
+  # several `It`s below assert on `The stderr should ...`, which needs the
+  # real stream to reach ShellSpec's own capture.
+  user_exec() {
+    ./bin/ai-sandbox.sh --quiet "${INSTANCE_NAME}" user-exec "$@"
+  }
+  root_exec() {
+    ./bin/ai-sandbox.sh --quiet "${INSTANCE_NAME}" root-exec "$@"
   }
 
   BeforeAll 'start_container'
@@ -43,13 +87,25 @@ Describe 'Container internals' integration
     sv_probe_path="${HOME}/.config/${sv_probe_dir}"
 
     It 'lists the config overlay volume'
-      When call ./bin/ai-sandbox.sh --quiet user-exec sandbox-volumes list
+      When call user_exec sandbox-volumes list
       The output should include 'config'
       The output should include '.config'
     End
 
     It 'reports clean status on an untouched overlay'
-      When call ./bin/ai-sandbox.sh --quiet user-exec sandbox-volumes status
+      # Meaningful (not merely non-crashing) now that this file provisions
+      # against phase 1's staged-HOME fixture: docker-compose.isolate-config.yaml
+      # bind-mounts ${HOST_HOME}/.config as the overlay's read-only lower, and
+      # stage-home.sh deliberately does not pre-create a .config dir under the
+      # staged HOME (unlike playground/ and .claude/, which it does
+      # pre-create) -- Docker auto-creates the missing host path as an empty
+      # directory at `docker compose up` time, giving a genuinely
+      # drift-free lower layer. This replaces followup Jis0's original
+      # target -- the live host's real, non-pristine ~/.config (confirmed
+      # drift sources at filing: a live iTerm2 socket file, dangling
+      # node_modules symlinks) -- with a fixture that has no pre-existing
+      # content to drift from at all.
+      When call user_exec sandbox-volumes status
       The output should include 'clean'
       The status should be success
     End
@@ -59,19 +115,32 @@ Describe 'Container internals' integration
       # `</dev/null` is required: ShellSpec's executor reads test code from a
       # pipe on stdin, and `docker compose exec` (via user-exec) inherits and
       # consumes that pipe — truncating subsequent tests and the FINISHED event.
-      ./bin/ai-sandbox.sh --quiet user-exec zsh -c "mkdir -p \$HOME/.config/${sv_probe_dir} && echo drift-me > \$HOME/.config/${sv_probe_dir}/${sv_probe_file}" </dev/null
-      When call ./bin/ai-sandbox.sh --quiet user-exec sandbox-volumes status
+      user_exec zsh -c "mkdir -p \$HOME/.config/${sv_probe_dir} && echo drift-me > \$HOME/.config/${sv_probe_dir}/${sv_probe_file}" </dev/null
+      When call user_exec sandbox-volumes status
       The output should include 'drift'
       The status should be failure
     End
 
     It 'shows a diff for the drifted path'
-      When call ./bin/ai-sandbox.sh --quiet user-exec sandbox-volumes diff "${sv_probe_path}"
+      # Diff the drifted *file*, not its containing probe directory. Under
+      # the live host's real ~/.config (Jis0's original target), the probe
+      # directory's parent already existed on both sides, so diffing the
+      # directory happened to work; under phase 1's pristine staged-HOME
+      # fixture, the probe directory is entirely absent from the read-only
+      # lower layer (nothing has ever been synced back to host), and GNU
+      # diffutils' `diff -urN` (confirmed empirically against this image's
+      # diffutils 3.12) only treats an absent *file* as empty under `-N` --
+      # it still hard-errors ("Is a directory", exit 2) when the top-level
+      # argument is a directory on one side and entirely missing on the
+      # other. Pointing diff at the file directly sidesteps that top-level
+      # type mismatch and matches how sandbox-volumes diff is meant to be
+      # used for a single drifted path.
+      When call user_exec sandbox-volumes diff "${sv_probe_path}/${sv_probe_file}"
       The output should include "${sv_probe_file}"
     End
 
     It 'previews match-container sync as a dry-run without touching host'
-      When call ./bin/ai-sandbox.sh --quiet user-exec sandbox-volumes sync --match-container --dry-run "${sv_probe_path}"
+      When call user_exec sandbox-volumes sync --match-container --dry-run "${sv_probe_path}"
       The output should include 'dry-run'
       The output should include "${sv_probe_file}"
       # Host must still not have the probe.
@@ -83,14 +152,14 @@ Describe 'Container internals' integration
       # absent, so rsync exits 23 ("some files/attrs were not transferred").
       # That is the truthful answer for "match host" in this scenario, and
       # the [dry-run] header is printed before rsync runs.
-      When call ./bin/ai-sandbox.sh --quiet user-exec sandbox-volumes sync --match-host --delete --dry-run "${sv_probe_path}"
+      When call user_exec sandbox-volumes sync --match-host --delete --dry-run "${sv_probe_path}"
       The output should include 'dry-run'
       The stderr should include 'No such file or directory'
       The status should equal 23
     End
 
     It 'rejects a path outside any registered volume'
-      When call ./bin/ai-sandbox.sh --quiet user-exec sandbox-volumes status /etc/passwd
+      When call user_exec sandbox-volumes status /etc/passwd
       The stderr should include 'not under any registered overlay volume'
       The status should be failure
     End
@@ -98,7 +167,7 @@ Describe 'Container internals' integration
 
   Describe 'Go'
     It 'is installed'
-      When call ./bin/ai-sandbox.sh --quiet user-exec go version
+      When call user_exec go version
       The output should include 'go'
       The status should be success
     End
@@ -106,7 +175,7 @@ Describe 'Container internals' integration
 
   Describe 'Node.js'
     It 'is installed via nvm'
-      When call ./bin/ai-sandbox.sh --quiet user-exec zsh -c "source ~/.nvm/nvm.sh && node --version" 2>/dev/null
+      When call user_exec zsh -c "source ~/.nvm/nvm.sh && node --version" 2>/dev/null
       The output should be present
       The status should be success
     End
@@ -114,7 +183,7 @@ Describe 'Container internals' integration
 
   Describe 'Bun'
     It 'is installed'
-      When call ./bin/ai-sandbox.sh --quiet user-exec zsh -c "bun --version"
+      When call user_exec zsh -c "bun --version"
       The output should match pattern [0-9].[0-9]*.[0-9]*
       The status should be success
     End
@@ -129,7 +198,7 @@ Describe 'Container internals' integration
       # ~/.zshenv (no image-level `ENV PATH=...`). `zsh -c` picks it up
       # because zsh always sources ~/.zshenv (even non-interactively),
       # matching the sibling 'Bun'/'git-delta' tests' convention above.
-      When call ./bin/ai-sandbox.sh --quiet user-exec zsh -c "claude --version"
+      When call user_exec zsh -c "claude --version"
       The output should be present
       The status should be success
     End
@@ -137,7 +206,7 @@ Describe 'Container internals' integration
 
   Describe 'git-delta'
     It 'is installed'
-      When call ./bin/ai-sandbox.sh --quiet user-exec zsh -c "delta --version"
+      When call user_exec zsh -c "delta --version"
       The output should include 'delta'
       The status should be success
     End
@@ -145,7 +214,7 @@ Describe 'Container internals' integration
 
   Describe 'Default shell'
     It 'is zsh'
-      When call ./bin/ai-sandbox.sh --quiet user-exec zsh -c 'echo $SHELL'
+      When call user_exec zsh -c 'echo $SHELL'
       The output should include '/zsh'
     End
   End
@@ -153,7 +222,7 @@ Describe 'Container internals' integration
   Describe 'User UID'
     It 'matches host UID'
       HOST_UID=$(id -u)
-      When call ./bin/ai-sandbox.sh --quiet user-exec id -u
+      When call user_exec id -u
       The output should eq "$HOST_UID"
     End
   End
@@ -183,7 +252,7 @@ Describe 'Container internals' integration
       # prefixed with `!`); scoping the grep to the `^Current:` line (the
       # actually-held effective set) avoids a false positive on `!cap_net_admin`
       # and correctly reports absence as a grep miss (non-zero exit).
-      When call ./bin/ai-sandbox.sh --quiet root-exec zsh -c "capsh --print | grep '^Current:' | grep -q cap_net_admin"
+      When call root_exec zsh -c "capsh --print | grep '^Current:' | grep -q cap_net_admin"
       The status should not be success
     End
 
@@ -194,7 +263,7 @@ Describe 'Container internals' integration
       # If NET_ADMIN ever leaks back onto the ai-sandbox container this call
       # would succeed and silently disable the entire default-deny egress
       # policy, so a non-zero exit here is load-bearing, not incidental.
-      When call ./bin/ai-sandbox.sh --quiet user-exec zsh -c "sudo iptables -F"
+      When call user_exec zsh -c "sudo iptables -F"
       The status should not be success
     End
 
@@ -206,7 +275,7 @@ Describe 'Container internals' integration
       # NOT halt the container -- the whole lockdown-egress fail-closed guarantee
       # depends on this value being >= 2. Baked into docker/Dockerfile.base so it
       # cannot be dropped by a compose edit.
-      When call ./bin/ai-sandbox.sh --quiet root-exec printenv S6_BEHAVIOUR_IF_STAGE2_FAILS
+      When call root_exec printenv S6_BEHAVIOUR_IF_STAGE2_FAILS
       The output should include '2'
       The status should be success
     End
@@ -219,7 +288,7 @@ Describe 'Container internals' integration
       # presence also proves this container's 03-init-firewall wait stage
       # observed completion (it blocks otherwise). The behavioural probes below
       # independently confirm the rules are actually in force.
-      When call ./bin/ai-sandbox.sh --quiet root-exec zsh -c "test -e '${firewall_marker}'"
+      When call root_exec zsh -c "test -e '${firewall_marker}'"
       The status should be success
     End
 
@@ -229,14 +298,14 @@ Describe 'Container internals' integration
       # count as "unreachable" here -- the exact failure mode depends on
       # whether the fix task chooses DROP or REJECT, which is not this
       # test's concern; only "did not succeed" is asserted.
-      When call ./bin/ai-sandbox.sh --quiet user-exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://example.com"
+      When call user_exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://example.com"
       The status should not be success
     End
 
     It 'still allows egress to a default-allow-listed host'
       # Guards against an overly-broad default-deny that would also break
       # the documented default allow-list.
-      When call ./bin/ai-sandbox.sh --quiet user-exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://github.com"
+      When call user_exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://github.com"
       The output should include '200'
       The status should be success
     End
@@ -251,7 +320,7 @@ Describe 'Container internals' integration
       # reachability, not a route match -- there is no root route), confirmed
       # empirically outside the container at plan-authoring time and again
       # during this task's implementation.
-      When call ./bin/ai-sandbox.sh --quiet user-exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://api.anthropic.com"
+      When call user_exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://api.anthropic.com"
       The output should include '404'
       The status should be success
     End
@@ -268,7 +337,7 @@ Describe 'Container internals' integration
       # real HTTP response proving reachability, not a connection failure),
       # confirmed empirically outside the container during this task's
       # implementation.
-      When call ./bin/ai-sandbox.sh --quiet user-exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://proxy.golang.org"
+      When call user_exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://proxy.golang.org"
       The output should include '200'
       The status should be success
     End
@@ -317,7 +386,7 @@ Describe 'Container internals' integration
       # not appear anywhere in the 'skipped: ip6tables unavailable on this
       # host' fallback string, so the substring check stays exact for this
       # distinction despite the added token prefix.
-      When call ./bin/ai-sandbox.sh --quiet root-exec zsh -c "cat '${firewall_marker_ipv6}'"
+      When call root_exec zsh -c "cat '${firewall_marker_ipv6}'"
       The status should be success
       The output should include 'applied'
     End
@@ -325,12 +394,12 @@ Describe 'Container internals' integration
 
   Describe 'SSH agent forwarding'
     It 'exposes the stable in-container socket path'
-      When call ./bin/ai-sandbox.sh --quiet user-exec zsh -c 'echo $SSH_AUTH_SOCK'
+      When call user_exec zsh -c 'echo $SSH_AUTH_SOCK'
       The output should eq '/run/ai-sandbox/ssh-auth.sock'
     End
 
     It 'mounts a live socket at the stable path'
-      When call ./bin/ai-sandbox.sh --quiet user-exec zsh -c 'test -S /run/ai-sandbox/ssh-auth.sock'
+      When call user_exec zsh -c 'test -S /run/ai-sandbox/ssh-auth.sock'
       The status should be success
     End
 
@@ -338,14 +407,14 @@ Describe 'Container internals' integration
       Skip if 'network probe opted out via AI_SANDBOX_SKIP_SSH_NET' [ -n "${AI_SANDBOX_SKIP_SSH_NET:-}" ]
       # `ssh -T git@github.com` exits 1 on success (no shell), prints the auth
       # banner to stderr. We redirect to stdout and tolerate the non-zero exit.
-      When call ./bin/ai-sandbox.sh --quiet user-exec zsh -c 'ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5 -T git@github.com 2>&1 || true'
+      When call user_exec zsh -c 'ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5 -T git@github.com 2>&1 || true'
       The output should include 'successfully authenticated'
     End
   End
 
   Describe 'DEVCONTAINER env'
     It 'is set to true'
-      When call ./bin/ai-sandbox.sh --quiet user-exec zsh -c 'echo $DEVCONTAINER'
+      When call user_exec zsh -c 'echo $DEVCONTAINER'
       The output should eq 'true'
     End
   End
@@ -364,17 +433,17 @@ Describe 'Container internals' integration
     AfterAll 'cleanup_host_probe'
 
     It 'exposes AI_SANDBOX_ISOLATE_CONFIG=1 inside the container'
-      When call ./bin/ai-sandbox.sh --quiet user-exec zsh -c 'echo ${AI_SANDBOX_ISOLATE_CONFIG:-unset}'
+      When call user_exec zsh -c 'echo ${AI_SANDBOX_ISOLATE_CONFIG:-unset}'
       The output should eq '1'
     End
 
     It 'mounts an overlayfs at ~/.config'
-      When call ./bin/ai-sandbox.sh --quiet user-exec zsh -c 'findmnt -n -o FSTYPE "$HOME/.config"'
+      When call user_exec zsh -c 'findmnt -n -o FSTYPE "$HOME/.config"'
       The output should eq 'overlay'
     End
 
     It 'lets the container write to ~/.config'
-      When call ./bin/ai-sandbox.sh --quiet user-exec zsh -c "mkdir -p \$HOME/.config/${probe_dir} && echo container-only > \$HOME/.config/${probe_dir}/${probe_file} && cat \$HOME/.config/${probe_dir}/${probe_file}"
+      When call user_exec zsh -c "mkdir -p \$HOME/.config/${probe_dir} && echo container-only > \$HOME/.config/${probe_dir}/${probe_file} && cat \$HOME/.config/${probe_dir}/${probe_file}"
       The output should eq 'container-only'
     End
 

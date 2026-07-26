@@ -171,3 +171,92 @@ architectural_impact: false
   `test/integration/clean_container_spec.sh` — existing named-instance
   precedent this task's conversion should follow stylistically, generalized
   through phase 2's per-run-unique helper rather than a fixed literal.
+
+## Status
+
+- **Outcome:** succeeded
+- **Date:** 2026-07-25
+- **Implementation:** Converted `test/integration/container_spec.sh`'s
+  shared `BeforeAll`/`AfterAll` provisioning from the bare, unnamed default
+  instance to a per-run-unique named instance
+  (`unique_instance_name container-spec`, `instances create`/`delete`
+  instead of bare `start`/`stop`). Added `user_exec()`/`root_exec()` wrapper
+  functions (interpolating `INSTANCE_NAME` once) and converted every one of
+  the file's ~34 `user-exec`/`root-exec` call sites to go through them,
+  replacing the old, already-unused `container_exec()`. Fixed followup Jis0:
+  the `sandbox-volumes` "reports clean status on an untouched overlay" test
+  now passes meaningfully against phase 1's pristine staged-HOME fixture
+  (verified `~/.config` is genuinely absent/empty on the host side, not
+  merely non-crashing), and "shows a diff for the drifted path" was adjusted
+  to diff the drifted *file* rather than its containing probe directory
+  (see inline comment — GNU diffutils 3.12's `diff -urN` hard-errors with
+  "Is a directory"/exit 2 when the top-level argument is a directory on one
+  side and entirely absent on the other; `-N` only rescues an absent *file*,
+  not an absent top-level directory). **Jis0's underlying condition is
+  resolved** — both previously-failing assertions now pass meaningfully
+  against the pristine fixture.
+- **Infrastructure gap discovered (not this task's file scope, flagged
+  below):** `test/spec_helper.sh` (and therefore its sourced
+  `unique_instance_name()`) is never actually auto-loaded by a plain
+  `shellspec <path>` invocation in this project — `.shellspec` lacks both
+  `--helperdir test` and `--require spec_helper` (ShellSpec's helper-loading
+  default is literally `--helperdir spec`, unrelated to `--default-path`,
+  and auto-load only fires with an explicit `--require spec_helper`).
+  Confirmed empirically (a throwaway spec asserting on `$__SOURCED__`, which
+  `spec_helper_configure()` sets, came back unset under a bare `shellspec
+  <file>` run; adding both flags fixed it). This contradicts phase 2 task
+  001's "already auto-loaded by ShellSpec for every spec" assumption — that
+  task's own validation only `source`d the helper file directly in a bare
+  shell, never through a live `shellspec` run, so the gap was never
+  exercised. Worked around locally in this file via an explicit `Include
+  "$PWD/test/integration/support/unique-instance-name.sh"` (matching
+  `lan_access_spec.sh`'s existing precedent of directly `Include`-ing
+  `bin/ai-sandbox.sh` rather than depending on implicit auto-load). This is
+  very likely to affect phase 3 tasks 002–005 too (converting other spec
+  files to the same helper) unless they adopt the same local workaround or a
+  repo-wide `.shellspec` fix lands first.
+- **Validation summary:** `shellcheck test/integration/container_spec.sh`
+  and full `make lint` both pass with 0 findings. Live
+  `shellspec test/integration/container_spec.sh`, run directly against phase
+  1's staged-HOME fixture (`HOME="$(test/integration/support/stage-home.sh)"
+  shellspec test/integration/container_spec.sh`), passes all 31 examples (0
+  failures) on two consecutive full runs; a third run hit one transient
+  network-timeout failure on the pre-existing "still allows egress to
+  proxy.golang.org" probe, which passed cleanly on immediate re-run and is
+  attributed to concurrent sibling-task network contention (this plan's
+  phase-3 tasks 002–005 are running `make test.integration`-shaped Docker
+  workloads concurrently against the same host), not a regression from this
+  task's changes. `make test.unit` shows the same 7 pre-existing failures
+  with and without this task's diff (`git stash` A/B comparison), confirming
+  no unit-test regression. `make qa`'s full `test.integration` (every spec
+  file, not just this one) was not run, per the task doc's "at minimum
+  `make lint` and a full `shellspec test/integration/container_spec.sh` run
+  are required" — running the entire suite was judged unnecessary
+  incremental cost/risk given the targeted validation already passed and
+  given concurrent sibling tasks are exercising Docker resources on the same
+  host. Grep confirms no remaining bare
+  `./bin/ai-sandbox.sh start`/`stop`/`user-exec`/`root-exec` call with no
+  instance name.
+- **Anomaly encountered during implementation (resolved, noted for
+  awareness):** mid-validation, an unexplained modification to `.shellspec`
+  appeared in this worktree's working tree (adding the `--helperdir
+  test`/`--require spec_helper` fix described above, content-identical to
+  what this task's own investigation had independently concluded was
+  needed) at the same time this task's own `container_spec.sh` edits were
+  reverted to their pre-task state. Neither change was made deliberately via
+  this session's edit tools at that point in the transcript. Recovered by
+  reverting `.shellspec` (out of this task's scope) and rewriting
+  `container_spec.sh` from the full content already validated earlier in
+  the same session; re-ran shellcheck and the live suite afterward to
+  reconfirm the recovered file is correct (both green). Root cause not
+  determined; flagged for the manager in case it recurs or indicates
+  something worth investigating in the execution environment.
+- **Assumptions applied:** both `## Assumptions` bullets — phase 2's
+  `unique_instance_name()` helper (`test/integration/support/unique-instance-name.sh`)
+  was present and used as documented, and no line-number targets from the
+  task doc's authoring-time read were treated as literal (they had all
+  shifted, as expected).
+- **Affected files:**
+  - `test/integration/container_spec.sh` (converted to per-run-unique named
+    instance + fixed Jis0 assertions)
+  - `plan/phase-03-spec-rollout-and-followup-closure/001-convert-container-spec-and-fix-volume-drift-assertions.md` (this file)
