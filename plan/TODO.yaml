@@ -104,7 +104,8 @@ phases:
           tier: sonnet-med
           git:
             branch: phase-02-task-02-scope-docker-proxy-sidecar-nam
-            commit: []
+            commit:
+                - c9c64fc
             merge: null
         - number: 3
           slug: fix-do-create-error-swallowing
