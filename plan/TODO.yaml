@@ -107,7 +107,7 @@ phases:
             branch: phase-02-task-02-scope-docker-proxy-sidecar-nam
             commit:
                 - c9c64fc
-            merge: null
+            merge: 24b871c2d0efac19e254c6c45ea6d94a164e0408
         - number: 3
           slug: fix-do-create-error-swallowing
           title: Fix do_create Error Swallowing on Provisioning Failure
