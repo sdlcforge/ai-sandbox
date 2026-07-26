@@ -507,15 +507,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: '[phase-01-anthropic-egress-fix/001-adopt-anthropic-cidr-rule.md] make test.integration must be re-run in a clean environment (no live host claude/claude-mem processes) before this task''s api.anthropic.com reachability assertion and the full Firewall rules block are considered fully validated end-to-end.'
-    - title: The live-Docker shellspec test/integration/fl
-      id: RUNI
-      date: "2026-07-25"
-      tags:
-        - type:ambiguity
-        - plan/phase:flow-tools-provisioning
-        - priority:unspecified
-        - effort:unspecified
-      text: 'The live-Docker shellspec test/integration/flow_tools_provision_spec.sh run (all four scenarios: enabled marker-write, idempotent re-run to 2 lines, absent-case marker absence under --mode static, and non-fatal-on-failure boot-success) has not been executed against real containers in this session and needs to be run in an environment where ./bin/ai-sandbox.sh detail --test-check reports clean (e.g. CI, or a host with no other concurrently-running Flow/claude sessions) before this task can be considered fully validated end-to-end.'
     - title: src/index.sh exports a PROFILE_IMAGE_TAG vari
       id: 7UqC
       date: "2026-07-26"
