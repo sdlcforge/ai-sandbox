@@ -624,3 +624,12 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'The dscl-unavailable fail-soft test case could not be preserved as originally written: once dscl/id are called by absolute path, no shell-function mock can intercept them, and the real dscl/id pair cannot be forced to fail deterministically for a working macOS test account. Substituted an equivalent-class deterministic fail-soft test (nonexistent-directory $HOME) plus the retained non-macOS-host case. Flagging in case the manager wants this test-strategy trade-off reviewed explicitly.'
+    - title: Staged-HOME fixture fixed path symlink risk
+      id: fkD2
+      date: "2026-07-25"
+      tags:
+        - plan/phase:phase-01-test-isolation-foundation
+        - type:security
+        - priority:unspecified
+        - effort:unspecified
+      text: '[phase-review re-review, phase-01-test-isolation-foundation, security-003 — minor, low confidence] test/integration/support/stage-home.sh uses a fixed, predictable path (${TMPDIR:-/tmp}/ai-sandbox-test-home) rather than mktemp -d (the pattern used elsewhere in this codebase for test $HOME staging). The fixed-path choice is deliberate and documented (image-tag/build-cache stability across make test.integration runs) and already carries a documented "not concurrency-safe" caveat. On a host where $TMPDIR (or /tmp) is writable by other local users, an attacker who pre-creates a symlink at that fixed path before this script runs could redirect the mkdir -p/file-write calls into an attacker-influenced location, which would then be bind-mounted into the container as the "isolated" $HOME. macOS''s per-user, non-world-writable $TMPDIR mitigates this in the project''s primary (macOS-first, single-user-workstation) target environment; realistic only on a shared/multi-tenant host with a world-writable temp directory. If this fixture is ever expected to run on such a host, consider a symlink-safe creation pattern (e.g. an ownership check on the resolved path before writing) before treating its content as trustworthy.'
