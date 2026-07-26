@@ -804,3 +804,12 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Discovered during phase-3 of concurrent-test-isolation: this repo uses many concurrent `git worktree`s sharing one `.git` directory, and `git stash` operates on a single repo-wide `refs/stash`, not per-worktree. An agent working in one worktree ran `git stash`/`git stash pop` around an edit to get a clean baseline; the pop applied a *different* concurrently-running agent''s uncommitted WIP (from an entirely different task''s worktree) into its own working tree instead of restoring its own edit, while its own edit reverted to HEAD content in the wrong worktree. Diagnosed via `git worktree list`/`git reflog --all`; both agents independently recovered and re-validated cleanly, so no data was permanently lost this time, but this is a real, silent-corruption hazard whenever multiple task agents run `git stash` concurrently across sibling worktrees of the same repo (as this plan''s execution flow routinely does). Worth documenting as a hard rule for future task-agent dispatches in this and similar Flow-managed repos: never use `git stash` inside a task worktree when sibling worktrees may be concurrently active — use direct file Read/Write-based content swaps, or a worktree-local mechanism (e.g. a scratch commit + reset), instead.'
+    - title: New environmental finding (not previously tra
+      id: DCkM
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: 'New environmental finding (not previously tracked): clean_container_spec.sh cannot be positively validated from inside a dispatched coding-agent''s Bash-tool session because that session''s permission classifier denies direct Keychain reads that ensure_clean_slate_credentials() (src/credentials.sh) needs. Recommend filing a followup referencing src/credentials.sh and test/integration/clean_container_spec.sh so future validation runs know this file needs a genuine interactive terminal session with real Keychain access.'
