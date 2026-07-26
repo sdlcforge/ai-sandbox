@@ -184,6 +184,62 @@ conventions (`CLAUDE.md`).
 - `docs/architecture.md`'s "Docker access: proxy, not socket or DinD" section — background on the sidecar's role; does not currently document its exact container-naming scheme, so no update is expected there.
 - `plan/followups.yaml` (main working branch) followup **DvGv** — the tracked followup this task closes (closure itself is recorded by the manager via `apply-task-report`, not by this task directly).
 
+## Status
+
+- **Outcome:** succeeded (2026-07-25).
+- **Summary:** Scoped the docker-socket-proxy sidecar's `container_name` in
+  `docker/docker-compose.proxy.yaml` from the fixed literal
+  `ai-sandbox-docker-proxy` to `${COMPOSE_PROJECT}-docker-proxy`, and updated
+  every hardcoded `ai-sandbox-docker-proxy` reference (cleanup commands,
+  direct assertions, and four stale explanatory comments) across the six
+  dependent specs to compute the correctly-scoped per-instance name. Closes
+  followup DvGv.
+- **Validation:**
+  - `make lint` — passed, no new shellcheck disables needed.
+  - `grep -rn 'ai-sandbox-docker-proxy' docker/ test/integration/` — zero
+    matches (confirmed).
+  - The four stale explanatory comments (docker_proxy_start_drift_spec.sh,
+    docker_proxy_dropped_profile_spec.sh, docker_proxy_teardown_spec.sh,
+    docker_proxy_explicit_profile_override_spec.sh) no longer describe the
+    sidecar name as an un-scoped fixed literal — confirmed.
+  - `COMPOSE_PROJECT=ai-sandbox-docker-td-delete docker compose -f
+    docker/docker-compose.yaml -f docker/docker-compose.proxy.yaml config`
+    resolves `docker-socket-proxy.container_name` to
+    `ai-sandbox-docker-td-delete-docker-proxy` as expected — confirmed
+    (had to include the base `docker-compose.yaml` alongside the proxy
+    overlay for `docker compose config` to resolve the `ai-sandbox` service
+    referenced by `depends_on`; the proxy overlay alone is not a
+    self-contained compose project).
+  - `make build` — ran; produced no diff to `bin/ai-sandbox.sh`, as expected
+    for a `docker/`+`test/`-only change.
+  - Live-Docker run (best-effort): a Docker daemon was reachable and this
+    task's own `--test-check` preflight passed (via the staged-HOME
+    mechanism), so all six affected specs were run directly:
+    `shellspec test/integration/docker_proxy_spec.sh
+    test/integration/docker_proxy_teardown_spec.sh
+    test/integration/docker_proxy_dropped_profile_spec.sh
+    test/integration/docker_proxy_explicit_profile_override_spec.sh
+    test/integration/docker_proxy_fix_ssh_explicit_override_spec.sh
+    test/integration/docker_proxy_start_drift_spec.sh`. Result: 27 examples,
+    26 passed. The one failure
+    (`docker_proxy_dropped_profile_spec.sh:66`, "The output should include
+    'deleted'" — actual output empty) is unrelated to this task's diff: it
+    asserts on `delete --quiet`'s stdout text, a codepath this task does not
+    touch (`qecho` in `src/index.sh`), the assertion is unchanged from the
+    pre-task version of the spec, and it reproduced identically on a
+    standalone re-run of just that file. All teardown/cleanup assertions
+    that depend on the corrected sidecar name passed, including the
+    project-scoped container/network absence checks and the
+    `docker_proxy_teardown_spec.sh` sidecar-stopped-state assertion. See
+    `flagged_for_manager` in this task's structured report for detail.
+- **Affected files:** `docker/docker-compose.proxy.yaml`,
+  `test/integration/docker_proxy_spec.sh`,
+  `test/integration/docker_proxy_dropped_profile_spec.sh`,
+  `test/integration/docker_proxy_explicit_profile_override_spec.sh`,
+  `test/integration/docker_proxy_fix_ssh_explicit_override_spec.sh`,
+  `test/integration/docker_proxy_start_drift_spec.sh`,
+  `test/integration/docker_proxy_teardown_spec.sh`.
+
 ## Metadata
 
 architectural_impact: false
