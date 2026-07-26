@@ -1,14 +1,46 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2034 # ShellSpec's "The variable X should ..." reads locals via framework assertions, not direct references
+#
+# This file intentionally does NOT adopt
+# test/integration/support/unique-instance-name.sh's per-run-unique naming
+# convention used elsewhere in this suite: its whole purpose is to exercise
+# the anonymous/default (unparameterized SANDBOX_NAME) sandbox instance's own
+# lifecycle and naming behavior -- in particular the literal container name
+# "ai-sandbox-" (sandbox_container_name(), src/utils.sh, with an empty
+# SANDBOX_NAME) asserted below in 'cleanup_stale_container()' and 'stop'.
+# Renaming this file's instance would defeat what it exists to test. Because
+# that makes the anonymous instance a genuine singleton shared with
+# container_boot_spec.sh (same rationale, same tension), the BeforeAll/
+# AfterAll hooks below wrap this file's whole anonymous-instance exercise in
+# test/spec_helper.sh's acquire_anonymous_instance_lock()/
+# release_anonymous_instance_lock() mutex, so two concurrent
+# `make test.integration` runs serialize (bounded wait) on this file rather
+# than colliding on the same container/compose project.
 
 Describe 'Docker lifecycle' integration
   Include "$PWD/bin/ai-sandbox.sh"
+  # test/spec_helper.sh isn't auto-required by .shellspec (no `--require
+  # spec_helper` there), so acquire_anonymous_instance_lock()/
+  # release_anonymous_instance_lock() (referenced by the BeforeAll/AfterAll
+  # hooks below) need this explicit Include to be defined in this file's
+  # scope -- same technique this file already uses one line up for
+  # bin/ai-sandbox.sh.
+  Include "$PWD/test/spec_helper.sh"
   # Ensure clean state before and after the suite
   cleanup_containers() {
     ./bin/ai-sandbox.sh clean 2> /dev/null # shellspec thinks it's an error if there is stderr output
   }
+  # acquire_anonymous_instance_lock()/release_anonymous_instance_lock() (see
+  # test/spec_helper.sh) hold the anonymous-instance lock for this file's
+  # full BeforeAll..AfterAll span -- covering the 'cleanup_stale_container()',
+  # 'start from clean state', 'idempotent start', and 'stop' Describe blocks
+  # below, not just individual examples -- so the file's existing internal
+  # ordering assumption ('start from clean state' depending on
+  # 'cleanup_stale_container()'s prior cleanup) still holds unchanged.
+  BeforeAll 'acquire_anonymous_instance_lock'
   BeforeAll 'cleanup_containers'
   AfterAll 'cleanup_containers'
+  AfterAll 'release_anonymous_instance_lock'
 
   Describe 'cleanup_stale_container()'
     # The anonymous/default instance's container is named "ai-sandbox-" (a
