@@ -3525,6 +3525,36 @@ Describe 'ai-sandbox.sh'
     End
   End
 
+  Describe 'do_create() — provisioning failure'
+    # Regression coverage for followup 1C2m: do_create() is invoked as
+    # `do_create || exit $?` in index.sh, and bash's documented `set -e`
+    # exception for a compound command (a function call) used as the left
+    # operand of `||` suppresses errexit for do_create()'s entire body, so an
+    # unguarded failing command inside it (e.g. `docker compose ... up -d`
+    # failing on a concurrent-creation name conflict) would otherwise be
+    # silently swallowed and do_create() would still report success. No
+    # instance/profile collision is found here, so the collision checks
+    # (steps 1-2) pass through and the failure below is reached.
+    It 'fails and does not print success when "docker compose up -d" fails'
+      SANDBOX_NAME="newbox"
+      COMPOSE_PROJECT="ai-sandbox-newbox"
+      COMPOSE_FILES="-f docker-compose.yaml"
+      docker() {
+        case "$1" in
+          ps) return 1 ;;      # no existing instance/profile collision
+          compose) return 1 ;; # simulate 'up -d' failure (e.g. name conflict)
+          *) return 0 ;;
+        esac
+      }
+      profile_exists() { return 1; }
+      ensure_image() { return 0; }
+      When run do_create
+      The status should be failure
+      The stderr should include 'docker compose up -d failed'
+      The output should not include 'created and started'
+    End
+  End
+
   Describe 'profiles_delete()'
     # Deletion is exclusively "ai-sandbox <name> delete" (resolved via
     # resolve_name_kind()'s per-name dispatch path, see the 'parse_options()

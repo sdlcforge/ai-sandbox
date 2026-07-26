@@ -39,10 +39,20 @@ function do_create() {
     fi
 
     # --- 3. Ensure image is built and up-to-date ---
-    ensure_image
+    # `|| return $?` is required here, not just style: do_create() is invoked
+    # as `do_create || exit $?` in index.sh, and bash's documented `set -e`
+    # exception for a compound command (a function call) used as the left
+    # operand of `||` suppresses errexit for this entire function body. An
+    # explicit check on each unguarded step is the only way a failure here
+    # reliably aborts do_create() instead of silently falling through.
+    ensure_image || return $?
 
     # --- 4. Start the container with the full label set ---
-    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} up -d
+    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} up -d || {
+        local rc=$?
+        echo "Error: failed to start sandbox '${SANDBOX_NAME}' (docker compose up -d failed)." >&2
+        return "${rc}"
+    }
 
     # --- 5. Warn if SSH mount is stale ---
     warn_if_ssh_mount_stale
