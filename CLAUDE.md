@@ -32,7 +32,7 @@ shellspec test/unit/ai_sandbox_spec.sh -e 'pattern' # one example
 
 `package.json` scripts proxy to `make` targets — note the typo `test.intgeration`; use the Makefile target directly.
 
-`make test.integration` runs `./bin/ai-sandbox.sh status --test-check` first. If host-side claude or plugin-worker processes are detected, it prints `Preflight checks failed; test not run.` and exits. Clear with `ai-sandbox kill-local-ai` or set `AI_SANDBOX_SKIP_PLUGIN_CHECK=1` to bypass.
+`make test.integration` runs `./bin/ai-sandbox.sh status --test-check` first. If host-side claude or plugin-worker processes are detected, it prints `Preflight checks failed; test not run.` and exits. Clear with `ai-sandbox kill-local-ai` or set `AI_SANDBOX_SKIP_PLUGIN_CHECK=1` to bypass. In the common case, `make test.integration` first stages an isolated `HOME` (`test/integration/support/stage-home.sh`), so the preflight normally passes regardless of a live host `claude` session — see `docs/architecture.md`'s "Mount-aware `--test-check`" section for the mechanism.
 
 ## Conventions
 
