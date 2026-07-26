@@ -166,9 +166,120 @@ architectural_impact: false
 
 ## Status
 
-**Outcome: validation failed** (implementation complete and independently
-confirmed correct; the literal `## Validation` shellspec runs are blocked by
-a pre-existing, out-of-scope infrastructure gap — see below). 2026-07-25.
+**Outcome: validation failed** (implementation complete; 19 of 20 examples
+across the four converted files now pass live, including a full,
+unmodified-invocation run of the literal `## Validation` shellspec command.
+One pre-existing, out-of-scope fixture gap remains — see "Retry (after
+infra fix landed)" below). 2026-07-26 (originally reported 2026-07-25; retry
+after the plan branch's infra fix landed).
+
+### Retry (after infra fix landed)
+
+The two infrastructure bugs originally diagnosed below (`.shellspec` missing
+`--require spec_helper`/`--helperdir test`, and `test/spec_helper.sh`'s
+`__SOURCED__=1` leaking into subprocess `./bin/ai-sandbox.sh` calls) were
+fixed and merged into `plan/concurrent-test-isolation` by a separate,
+dedicated fix task (commit `405e61c`, "fix: load spec_helper.sh via
+shellspec config and stop `__SOURCED__` leaking to subprocess CLI calls",
+merged via `7ca3527`) — **not** by this task's own diff. Merged that branch
+into this worktree (`git merge plan/concurrent-test-isolation`, clean,
+no conflicts — the fix touches `.shellspec`/`test/spec_helper.sh` plus
+several other phase-3 tasks' spec files, none of which overlap this task's
+four files).
+
+Re-ran the task doc's literal validation command exactly as originally
+specified, with no manual `--require`/`--helperdir`/`env -u __SOURCED__`
+workarounds:
+
+```
+shellspec test/integration/static_playground_spec.sh test/integration/flow_tools_provision_spec.sh test/integration/plugin_install_spec.sh test/integration/firewall_fail_closed_spec.sh
+```
+
+Result: **20 examples, 1 failure, 1 (non-failing) warning.** Both
+previously-diagnosed infra bugs are confirmed fixed — `unique_instance_name`
+loads automatically now, and every `instances create`/`delete`/`user-exec`
+call from inside a spec hook executes correctly.
+
+Two issues surfaced on this first-ever live run of these examples (nothing
+about `unique_instance_name`/naming ever having been exercised live before,
+since the loading bug blocked it entirely):
+
+1. **`static_playground_spec.sh`'s "mounts an overlayfs at ~/playground"
+   was flaky: `docker compose up -d` (via `instances create`) can return
+   before 06-overlay-playground's cont-init stage has actually stacked the
+   overlay mount, so `findmnt` briefly reports the pre-overlay `virtiofs`
+   base bind.** Reproduced directly (`findmnt` immediately after `create`
+   returned "virtiofs"; the same call 3s later returned "overlay").
+   This is a pre-existing race in `static_playground_spec.sh` itself,
+   unrelated to instance naming — the same race would have existed under
+   the old fixed-literal `playground-test` name, it simply had never been
+   exercised live before now. **Fixed as a same-diff self-fix** (the file
+   is already part of this task's diff, and the fix mirrors an already-
+   established pattern in this same suite —
+   `flow_tools_provision_spec.sh`'s `wait_for_marker_lines()` and
+   `plugin_install_spec.sh`'s `plugin_list()`, both bounded 15×1s polls for
+   the same "cont-init.d may not have finished" race): added
+   `wait_for_playground_overlay()` (bounded 15×1s poll on
+   `findmnt -n -o FSTYPE "$HOME/playground"`), run via `BeforeAll` right
+   after `create_instance`, before any assertion that depends on the
+   overlay being stacked. Re-ran after the fix: this example now passes
+   reliably (confirmed across two additional full runs).
+2. **`static_playground_spec.sh`'s "read-through with no upfront copy"
+   fails: `cat "$HOME/playground/ai-sandbox/README.md"` (host-side,
+   `$HOME` = the staged-HOME fixture) reports "No such file or directory".**
+   This is **not** related to instance naming or the two now-fixed infra
+   bugs. Root cause: `test/integration/support/stage-home.sh` (phase 1,
+   task 002) deliberately populates the staged fixture's `playground/`
+   directory as empty — its own scope, per
+   `plan/phase-01-test-isolation-foundation/002-build-home-staging-fixture.md`
+   Requirement 3 and `plan/notes/investigation-findings.md` finding 2,
+   is "exactly the fixture content the mount wiring needs" (a stub
+   `.claude.json`, an empty `playground/` dir to avoid root-owned
+   auto-create, `.claude/`, `.docker/` context metadata) — never a copy or
+   symlink of the real repo checkout. This spec's own comment assumes
+   "`~/playground/ai-sandbox` is always the real, primary checkout of this
+   repo" — true when run against a live, unstaged `$HOME`, but not under
+   the staged-HOME fixture `make test.integration` uses. Because the
+   `.shellspec`/`__SOURCED__` bugs blocked every `unique_instance_name`-
+   dependent live run until just now, this appears to be the **first time
+   this specific example has ever actually executed against the staged
+   fixture** — a genuine, newly-surfaced gap between phase 1's fixture
+   scope and this pre-existing (not phase-3-authored) assertion, not a
+   regression from this task's changes. **Not self-fixed**: a proper fix
+   means either populating/bind-mounting the real checkout into
+   `stage-home.sh`'s fixture (a phase-1-owned fixture-content decision with
+   its own isolation/security tradeoffs) or changing this assertion's
+   semantics to not depend on the real checkout under a fixture (a policy
+   call, not an "obvious fix") — either path requires touching
+   `test/integration/support/stage-home.sh`, a file outside this task's
+   `## Purpose and scope`/diff, so this does not qualify for the same-diff
+   self-fix carve-out. Flagged for the manager.
+3. **`flow_tools_provision_spec.sh`'s idempotent-re-run example produced a
+   benign ShellSpec "WARNED" (not "FAILED")**: `wait_for_marker_lines`
+   returned success with 2 "ran ..." lines exactly as expected, but the
+   example only asserts `The status should be success` (no `The output
+   should...` assertion), so ShellSpec flags the unasserted stdout as an
+   informational warning. Does not count toward the failure total
+   (confirmed: "20 examples, 1 failure, 1 warning" — the warning is
+   separate). Pre-existing test-authoring characteristic, unrelated to
+   naming; not touched.
+
+All manually- and shellspec-created instances/volumes/networks from this
+retry were deleted/cleaned up afterward (including the `firewall-handshake`
+named volumes `delete` does not itself remove); `docker ps -a`/
+`docker volume ls`/`docker network ls` confirmed clean of this task's
+resources before finishing.
+
+**Remaining gap:** item 2 above (`static_playground_spec.sh`'s
+"read-through with no upfront copy" example) is the sole reason this task's
+`## Validation` does not show a clean "every example passes." It is a
+pre-existing, out-of-scope fixture-content gap (`stage-home.sh`, phase 1),
+not a naming-migration defect — recommend the manager route it as a
+dedicated follow-up (either populate the staged fixture's `playground/`
+with the real checkout, or adjust this one assertion's data source) rather
+than blocking this task's naming-convention migration on it further.
+
+### Original report (before infra fix landed)
 
 ### Re-enumeration against the current checkout
 
