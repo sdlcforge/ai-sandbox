@@ -61,6 +61,7 @@ phases:
           path: phase-01-test-isolation-foundation/005-harden-mount-aware-home-comparison.md
           done: false
           tier: sonnet-med
+          digest: 'Hardened home_differs_from_canonical_system_home() in src/utils.sh against both review findings: both sides of the home-directory comparison are now canonicalized via cd ... && pwd -P before comparing (closing the path-aliasing/trailing-slash/case-folding spoof described in security-001, fail-soft on canonicalization failure), and dscl/id are now invoked by absolute path (/usr/bin/dscl, /usr/bin/id) rather than resolved via $PATH (closing security-002). Gating and the do_status() call site are untouched. make lint and make test.unit are both green modulo the documented, unrelated 7 pre-existing dispatch-command failures, and manual sourcing of the built script confirms the real/staged $HOME end-to-end behavior from task 004 is undisturbed.'
           git:
             branch: phase-01-task-05-harden-mount-aware-home-compar
             commit:
