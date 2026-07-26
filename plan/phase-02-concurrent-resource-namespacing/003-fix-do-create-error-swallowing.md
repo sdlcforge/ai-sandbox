@@ -150,6 +150,51 @@ and this project's own shellcheck/style conventions (`CLAUDE.md`).
 - `test/unit/ai_sandbox_spec.sh`'s existing `Describe 'do_create() — name-collision checks'` block (~line 3320-3343) — the established mocking pattern this task's new example should follow.
 - `plan/followups.yaml` (main working branch) followup **1C2m** — the tracked followup this task closes (closure itself is recorded by the manager via `apply-task-report`, not by this task directly).
 
+## Status
+
+- **Outcome:** succeeded
+- **Date:** 2026-07-25
+- **Implementation:** `src/create.sh`'s `do_create()` — appended `|| return $?`
+  to step 3's `ensure_image` call, and wrapped step 4's
+  `docker compose ... up -d` in `... || { local rc=$?; echo "Error: ..." >&2;
+  return "${rc}"; }` (preserves the original nonzero exit code rather than
+  hard-coding `1`). Per Requirement 2, added an explicit `Error: failed to
+  start sandbox '<name>' (docker compose up -d failed).` stderr line for the
+  step-4 path; no message was added for step 3 since `do_build()`'s own
+  `docker compose ... build` failure output was judged sufficiently clear
+  on its own, keeping the diff minimal. `src/index.sh:604`'s
+  `do_create || exit $?` call site was left unchanged, per the task doc's
+  default `## Assumptions` expectation — no reason surfaced during
+  implementation to change it. `make build` was run after editing
+  `src/create.sh`; `bin/ai-sandbox.sh` is gitignored in this repo so the
+  rollup output itself is not part of the tracked diff.
+- **Tests:** Added `Describe 'do_create() — provisioning failure'` (new
+  `It` example) adjacent to the existing `Describe 'do_create() —
+  name-collision checks'` block in `test/unit/ai_sandbox_spec.sh`, following
+  the task doc's suggested mock shape (with `COMPOSE_PROJECT`/`COMPOSE_FILES`
+  additionally set, required because `do_create()` runs under `set -u` and
+  step 4 references both unconditionally once execution reaches it).
+- **Validation:**
+  - `make lint` — passed, no new shellcheck disables.
+  - `shellspec test/unit/ai_sandbox_spec.sh` (whole file) — 335 examples,
+    7 failures, all 7 pre-existing and confirmed present on this same
+    worktree's pre-change baseline (`git stash` + rerun: 334 examples,
+    same 7 failures) — all in unrelated `command dispatch` `Describe` blocks
+    (teardown/dropped-profile/fix-ssh regressions), already tracked
+    elsewhere in `plan/followups.yaml` (e.g. lines 353, 452, 590) as a
+    known environment/fixture issue independent of any single task's diff.
+    The new `do_create() — provisioning failure` example and both existing
+    `do_create() — name-collision checks` examples all pass.
+  - `make test.unit` — same 7 pre-existing failures (exit 101); no
+    failures attributable to this task's diff.
+  - Live/manual smoke check — not performed. The CLI's global-command
+    dispatch grammar in this checkout differs from the `status
+    --test-check` form named in `CLAUDE.md`/the task doc (a documented,
+    already-tracked drift per `plan/followups.yaml`'s docs-restructure
+    followups), and the task doc itself flags this manual repro as
+    "not straightforward" and optional corroboration only; the unit test
+    above is the primary, reliable validation and was prioritized instead.
+
 ## Metadata
 
 architectural_impact: false
