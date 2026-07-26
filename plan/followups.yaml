@@ -669,3 +669,12 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'The 7 pre-existing make test.unit failures (unrelated command-dispatch Describe blocks: teardown/dropped-profile/fix-ssh regressions) mean make test.unit does not exit 0 in this environment, even though this task''s own diff introduces no new failures. Already independently flagged multiple times elsewhere in plan/followups.yaml.'
+    - title: This task's environment could not reproduce t
+      id: COx9
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:concurrent-resource-namespacing
+        - priority:unspecified
+        - effort:unspecified
+      text: This task's environment could not reproduce the status --test-check invocation named in CLAUDE.md/the task doc's optional manual-smoke-check step — the live CLI's actual dispatch grammar has no bare status command and --test-check is apparently invoked differently than documented (detail --test-check per phase 1's own work). This looks like the same doc/CLI drift already flagged by other followups (CLAUDE.md's stale command references) rather than a defect from this task; not pursued further since the manual step is explicitly optional.
