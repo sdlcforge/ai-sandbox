@@ -624,15 +624,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: Two stopped-but-not-removed containers remain on the host from the live spec run's own pre-existing stop-only (not delete) teardown for the default/unnamed instance in docker_proxy_spec.sh — that spec's existing designed behavior, not a leak introduced by this task.
-    - title: 'CRITICAL infrastructure gap: .shellspec is mi'
-      id: QXCp
-      date: "2026-07-26"
-      tags:
-        - type:ambiguity
-        - plan/phase:spec-rollout-and-followup-closure
-        - priority:unspecified
-        - effort:unspecified
-      text: 'CRITICAL infrastructure gap: .shellspec is missing --require spec_helper (and effectively --helperdir test), so test/spec_helper.sh — and therefore phase 2''s unique_instance_name() — is never actually auto-loaded by a bare shellspec/make test.integration invocation today, for ANY spec file. This very likely blocks phase 3 tasks 001-004''s own live validation and task 006''s planned full-suite live run / retirement of followup RUNI.'
     - title: 'CRITICAL: test/spec_helper.sh''s spec_helper_c'
       id: qbYF
       date: "2026-07-26"
