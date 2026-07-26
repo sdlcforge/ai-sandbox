@@ -34,6 +34,12 @@
 # exists for environments lacking real internet egress -- see
 # plan/phase-01-firewall-enforcement/001-author-failing-egress-test.md).
 Describe 'host-access capability (--profile host-access)' integration
+  # Explicitly Include the naming helper rather than relying on
+  # test/spec_helper.sh's own source line, which .shellspec's missing
+  # `--helperdir test` currently makes unreachable at runtime -- see
+  # add_host_spec.sh's identical Include for the full explanation.
+  Include "$PWD/test/integration/support/unique-instance-name.sh"
+
   # Fixed, high, almost-certainly-unused ports. Deliberately not derived
   # from mktemp/$$/etc: this Describe block's top-level statements are
   # translated into plain shell once, and BeforeAll/AfterAll hooks (which
@@ -75,62 +81,67 @@ Describe 'host-access capability (--profile host-access)' integration
   AfterAll 'stop_host_listener'
 
   Describe 'with --profile host-access active'
-    start_with_host_access() {
-      ./bin/ai-sandbox.sh start --profile host-access --quiet 2> ./.ai-sandbox.host-access.startup.log || {
-        cat ./.ai-sandbox.host-access.startup.log 1>&2
-        echo "Container (with --profile host-access) failed to become ready" 1>&2
+    # Per-run-unique instance name (test/integration/support/unique-instance-
+    # name.sh), not the shared default (unnamed) instance -- avoids two
+    # concurrent `make test.integration` runs stepping on the same
+    # container/compose-project.
+    instance_name="$(unique_instance_name host-access)"
+
+    create_with_host_access() {
+      ./bin/ai-sandbox.sh instances create "${instance_name}" --profile host-access --quiet \
+        2> "./.ai-sandbox.${instance_name}.startup.log" || {
+        cat "./.ai-sandbox.${instance_name}.startup.log" 1>&2
+        echo "Instance '${instance_name}' (with --profile host-access) failed to become ready" 1>&2
         return 1
       }
       return 0
     }
-    stop_with_host_access() {
-      ./bin/ai-sandbox.sh stop --profile host-access --quiet 2>/dev/null || true
+    delete_with_host_access() {
+      ./bin/ai-sandbox.sh "${instance_name}" delete --quiet 2>/dev/null || true
     }
 
-    BeforeAll 'start_with_host_access'
-    AfterAll 'stop_with_host_access'
+    BeforeAll 'create_with_host_access'
+    AfterAll 'delete_with_host_access'
 
     It 'reaches the host listener via host.docker.internal:<port>'
-      When call ./bin/ai-sandbox.sh --quiet user-exec zsh -c "python3 -c \"import socket; socket.create_connection(('host.docker.internal', ${listen_port}), timeout=5).close()\""
+      When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec zsh -c "python3 -c \"import socket; socket.create_connection(('host.docker.internal', ${listen_port}), timeout=5).close()\""
       The status should be success
     End
 
     It 'still blocks a host port that is not currently listening'
-      When call ./bin/ai-sandbox.sh --quiet user-exec zsh -c "python3 -c \"import socket; socket.create_connection(('host.docker.internal', ${unbound_port}), timeout=5).close()\""
+      When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec zsh -c "python3 -c \"import socket; socket.create_connection(('host.docker.internal', ${unbound_port}), timeout=5).close()\""
       The status should not be success
     End
   End
 
   Describe 'without --profile host-access (default posture)'
-    # Explicit `--profile base` (rather than a bare `start --quiet`) is
-    # required here, not just for symmetry with the block above: src/utils.sh
-    # restore_saved_config() persists the *previous* invocation's profile
-    # set on this named instance's container label and re-applies it whenever
-    # start/enter is called with no config-changing flags at all. Since the
-    # 'with --profile host-access active' block above just ran --profile
-    # host-access on this same default (unnamed) instance, a flag-less
-    # `start --quiet` here would silently restore --profile host-access
-    # instead of reverting to the default composition -- defeating the
-    # opt-in check this block exists to make. Passing --profile explicitly
-    # (even naming the ordinary default profile) sets
-    # CONFIG_FLAGS_PROVIDED=true and skips that restore path entirely.
-    start_default() {
-      ./bin/ai-sandbox.sh start --profile base --quiet 2> ./.ai-sandbox.host-access-off.startup.log || {
-        cat ./.ai-sandbox.host-access-off.startup.log 1>&2
-        echo "Container (without --profile host-access) failed to become ready" 1>&2
+    # Own distinct per-run-unique instance, not the same container as the
+    # block above -- so there is no restore_saved_config() concern about
+    # inheriting the above block's --profile host-access (this instance has
+    # never existed before). `--profile base` is kept explicit anyway
+    # (rather than a bare `create ... --quiet`) purely for flag-composition
+    # symmetry with the block above -- the two blocks now differ only in
+    # capability profile, not in instance provisioning.
+    instance_name="$(unique_instance_name host-access-off)"
+
+    create_default() {
+      ./bin/ai-sandbox.sh instances create "${instance_name}" --profile base --quiet \
+        2> "./.ai-sandbox.${instance_name}.startup.log" || {
+        cat "./.ai-sandbox.${instance_name}.startup.log" 1>&2
+        echo "Instance '${instance_name}' (without --profile host-access) failed to become ready" 1>&2
         return 1
       }
       return 0
     }
-    stop_default() {
-      ./bin/ai-sandbox.sh stop --profile base --quiet 2>/dev/null || true
+    delete_default() {
+      ./bin/ai-sandbox.sh "${instance_name}" delete --quiet 2>/dev/null || true
     }
 
-    BeforeAll 'start_default'
-    AfterAll 'stop_default'
+    BeforeAll 'create_default'
+    AfterAll 'delete_default'
 
     It 'does not reach the host listener that host-access made reachable above (capability is opt-in)'
-      When call ./bin/ai-sandbox.sh --quiet user-exec zsh -c "python3 -c \"import socket; socket.create_connection(('host.docker.internal', ${listen_port}), timeout=5).close()\""
+      When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec zsh -c "python3 -c \"import socket; socket.create_connection(('host.docker.internal', ${listen_port}), timeout=5).close()\""
       The status should not be success
     End
   End
