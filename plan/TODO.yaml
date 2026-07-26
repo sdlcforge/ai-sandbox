@@ -91,7 +91,7 @@ phases:
           done: false
           tier: sonnet-med
           git:
-            branch: null
+            branch: phase-02-task-01-add-unique-naming-helper
             commit: []
             merge: null
         - number: 2
