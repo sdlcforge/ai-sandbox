@@ -180,7 +180,7 @@ phases:
           done: false
           tier: sonnet-med
           git:
-            branch: null
+            branch: phase-03-task-05-migrate-already-named-specs-to
             commit: []
             merge: null
         - number: 6
