@@ -131,6 +131,25 @@ architectural_impact: false
 
 ## Status
 
+- **Correction (2026-07-25, phase-01 task 006):** Requirement 3's
+  validation below did **not** actually exercise mirror mode as reported.
+  `staged_home_named_instance_boot_spec.sh`'s `create_instance()` passed
+  `--clean` to `instances create`; `--clean` unconditionally forces
+  `EFFECTIVE_MODE=static` (`src/index.sh`) regardless of any `--mode` flag,
+  so the `~/.claude` mirror mount (`docker/docker-compose.mirror-claude.yaml`)
+  was never included and the container never mounted the staged-HOME
+  fixture's `.claude/` directory. The spec's two `It` blocks only asserted
+  boot completion / continued running, which cannot distinguish a mirror
+  boot from a static boot, so this defect passed unnoticed at the time. See
+  `plan/phase-01-test-isolation-foundation/006-fix-staged-home-mirror-mode-validation.md`
+  for the corrected re-validation: it removes `--clean`, adds a positive
+  mount assertion (a marker file written into the staged fixture's
+  `.claude/` before boot, then read back via `user-exec` inside the running
+  container), and re-confirms both Requirement 3 (spec passes, now actually
+  in mirror mode) and Requirement 4 (image-cache isolation) against a real
+  live run. The rest of this Status section below is left as originally
+  recorded (historical record of what was actually done/reported at the
+  time), except where superseded by this correction.
 - **Outcome:** succeeded (2026-07-25).
 - **Criteria (a) and (c) — unambiguous pass/fail, per the Validation
   section's explicit requirement:**
