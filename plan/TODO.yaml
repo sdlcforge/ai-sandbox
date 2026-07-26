@@ -42,7 +42,7 @@ phases:
             branch: phase-01-task-03-make-test-check-mount-aware
             commit:
                 - ea8749d
-            merge: null
+            merge: bd463bb0dbefedcd8c85ad7a288ecf21627b8e42
         - number: 4
           slug: validate-staged-home-test-run
           title: Validate Staged Home Test Run
