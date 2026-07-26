@@ -47,7 +47,7 @@ phases:
           slug: validate-staged-home-test-run
           title: Validate Staged Home Test Run
           path: phase-01-test-isolation-foundation/004-validate-staged-home-test-run.md
-          done: false
+          done: true
           tier: sonnet-high
           digest: 'Validated the full phase-1 staged-HOME mechanism end-to-end from inside this live session. Requirements 1 and 2 confirmed criteria (a) and (c) unambiguously: staged-HOME --test-check exits 0, real-HOME --test-check still exits 1. Requirement 3 initially failed for an unanticipated reason — the Docker CLI itself (not ai-sandbox''s mount-awareness logic) can''t resolve its daemon socket under a staged HOME lacking ~/.docker/config.json/context metadata — so docker info failed outright regardless of task 001-003''s correctness. Fixed forward in stage-home.sh (task 002''s own artifact) by mirroring only the host''s current docker context name and its non-secret endpoint metadata into the fixture, per the task doc''s explicit missing-fixture-file fix-forward allowance. After the fix, a real build + real named-instance container boot in mirror mode succeeded, and Requirement 4 confirmed the new home-aware image tag is fully isolated from pre-existing default-HOME images. Cleanup left no residual container/volume state, and the default instance was never touched.'
           git:
