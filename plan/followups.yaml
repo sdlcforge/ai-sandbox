@@ -651,3 +651,12 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: Requirement 1's parenthetical (a global variable incremented on each call) is not literally achievable given the function's own echo/command-substitution calling convention — implemented as a functionally equivalent file-backed counter instead, with the discrepancy and rationale recorded in the doc comment and the task doc's Status section. Flagging in case phase 3's rollout tasks or a reviewer expected the literal in-process-variable mechanism.
+    - title: Pre-existing, unrelated make test.unit failur
+      id: MnCe
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:concurrent-resource-namespacing
+        - priority:unspecified
+        - effort:unspecified
+      text: Pre-existing, unrelated make test.unit failures (7, around profile-restore teardown warnings, dropped-profile sidecar proxy-compose-file inclusion, fix-ssh clean-slate credential preservation) confirmed present on the unmodified baseline via git stash. Out of this task's scope.
