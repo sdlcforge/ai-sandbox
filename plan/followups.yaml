@@ -615,3 +615,12 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'New minor observation, but duplicates already-tracked followup MVL1: the untracked per-run log file create_instance() redirects stderr to is not covered by .gitignore''s existing /.ai-sandbox*.startup.log pattern (only matches filenames ending in .startup.log). Manually removed the stray file this run produced before finalizing the commit.'
+    - title: The dscl-unavailable fail-soft test case coul
+      id: ralq
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:test-isolation-foundation
+        - priority:unspecified
+        - effort:unspecified
+      text: 'The dscl-unavailable fail-soft test case could not be preserved as originally written: once dscl/id are called by absolute path, no shell-function mock can intercept them, and the real dscl/id pair cannot be forced to fail deterministically for a working macOS test account. Substituted an equivalent-class deterministic fail-soft test (nonexistent-directory $HOME) plus the retained non-macOS-host case. Flagging in case the manager wants this test-strategy trade-off reviewed explicitly.'
