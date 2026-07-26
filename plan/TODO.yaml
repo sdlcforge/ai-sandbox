@@ -13,6 +13,7 @@ phases:
           path: phase-01-test-isolation-foundation/001-key-image-tag-to-mirrored-home.md
           done: false
           tier: sonnet-med
+          digest: Extended profile_image_suffix() in src/utils.sh to fold a short shasum-based digest of $HOME into the image-tag suffix (profile-<hash>-home<home-hash>), applied unconditionally, closing the tag-collision gap between builds with the same profile composition but a different mirrored home. Traced every consumer of AI_SANDBOX_IMAGE_TAG/profile_image_suffix()/variant_image_tag() and confirmed all already resolve correctly through the single source of truth with no further changes needed; is_build_stale() needed no home-aware logic since a differing home now naturally resolves to a missing tag. Updated the doc comment above profile_image_suffix() and the two docs/architecture.md sections, extended test/unit/ai_sandbox_spec.sh with deterministic same-HOME/different-HOME cases plus a home-suffixed-tag is_build_stale() case, and rebuilt bin/ai-sandbox.sh. Lint is clean; the only test failures present are 7 pre-existing, unrelated dispatch-command regressions verified identical on unmodified HEAD.
           git:
             branch: phase-01-task-01-key-image-tag-to-mirrored-home
             commit:
