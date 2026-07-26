@@ -51,7 +51,8 @@ phases:
           tier: sonnet-high
           git:
             branch: phase-01-task-04-validate-staged-home-test-run
-            commit: []
+            commit:
+                - 18b3bb5
             merge: null
     - number: 2
       slug: concurrent-resource-namespacing
