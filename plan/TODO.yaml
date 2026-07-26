@@ -129,7 +129,7 @@ phases:
           slug: convert-container-spec-and-fix-volume-drift-assertions
           title: Convert Container Spec and Fix Volume Drift Assertions
           path: phase-03-spec-rollout-and-followup-closure/001-convert-container-spec-and-fix-volume-drift-assertions.md
-          done: false
+          done: true
           tier: sonnet-high
           digest: 'Converted container_spec.sh''s shared instance provisioning from the bare, unnamed default instance to a per-run-unique named instance via phase 2''s unique_instance_name() helper, and added user_exec()/root_exec() wrappers that all ~34 call sites now go through. Followup Jis0 is resolved: both previously-failing sandbox-volumes assertions now pass meaningfully against phase 1''s pristine staged-HOME fixture — fixed by pointing diff at the drifted file rather than its containing directory, since GNU diffutils 3.12 hard-errors when the top-level diff argument is a directory on one side and entirely absent on the other.'
           git:
