@@ -161,3 +161,80 @@ architectural_impact: false
   `test/integration/docker_proxy_fix_ssh_explicit_override_spec.sh` — the
   five sibling specs phase 2 already converts; match their post-conversion
   sidecar-name computation pattern exactly.
+
+## Status
+
+**Outcome: succeeded.** 2026-07-25.
+
+Re-enumeration confirmed the three-file scope from Purpose and scope was
+still accurate against the current checkout (no additions/removals):
+`test/integration/web_search_spec.sh`, `test/integration/multi_capability_spec.sh`,
+`test/integration/docker_proxy_spec.sh`. Phase 2's `unique_instance_name()`
+helper (`test/integration/support/unique-instance-name.sh`) and the
+docker-proxy sidecar compose-scoping fix (`docker/docker-compose.proxy.yaml`'s
+`container_name: ${COMPOSE_PROJECT}-docker-proxy`, plus
+`docker_proxy_spec.sh`'s pre-existing `docker rm -f ai-sandbox--docker-proxy`
+teardown line reflecting the new formula for the still-unnamed default) were
+both present and landed as the task doc's Assumptions/Dependencies expected.
+
+All three files converted to `unique_instance_name()`-derived per-run-unique
+instance names, following the `named_instance_enter_spec.sh`/
+`clean_container_spec.sh` precedent (`instances create` for first
+provisioning, since a bare `<name> start` against an unknown name is
+rejected by `parse_options()`'s Phase 3.5 verb-gating). `web_search_spec.sh`
+computes one instance name shared by both its "with"/"without" Describe
+blocks (the second block intentionally reuses the same instance to exercise
+`restore_saved_config()`'s persisted-profile behavior — see that block's own
+comment). `docker_proxy_spec.sh`'s sidecar-teardown line was updated from the
+stale unnamed-instance literal `ai-sandbox--docker-proxy` to
+`ai-sandbox-${instance_name}-docker-proxy`, matching the five already-
+converted sibling `docker_proxy_*_spec.sh` files' established pattern
+(`ai-sandbox-<INSTANCE_NAME>-docker-proxy`) — this is the last remaining
+piece of followup **DvGv**'s closure; the manager can fold this into DvGv's
+retirement once task 6's full-suite run confirms no regression.
+
+**Environment finding (not part of this task's file scope, flagged for the
+manager):** `.shellspec` carries no project-wide `--require spec_helper`,
+so `test/spec_helper.sh` (and therefore `unique_instance_name()`) is not
+auto-loaded into any spec — confirmed by a live `shellspec` dry-run
+reproduction (calling `unique_instance_name` at Describe top-level, and even
+from inside a `BeforeAll` hook, both raised `command not found` without an
+explicit `Include`). All three converted files now carry an explicit
+`Include "$PWD/test/spec_helper.sh"`, the same technique
+`lan_access_spec.sh` already uses to reach `compute_lan_cidr()` from
+`bin/ai-sandbox.sh` without relying on any auto-require. This same gap will
+affect every other phase-3 spec-rollout task (001/002/004/005) the first
+time any of them actually calls `unique_instance_name()` from a spec file —
+recommend the manager either confirm each sibling task independently adds
+the same `Include` line, or consider adding `--require spec_helper` to
+`.shellspec` once during phase-3 integration for consistency.
+
+Validation, run live against phase 1's staged-HOME fixture from inside this
+task's own session:
+- `shellcheck` (`make lint`): clean on all three edited files, no new
+  disables needed.
+- `shellspec test/integration/web_search_spec.sh
+  test/integration/multi_capability_spec.sh
+  test/integration/docker_proxy_spec.sh`: all 11 examples pass. (Live runs
+  from an interactive session with host `claude` processes present also
+  needed `AI_SANDBOX_SKIP_PLUGIN_CHECK=1` on the `start`/`enter`-mirror-mode
+  paths -- a pre-existing environmental precondition of running "start"
+  verbs from a live Claude session, identical to the bypass
+  `docker_proxy_start_drift_spec.sh`/`docker_proxy_explicit_profile_override_spec.sh`
+  already use for the same reason; not something this task's naming change
+  introduced, since the original bare `start --profile base --quiet` call
+  in `web_search_spec.sh` would have hit the identical gate.)
+- No orphaned `<project>-docker-proxy`-style container after the run
+  (`docker ps -a --filter 'name=docker-proxy'` showed only the converted
+  files' own main/firewall-init containers, no bare `-docker-proxy`-suffixed
+  sidecar).
+- Grep for stray bare `start`/`stop`/`user-exec` calls and the stale
+  `ai-sandbox--docker-proxy` literal: both zero matches across the three
+  files.
+
+Three pre-existing "unasserted output" ShellSpec warnings surfaced in
+`web_search_spec.sh`'s firewall-block assertions (`The status should not be
+success` with no accompanying `The output`/`The stderr should ...`
+assertion) — reproduces with or without this task's naming change (the
+assertion bodies were untouched), so left as-is per "preserve every test's
+existing semantics."
