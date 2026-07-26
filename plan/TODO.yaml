@@ -142,7 +142,7 @@ phases:
           done: false
           tier: sonnet-med
           git:
-            branch: null
+            branch: phase-03-task-02-roll-out-naming-to-network-and
             commit: []
             merge: null
         - number: 3
