@@ -102,6 +102,7 @@ phases:
           path: phase-02-concurrent-resource-namespacing/002-scope-docker-proxy-sidecar-name.md
           done: false
           tier: sonnet-med
+          digest: Scoped the docker-socket-proxy sidecar's container_name in docker/docker-compose.proxy.yaml from the fixed literal ai-sandbox-docker-proxy to ${COMPOSE_PROJECT}-docker-proxy, matching the existing -p ${COMPOSE_PROJECT}/named-volume scoping precedent elsewhere in the codebase, closing followup DvGv. Updated every hardcoded reference across the six dependent specs (cleanup commands, one direct docker ps assertion, four stale explanatory comments) to compute the correctly-scoped per-instance name, leaving each spec's own instance name untouched per the task's explicit non-goal. Verified via lint, a zero-match grep sweep, a docker compose config dry-run resolving the expected scoped name, a no-op make build, and a full live-Docker run of all six specs (26/27 passing; the one failure is a pre-existing, unrelated stdout-assertion issue untouched by this task's diff).
           git:
             branch: phase-02-task-02-scope-docker-proxy-sidecar-nam
             commit:
