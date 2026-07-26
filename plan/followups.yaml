@@ -759,3 +759,12 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Blocking infrastructure gap (independently confirmed by multiple sibling tasks): .shellspec never sets --helperdir test, so test/spec_helper.sh — and therefore unique_instance_name and the pre-existing container_exec helper — is never actually reachable by any spec at runtime. Worked around in-scope via per-file Include statements. NOTE: manager already has a dedicated fix task in flight for this exact gap plus a related __SOURCED__-leak bug.'
+    - title: 'Incidental: an early, overly-broad manual val'
+      id: lnXP
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Incidental: an early, overly-broad manual validation attempt (before identifying the Include fix) ran shellspec across the whole test/integration directory and, before being killed for timing out, appears to have touched/created a few containers likely belonging to concurrently-running sibling worktrees sharing the Docker daemon (dbgprobe, docker-proxy-28350-1, web-search-28350-1, possibly failopen-test). Cleaned these up via each container''s own named-instance delete/stop CLI path (not raw docker rm) as soon as noticed; made no further directory-wide calls afterward. Flagging in case a sibling task''s own concurrent run was transiently disrupted.'
