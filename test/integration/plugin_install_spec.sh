@@ -1,22 +1,25 @@
 # shellcheck shell=bash
 
 Describe 'Plugin install via --enable-plugin' integration
-  # Uses a named sandbox ("plugintest") to avoid colliding with the default
-  # sandbox started by container_spec.sh, the "enter-test" instance started
-  # by named_instance_enter_spec.sh, or the "credtest" instance started by
-  # clean_container_spec.sh when both run in the same session.
+  # Per-run-unique instance name (unique_instance_name, test/spec_helper.sh)
+  # so this instance can't collide with the default sandbox started by
+  # container_spec.sh, the "enter-test"/"credtest" instances started by
+  # named_instance_enter_spec.sh/clean_container_spec.sh, or a concurrent
+  # invocation of this same spec file.
+  instance_name="$(unique_instance_name plugin-install)"
+
   create_instance() {
-    ./bin/ai-sandbox.sh instances create plugintest --clean --quiet \
+    ./bin/ai-sandbox.sh instances create "${instance_name}" --clean --quiet \
       --add-marketplace "file://${PWD}/test/fixtures/plugins/hello-world-marketplace" \
       --enable-plugin hello-world \
-      2> ./.ai-sandbox.plugintest.log || {
-      cat ./.ai-sandbox.plugintest.log >&2
-      echo "Named instance 'plugintest' failed to be created" >&2
+      2> "./.ai-sandbox.${instance_name}.log" || {
+      cat "./.ai-sandbox.${instance_name}.log" >&2
+      echo "Named instance '${instance_name}' failed to be created" >&2
       return 1
     }
   }
   delete_instance() {
-    ./bin/ai-sandbox.sh plugintest delete --quiet 2>/dev/null || true
+    ./bin/ai-sandbox.sh "${instance_name}" delete --quiet 2>/dev/null || true
   }
 
   BeforeAll 'create_instance'
@@ -43,7 +46,7 @@ Describe 'Plugin install via --enable-plugin' integration
     plugin_list() {
       local _attempt _output
       for _attempt in $(seq 1 15); do
-        _output="$(./bin/ai-sandbox.sh --quiet plugintest user-exec zsh -c 'claude plugin list 2>&1')"
+        _output="$(./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec zsh -c 'claude plugin list 2>&1')"
         if printf '%s' "${_output}" | grep -qF 'hello-world@hello-world-marketplace'; then
           printf '%s\n' "${_output}"
           return 0
