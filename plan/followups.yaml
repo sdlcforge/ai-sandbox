@@ -651,15 +651,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Incidental: an early, overly-broad manual validation attempt (before identifying the Include fix) ran shellspec across the whole test/integration directory and, before being killed for timing out, appears to have touched/created a few containers likely belonging to concurrently-running sibling worktrees sharing the Docker daemon (dbgprobe, docker-proxy-28350-1, web-search-28350-1, possibly failopen-test). Cleaned these up via each container''s own named-instance delete/stop CLI path (not raw docker rm) as soon as noticed; made no further directory-wide calls afterward. Flagging in case a sibling task''s own concurrent run was transiently disrupted.'
-    - title: .shellspec infrastructure gap (4th independen
-      id: iS5I
-      date: "2026-07-26"
-      tags:
-        - type:ambiguity
-        - plan/phase:spec-rollout-and-followup-closure
-        - priority:unspecified
-        - effort:unspecified
-      text: '.shellspec infrastructure gap (4th independent confirmation): test/spec_helper.sh (and therefore unique_instance_name()) is never actually auto-loaded by a plain shellspec invocation — .shellspec has neither --helperdir test nor --require spec_helper. Worked around locally via an explicit Include. NOTE: manager already has a dedicated fix task in flight for this exact gap.'
     - title: sandbox-volumes diff directory-vs-absent-dire
       id: ypaH
       date: "2026-07-26"
