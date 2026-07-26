@@ -165,7 +165,8 @@ phases:
           tier: sonnet-med
           git:
             branch: phase-03-task-04-serialize-anonymous-instance-l
-            commit: []
+            commit:
+                - "6180336"
             merge: null
         - number: 5
           slug: migrate-already-named-specs-to-per-run-unique-convention
