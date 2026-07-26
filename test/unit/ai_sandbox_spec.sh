@@ -72,36 +72,68 @@ Describe 'ai-sandbox.sh'
   End
 
   Describe 'profile_image_suffix()'
-    It 'returns profile-<hash> when PROFILE_COMPOSITION_HASH is set'
+    # The suffix now folds in a digest of $HOME (task phase-01/001) so two
+    # builds with the same profile composition but a different effective
+    # mirrored home never collide on the same image tag. Tests below pin
+    # HOME to fixed values so the home-hash component is deterministic
+    # without depending on the real invoking user's $HOME.
+    setup() {
+      export HOME='/tmp/ai-sandbox-test-home-a'
+    }
+    Before 'setup'
+
+    It 'returns profile-<hash>-home<hash> when PROFILE_COMPOSITION_HASH is set'
       PROFILE_COMPOSITION_HASH=a1b2c3d4
       When call profile_image_suffix
-      The output should eq 'profile-a1b2c3d4'
+      The output should match pattern 'profile-a1b2c3d4-home????????'
     End
 
-    It 'returns profile-default when PROFILE_COMPOSITION_HASH is unset'
+    It 'returns profile-default-home<hash> when PROFILE_COMPOSITION_HASH is unset'
       unset PROFILE_COMPOSITION_HASH
       When call profile_image_suffix
-      The output should eq 'profile-default'
+      The output should match pattern 'profile-default-home????????'
     End
 
-    It 'returns profile-default when PROFILE_COMPOSITION_HASH is empty'
+    It 'returns profile-default-home<hash> when PROFILE_COMPOSITION_HASH is empty'
       PROFILE_COMPOSITION_HASH=
       When call profile_image_suffix
-      The output should eq 'profile-default'
+      The output should match pattern 'profile-default-home????????'
+    End
+
+    It 'produces the same suffix for the same HOME and PROFILE_COMPOSITION_HASH'
+      PROFILE_COMPOSITION_HASH=a1b2c3d4
+      first="$(profile_image_suffix)"
+      second="$(profile_image_suffix)"
+      When call test "${first}" = "${second}"
+      The status should be success
+    End
+
+    It 'produces a different suffix for a different HOME with the same PROFILE_COMPOSITION_HASH'
+      PROFILE_COMPOSITION_HASH=a1b2c3d4
+      first="$(profile_image_suffix)"
+      HOME='/tmp/ai-sandbox-test-home-b'
+      second="$(profile_image_suffix)"
+      When call test "${first}" != "${second}"
+      The status should be success
     End
   End
 
   Describe 'variant_image_tag()'
-    It 'returns ai-sandbox:profile-<hash> when PROFILE_COMPOSITION_HASH is set'
+    setup() {
+      export HOME='/tmp/ai-sandbox-test-home-a'
+    }
+    Before 'setup'
+
+    It 'returns ai-sandbox:profile-<hash>-home<hash> when PROFILE_COMPOSITION_HASH is set'
       PROFILE_COMPOSITION_HASH=a1b2c3d4
       When call variant_image_tag
-      The output should eq 'ai-sandbox:profile-a1b2c3d4'
+      The output should match pattern 'ai-sandbox:profile-a1b2c3d4-home????????'
     End
 
-    It 'returns ai-sandbox:profile-default when PROFILE_COMPOSITION_HASH is unset'
+    It 'returns ai-sandbox:profile-default-home<hash> when PROFILE_COMPOSITION_HASH is unset'
       unset PROFILE_COMPOSITION_HASH
       When call variant_image_tag
-      The output should eq 'ai-sandbox:profile-default'
+      The output should match pattern 'ai-sandbox:profile-default-home????????'
     End
   End
 
@@ -3083,6 +3115,23 @@ Describe 'ai-sandbox.sh'
       docker() {
         case "$1 $2" in
           "image inspect") echo "2000-01-01T00:00:00Z" ;;
+        esac
+      }
+      When call is_build_stale
+      The status should be success
+    End
+
+    # phase-01/001: is_build_stale() itself does not inspect $HOME/HOST_HOME --
+    # a tag that encodes a different home is simply a tag no image exists
+    # under yet, so the existing "image does not exist" path (docker image
+    # inspect fails) already covers it. This case pins that behavior
+    # explicitly against a home-suffixed tag rather than relying on the
+    # generic missing-image case above to stand in for it.
+    It 'returns stale (missing image) when the tag encodes a different home'
+      AI_SANDBOX_IMAGE_TAG="ai-sandbox:profile-test-homedeadbeef"
+      docker() {
+        case "$1 $2" in
+          "image inspect") return 1 ;;
         esac
       }
       When call is_build_stale
