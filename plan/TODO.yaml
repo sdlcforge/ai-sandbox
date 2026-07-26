@@ -192,6 +192,6 @@ phases:
           done: false
           tier: sonnet-high
           git:
-            branch: null
+            branch: phase-03-task-06-run-full-integration-suite-liv
             commit: []
             merge: null
