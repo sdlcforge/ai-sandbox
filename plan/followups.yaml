@@ -633,15 +633,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: Three pre-existing ShellSpec 'unasserted output' warnings in web_search_spec.sh's firewall-block assertions, independent of this task's naming change — left as-is, pre-existing test-quality gap out of this task's scope.
-    - title: .shellspec is missing --require spec_helper (
-      id: 3pBm
-      date: "2026-07-26"
-      tags:
-        - type:ambiguity
-        - plan/phase:spec-rollout-and-followup-closure
-        - priority:unspecified
-        - effort:unspecified
-      text: '.shellspec is missing --require spec_helper (and --helperdir test), so test/spec_helper.sh''s top-level function definitions are not actually auto-loaded into any spec today. Latent/unexercised until specs actually call those functions. NOTE: manager is already aware and has a dedicated fix task in flight for this exact .shellspec gap plus the __SOURCED__-leak bug (confirmed independently by this task too — export __SOURCED__=1 breaks test/unit/ai_sandbox_spec.sh''s run script examples when leaked into subprocess CLI calls). Once that central fix lands, this task''s per-file Include workaround becomes redundant (though harmless).'
     - title: Per Requirement 3 (document the accepted limi
       id: 0N1q
       date: "2026-07-26"
