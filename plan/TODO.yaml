@@ -146,7 +146,7 @@ phases:
             branch: phase-03-task-02-roll-out-naming-to-network-and
             commit:
                 - a44531e
-            merge: null
+            merge: cfff221161b0993d4dbb6ffa7c837ba23b0431f7
         - number: 3
           slug: roll-out-naming-to-capability-and-proxy-specs
           title: Roll Out Naming to Capability and Proxy Specs
