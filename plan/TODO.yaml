@@ -27,7 +27,8 @@ phases:
           tier: sonnet-high
           git:
             branch: phase-01-task-02-build-home-staging-fixture
-            commit: []
+            commit:
+                - 91fc827
             merge: null
         - number: 3
           slug: make-test-check-mount-aware
