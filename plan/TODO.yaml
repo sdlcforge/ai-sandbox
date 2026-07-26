@@ -132,7 +132,7 @@ phases:
           done: false
           tier: sonnet-high
           git:
-            branch: null
+            branch: phase-03-task-01-convert-container-spec-fix-vol
             commit: []
             merge: null
         - number: 2
