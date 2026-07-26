@@ -90,6 +90,7 @@ phases:
           path: phase-02-concurrent-resource-namespacing/001-add-unique-naming-helper.md
           done: false
           tier: sonnet-med
+          digest: Added unique_instance_name(), a helper that derives a per-run-unique sandbox instance name (<label>-$$-<counter>) satisfying both validate_sandbox_name()'s character-class rule and do_create()'s 40-char limit (truncating only the label, never the uniqueness suffix), rejecting an invalid label loudly rather than rewriting it. While implementing, discovered that Requirement 1's literal description of the counter mechanism (a global variable incremented on each call) doesn't actually work once combined with the function's own echo/command-substitution calling convention — command substitution always forks a subshell, so a plain variable's increment never survives back to the caller. Verified empirically before it would have silently broken the exact per-run-uniqueness property the task exists to build, then fixed it within the same file already being created by backing the counter with a tiny per-PID state file, reset once at source time. All manual validation checks passed; make lint clean; make test.unit has 7 pre-existing failures confirmed unrelated via git stash comparison.
           git:
             branch: phase-02-task-01-add-unique-naming-helper
             commit:
