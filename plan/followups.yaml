@@ -714,3 +714,12 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'CRITICAL: test/spec_helper.sh''s spec_helper_configure() exports __SOURCED__=1 globally, leaking into every child-process ./bin/ai-sandbox.sh invocation a spec''s hooks/examples shell out to, causing the real CLI to hit its own __SOURCED__ guard (bin/ai-sandbox.sh) and short-circuit instead of executing — so every instances create/delete/user-exec call from inside a spec hook fails. Reproduced on the unmodified named_instance_enter_spec.sh, outside this task''s scope. This is a small, dedicated, plan-level infrastructure fix (one .shellspec line, plus scoping the __SOURCED__ export so it doesn''t leak into subprocess CLI calls) that should land before any phase-3 task''s live validation can pass as literally specified.'
+    - title: 'Cross-cutting environmental gap: .shellspec c'
+      id: qtsh
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Cross-cutting environmental gap: .shellspec carries no --require spec_helper, so test/spec_helper.sh (and thus unique_instance_name()) is not auto-loaded into any integration spec. This affects every other phase-3 spec-rollout task the first time any of them calls unique_instance_name(). Resolved locally in these three files via Include; each parallel sibling task independently needs the same fix (or a central --require spec_helper addition). NOTE: manager is already aware — a dedicated fix task for this exact .shellspec gap (plus a related __SOURCED__-leak bug) was dispatched in parallel after phase-3 task 5 surfaced it independently; once that central fix lands, these per-file Include workarounds become redundant (though harmless) and could be cleaned up.'
