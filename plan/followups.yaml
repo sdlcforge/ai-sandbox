@@ -750,3 +750,12 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Per Requirement 3 (document the accepted limitation): two concurrent make test.integration runs will serialize (bounded ~180s wait) on these two files specifically — an accepted, intentional trade-off, not a regression, and not a complete instance of success criterion (b) for these two files. Visible for task 6''s full-suite live-run assessment.'
+    - title: Blocking infrastructure gap (independently co
+      id: Ssp0
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Blocking infrastructure gap (independently confirmed by multiple sibling tasks): .shellspec never sets --helperdir test, so test/spec_helper.sh — and therefore unique_instance_name and the pre-existing container_exec helper — is never actually reachable by any spec at runtime. Worked around in-scope via per-file Include statements. NOTE: manager already has a dedicated fix task in flight for this exact gap plus a related __SOURCED__-leak bug.'
