@@ -44,68 +44,75 @@ Describe '--allow-egress' integration
   # web_search_spec.sh / network_allow_spec.sh use -- neither on the default
   # allow-list nor ever passed via --allow-egress in this spec.
   blocked_host='example.org'
-  # docker-compose.yaml's `container_name: ai-sandbox-${SANDBOX_NAME}`;
-  # every Describe block below starts the default (unnamed) instance, so
-  # SANDBOX_NAME is always empty here. Used by the rule-inspection helper
-  # below to join this container's network namespace from a throwaway
-  # diagnostic container.
-  sandbox_container_name='ai-sandbox-'
 
   Describe 'IP+port form (--allow-egress <ip>:443)'
-    start_with_ip_egress() {
-      ./bin/ai-sandbox.sh start --allow-egress "${test_ip}:443" \
-        --quiet 2> ./.ai-sandbox.allow-egress-ip.startup.log || {
-        cat ./.ai-sandbox.allow-egress-ip.startup.log 1>&2
-        echo "Container (with --allow-egress ${test_ip}:443) failed to become ready" 1>&2
+    # Per-run-unique instance name (test/integration/support/unique-instance-
+    # name.sh), not the shared default (unnamed) instance -- avoids two
+    # concurrent `make test.integration` runs stepping on the same
+    # container/compose-project.
+    instance_name="$(unique_instance_name allow-egress-ip)"
+
+    create_with_ip_egress() {
+      ./bin/ai-sandbox.sh instances create "${instance_name}" --allow-egress "${test_ip}:443" \
+        --quiet 2> "./.ai-sandbox.${instance_name}.log" || {
+        cat "./.ai-sandbox.${instance_name}.log" 1>&2
+        echo "Instance '${instance_name}' (with --allow-egress ${test_ip}:443) failed to become ready" 1>&2
         return 1
       }
       return 0
     }
-    stop_with_ip_egress() {
-      ./bin/ai-sandbox.sh stop --allow-egress "${test_ip}:443" --quiet 2>/dev/null || true
+    delete_with_ip_egress() {
+      ./bin/ai-sandbox.sh "${instance_name}" delete --quiet 2>/dev/null || true
     }
 
-    BeforeAll 'start_with_ip_egress'
-    AfterAll 'stop_with_ip_egress'
+    BeforeAll 'create_with_ip_egress'
+    AfterAll 'delete_with_ip_egress'
 
     It 'reaches the allow-egress IP on the allow-egress port'
       Skip if 'network probe opted out via AI_SANDBOX_SKIP_EGRESS_NET' [ -n "${AI_SANDBOX_SKIP_EGRESS_NET:-}" ]
-      When call ./bin/ai-sandbox.sh --quiet user-exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://${test_ip}"
+      When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://${test_ip}"
       The status should be success
       The output should match pattern '*[1-5][0-9][0-9]*'
     End
 
     It 'still blocks a different port on the same allow-egress IP (port-scoped, not a whole-IP allow-list)'
-      When call ./bin/ai-sandbox.sh --quiet user-exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' http://${test_ip}"
+      When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' http://${test_ip}"
       The status should not be success
     End
 
     It 'still blocks a host that is neither default-allowed nor passed via --allow-egress'
-      When call ./bin/ai-sandbox.sh --quiet user-exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://${blocked_host}"
+      When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://${blocked_host}"
       The status should not be success
     End
   End
 
   Describe 'name+port form (--allow-egress <hostname>:443)'
-    start_with_name_egress() {
-      ./bin/ai-sandbox.sh start --allow-egress "${test_hostname}:443" \
-        --quiet 2> ./.ai-sandbox.allow-egress-name.startup.log || {
-        cat ./.ai-sandbox.allow-egress-name.startup.log 1>&2
-        echo "Container (with --allow-egress ${test_hostname}:443) failed to become ready" 1>&2
+    # Per-run-unique instance name -- see the sibling Describe block above.
+    instance_name="$(unique_instance_name allow-egress-name)"
+    # docker-compose.yaml's `container_name: ai-sandbox-${SANDBOX_NAME}`;
+    # used by the rule-inspection helper below to join this container's
+    # network namespace from a throwaway diagnostic container.
+    sandbox_container_name="ai-sandbox-${instance_name}"
+
+    create_with_name_egress() {
+      ./bin/ai-sandbox.sh instances create "${instance_name}" --allow-egress "${test_hostname}:443" \
+        --quiet 2> "./.ai-sandbox.${instance_name}.log" || {
+        cat "./.ai-sandbox.${instance_name}.log" 1>&2
+        echo "Instance '${instance_name}' (with --allow-egress ${test_hostname}:443) failed to become ready" 1>&2
         return 1
       }
       return 0
     }
-    stop_with_name_egress() {
-      ./bin/ai-sandbox.sh stop --allow-egress "${test_hostname}:443" --quiet 2>/dev/null || true
+    delete_with_name_egress() {
+      ./bin/ai-sandbox.sh "${instance_name}" delete --quiet 2>/dev/null || true
     }
 
-    BeforeAll 'start_with_name_egress'
-    AfterAll 'stop_with_name_egress'
+    BeforeAll 'create_with_name_egress'
+    AfterAll 'delete_with_name_egress'
 
     It 'reaches the allow-egress hostname on the allow-egress port'
       Skip if 'network probe opted out via AI_SANDBOX_SKIP_EGRESS_NET' [ -n "${AI_SANDBOX_SKIP_EGRESS_NET:-}" ]
-      When call ./bin/ai-sandbox.sh --quiet user-exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://${test_hostname}"
+      When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://${test_hostname}"
       The status should be success
       The output should match pattern '*[1-5][0-9][0-9]*'
     End
@@ -135,7 +142,7 @@ Describe '--allow-egress' integration
       Skip if 'network probe opted out via AI_SANDBOX_SKIP_EGRESS_NET' [ -n "${AI_SANDBOX_SKIP_EGRESS_NET:-}" ]
       allow_egress_rule_targets_resolved_ip() {
         local resolved rules ip img
-        resolved="$(./bin/ai-sandbox.sh --quiet user-exec zsh -c "getent ahostsv4 ${test_hostname}" 2>/dev/null \
+        resolved="$(./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec zsh -c "getent ahostsv4 ${test_hostname}" 2>/dev/null \
           | grep -oE '^[0-9]{1,3}(\.[0-9]{1,3}){3}' | sort -u)"
         [ -n "${resolved}" ] || return 1
         img="$(docker inspect -f '{{.Image}}' "${sandbox_container_name}" 2>/dev/null)"
@@ -162,33 +169,36 @@ Describe '--allow-egress' integration
   End
 
   Describe 'multiple --allow-egress flags accumulate'
-    start_with_multiple_egress() {
-      ./bin/ai-sandbox.sh start --allow-egress "${test_ip}:443" --allow-egress "${test_hostname}:443" \
-        --quiet 2> ./.ai-sandbox.allow-egress-multi.startup.log || {
-        cat ./.ai-sandbox.allow-egress-multi.startup.log 1>&2
-        echo "Container (with two --allow-egress flags) failed to become ready" 1>&2
+    # Per-run-unique instance name -- see the "IP+port form" Describe block
+    # above.
+    instance_name="$(unique_instance_name allow-egress-multi)"
+
+    create_with_multiple_egress() {
+      ./bin/ai-sandbox.sh instances create "${instance_name}" --allow-egress "${test_ip}:443" --allow-egress "${test_hostname}:443" \
+        --quiet 2> "./.ai-sandbox.${instance_name}.log" || {
+        cat "./.ai-sandbox.${instance_name}.log" 1>&2
+        echo "Instance '${instance_name}' (with two --allow-egress flags) failed to become ready" 1>&2
         return 1
       }
       return 0
     }
-    stop_with_multiple_egress() {
-      ./bin/ai-sandbox.sh stop --allow-egress "${test_ip}:443" --allow-egress "${test_hostname}:443" \
-        --quiet 2>/dev/null || true
+    delete_with_multiple_egress() {
+      ./bin/ai-sandbox.sh "${instance_name}" delete --quiet 2>/dev/null || true
     }
 
-    BeforeAll 'start_with_multiple_egress'
-    AfterAll 'stop_with_multiple_egress'
+    BeforeAll 'create_with_multiple_egress'
+    AfterAll 'delete_with_multiple_egress'
 
     It 'reaches the first --allow-egress entry'
       Skip if 'network probe opted out via AI_SANDBOX_SKIP_EGRESS_NET' [ -n "${AI_SANDBOX_SKIP_EGRESS_NET:-}" ]
-      When call ./bin/ai-sandbox.sh --quiet user-exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://${test_ip}"
+      When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://${test_ip}"
       The status should be success
       The output should match pattern '*[1-5][0-9][0-9]*'
     End
 
     It 'reaches the second --allow-egress entry'
       Skip if 'network probe opted out via AI_SANDBOX_SKIP_EGRESS_NET' [ -n "${AI_SANDBOX_SKIP_EGRESS_NET:-}" ]
-      When call ./bin/ai-sandbox.sh --quiet user-exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://${test_hostname}"
+      When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://${test_hostname}"
       The status should be success
       The output should match pattern '*[1-5][0-9][0-9]*'
     End

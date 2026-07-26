@@ -24,6 +24,11 @@ Describe 'network.allow / marketplace-derived firewall rules' integration
     # user/invocation.
     na_test_dir="$(mktemp -d)"
     na_profile="na-integration-test"
+    # Per-run-unique instance name (test/integration/support/unique-instance-
+    # name.sh), not the shared default (unnamed) instance -- avoids two
+    # concurrent `make test.integration` runs stepping on the same
+    # container/compose-project.
+    instance_name="$(unique_instance_name network-allow-profile)"
 
     setup_profile() {
       export XDG_CONFIG_HOME="${na_test_dir}"
@@ -37,31 +42,30 @@ network:
     - example.com
 EOF
     }
-    start_na_container() {
-      ./bin/ai-sandbox.sh start --profile base --profile mirror --profile "${na_profile}" \
-        --quiet 2> ./.ai-sandbox.na.startup.log || {
-        cat ./.ai-sandbox.na.startup.log 1>&2
-        echo "Container (with --profile ${na_profile}) failed to become ready" 1>&2
+    create_na_instance() {
+      ./bin/ai-sandbox.sh instances create "${instance_name}" --profile base --profile mirror --profile "${na_profile}" \
+        --quiet 2> "./.ai-sandbox.${instance_name}.log" || {
+        cat "./.ai-sandbox.${instance_name}.log" 1>&2
+        echo "Instance '${instance_name}' (with --profile ${na_profile}) failed to become ready" 1>&2
         return 1
       }
       return 0
     }
-    stop_na_container() {
-      ./bin/ai-sandbox.sh stop --profile base --profile mirror --profile "${na_profile}" \
-        --quiet 2>/dev/null || true
+    delete_na_instance() {
+      ./bin/ai-sandbox.sh "${instance_name}" delete --quiet 2>/dev/null || true
     }
     cleanup_na_profile() {
       rm -rf "${na_test_dir}"
     }
 
     BeforeAll 'setup_profile'
-    BeforeAll 'start_na_container'
-    AfterAll 'stop_na_container'
+    BeforeAll 'create_na_instance'
+    AfterAll 'delete_na_instance'
     AfterAll 'cleanup_na_profile'
 
     It 'reaches a network.allow-listed host on port 443'
       Skip if 'network probe opted out via AI_SANDBOX_SKIP_EGRESS_NET' [ -n "${AI_SANDBOX_SKIP_EGRESS_NET:-}" ]
-      When call ./bin/ai-sandbox.sh user-exec --profile base --profile mirror --profile "${na_profile}" \
+      When call ./bin/ai-sandbox.sh "${instance_name}" user-exec --profile base --profile mirror --profile "${na_profile}" \
         --quiet zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://example.com"
       The output should include '200'
       The status should be success
@@ -69,7 +73,7 @@ EOF
 
     It 'still blocks a host that is not in network.allow'
       Skip if 'network probe opted out via AI_SANDBOX_SKIP_EGRESS_NET' [ -n "${AI_SANDBOX_SKIP_EGRESS_NET:-}" ]
-      When call ./bin/ai-sandbox.sh user-exec --profile base --profile mirror --profile "${na_profile}" \
+      When call ./bin/ai-sandbox.sh "${instance_name}" user-exec --profile base --profile mirror --profile "${na_profile}" \
         --quiet zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://example.org"
       The status should not be success
     End
@@ -83,26 +87,29 @@ EOF
     # section treats reachability, not registration success, as the bar for
     # this test.
     mp_ref='https://example.net/plugin-marketplace.json'
+    # Per-run-unique instance name -- see the "profile network.allow"
+    # Describe block above.
+    instance_name="$(unique_instance_name network-allow-marketplace)"
 
-    start_mp_container() {
-      ./bin/ai-sandbox.sh start --add-marketplace "${mp_ref}" \
-        --quiet 2> ./.ai-sandbox.mp.startup.log || {
-        cat ./.ai-sandbox.mp.startup.log 1>&2
-        echo "Container (with --add-marketplace ${mp_ref}) failed to become ready" 1>&2
+    create_mp_instance() {
+      ./bin/ai-sandbox.sh instances create "${instance_name}" --add-marketplace "${mp_ref}" \
+        --quiet 2> "./.ai-sandbox.${instance_name}.log" || {
+        cat "./.ai-sandbox.${instance_name}.log" 1>&2
+        echo "Instance '${instance_name}' (with --add-marketplace ${mp_ref}) failed to become ready" 1>&2
         return 1
       }
       return 0
     }
-    stop_mp_container() {
-      ./bin/ai-sandbox.sh stop --add-marketplace "${mp_ref}" --quiet 2>/dev/null || true
+    delete_mp_instance() {
+      ./bin/ai-sandbox.sh "${instance_name}" delete --quiet 2>/dev/null || true
     }
 
-    BeforeAll 'start_mp_container'
-    AfterAll 'stop_mp_container'
+    BeforeAll 'create_mp_instance'
+    AfterAll 'delete_mp_instance'
 
     It 'reaches the --add-marketplace host on port 443'
       Skip if 'network probe opted out via AI_SANDBOX_SKIP_EGRESS_NET' [ -n "${AI_SANDBOX_SKIP_EGRESS_NET:-}" ]
-      When call ./bin/ai-sandbox.sh user-exec --add-marketplace "${mp_ref}" \
+      When call ./bin/ai-sandbox.sh "${instance_name}" user-exec --add-marketplace "${mp_ref}" \
         --quiet zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://example.net"
       The output should include '200'
       The status should be success
@@ -110,7 +117,7 @@ EOF
 
     It 'still blocks a host that is neither default-allowed nor the marketplace host'
       Skip if 'network probe opted out via AI_SANDBOX_SKIP_EGRESS_NET' [ -n "${AI_SANDBOX_SKIP_EGRESS_NET:-}" ]
-      When call ./bin/ai-sandbox.sh user-exec --add-marketplace "${mp_ref}" \
+      When call ./bin/ai-sandbox.sh "${instance_name}" user-exec --add-marketplace "${mp_ref}" \
         --quiet zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://example.org"
       The status should not be success
     End
