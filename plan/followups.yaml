@@ -786,3 +786,12 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: make qa cannot serve as a single pass/fail gate today since make halts at the first failing prerequisite before reaching lint/test.unit (Makefile fragments are generated, not in this task's scope to change) — worth tracking so future phase-closeout validation tasks know to verify make lint and make test.unit as separate invocations instead of relying on make qa's exit code alone.
+    - title: Stale .shellspec-gap comments across 10 specs
+      id: 1ej4
+      date: "2026-07-26"
+      tags:
+        - plan/phase:phase-03-spec-rollout-and-followup-closure
+        - type:documentation
+        - priority:unspecified
+        - effort:unspecified
+      text: '[phase-review, phase-03-spec-rollout-and-followup-closure, correctness-006] Ten integration spec files (add_host_spec.sh, allow_egress_spec.sh, host_access_spec.sh, lan_access_spec.sh, network_allow_spec.sh, container_spec.sh, docker_proxy_spec.sh, multi_capability_spec.sh, web_search_spec.sh, container_boot_spec.sh, lifecycle_spec.sh) carry an explicit `Include "$PWD/test/spec_helper.sh"` (or the unique-instance-name.sh equivalent) accompanied by a comment asserting .shellspec never auto-loads spec_helper.sh via --require/--helperdir. This same phase''s diff actually fixed .shellspec to add --helperdir test and --require spec_helper, so the comments now misdescribe the current, final state — the explicit Include calls are harmless (idempotent re-sourcing) but the comments could mislead a future reader into thinking the gap is still open. Recommend either removing the now-redundant Include lines, or updating the comments across all ten files to note .shellspec has since been fixed and the Include is now belt-and-suspenders.'
