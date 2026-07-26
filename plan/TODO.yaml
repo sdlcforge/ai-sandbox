@@ -69,7 +69,7 @@ phases:
           slug: fix-staged-home-mirror-mode-validation
           title: Fix Staged Home Mirror Mode Validation
           path: phase-01-test-isolation-foundation/006-fix-staged-home-mirror-mode-validation.md
-          done: false
+          done: true
           tier: sonnet-high
           digest: 'Fixed the critical defect the phase-1 correctness review found: staged_home_named_instance_boot_spec.sh passed --clean to instances create, which src/index.sh unconditionally resolves to EFFECTIVE_MODE=static regardless of any --mode flag, so the spec never actually mounted ~/.claude and its boot-completion-only assertions couldn''t detect that. Removed --clean and added a genuine positive mount assertion: a PID-suffixed marker file written into the staged-HOME fixture''s .claude/ directory on the host before boot, read back via user-exec inside the running container after boot, asserting exact content round-trip. Re-ran the fixed spec live from inside this session under the same named-instance safety precautions task 004 established — 3 examples, 0 failures, now actually exercising mirror mode. Re-confirmed image-cache isolation held for the re-run. Corrected task 004''s Status section with a clearly-marked correction bullet, leaving the rest of that document as historical record. make lint clean; make test.unit shows only the same 7 pre-existing, documented, unrelated failures.'
           git:
