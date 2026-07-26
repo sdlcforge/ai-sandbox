@@ -642,3 +642,12 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: '[phase-review re-review, phase-01-test-isolation-foundation, arch-review-004 — suggestion] docs/architecture.md''s "Per-variant image tagging" section (~lines 104-118) still frames image tagging around --no-chromium/--no-docker build flags ("Each combination of build-affecting flags... produces a distinct image tagged ai-sandbox:<variant>"), but those flags were removed project-wide in favor of the profiles system (src/options.sh now hard-errors on them, redirecting to --profile). This staleness predates phase-01''s diff_base — task 001''s edit to this section only renamed a function-pointer reference (utils.sh:variant_key -> utils.sh:profile_image_suffix, now accurate) and added the new home-hash paragraph, both correct, without addressing the surrounding paragraph''s stale flag-based premise. The doc''s own later "Image tagging by composition hash" section (~line 990+) correctly describes the current profile-hash-based mechanism, making this earlier section a redundant, partially-stale duplicate. Worth a small follow-up task to fold "Per-variant image tagging" into "Image tagging by composition hash" or rewrite it to describe the current profile-composition mechanism, removing the flag-based framing entirely.'
+    - title: Requirement 1's parenthetical (a global varia
+      id: YrpG
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:concurrent-resource-namespacing
+        - priority:unspecified
+        - effort:unspecified
+      text: Requirement 1's parenthetical (a global variable incremented on each call) is not literally achievable given the function's own echo/command-substitution calling convention — implemented as a functionally equivalent file-backed counter instead, with the discrepancy and rationale recorded in the doc comment and the task doc's Status section. Flagging in case phase 3's rollout tasks or a reviewer expected the literal in-process-variable mechanism.
