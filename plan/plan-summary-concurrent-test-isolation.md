@@ -365,3 +365,37 @@ error-swallowing bug this followup describes, but `1C2m`'s entry in
 `plan/followups.yaml` is tagged to an older, unrelated plan
 (`fix-orphaned-sidecar-teardown`) and was not removed as part of this fix —
 a small housekeeping gap for whoever next tidies `followups.yaml`.
+
+## Final Task State
+
+# TODO
+
+## Purpose and scope
+
+Tracking document for the active plan.
+
+## Tasks
+
+### Phase 01 — Test Isolation Foundation
+
+- [x] [001-key-image-tag-to-mirrored-home.md](./phase-01-test-isolation-foundation/001-key-image-tag-to-mirrored-home.md) — tier `sonnet-med` · branch `phase-01-task-01-key-image-tag-to-mirrored-home` · commit `f0869ae` · merge `8fa9362f747329871b94eff8fc3e9d881f062a2a`
+- [x] [002-build-home-staging-fixture.md](./phase-01-test-isolation-foundation/002-build-home-staging-fixture.md) — tier `sonnet-high` · branch `phase-01-task-02-build-home-staging-fixture` · commit `91fc827` · merge `072af49219e2de44697ce19e11169bee3ff25ca2`
+- [x] [003-make-test-check-mount-aware.md](./phase-01-test-isolation-foundation/003-make-test-check-mount-aware.md) — tier `sonnet-high` · branch `phase-01-task-03-make-test-check-mount-aware` · commit `ea8749d` · merge `bd463bb0dbefedcd8c85ad7a288ecf21627b8e42`
+- [x] [004-validate-staged-home-test-run.md](./phase-01-test-isolation-foundation/004-validate-staged-home-test-run.md) — tier `sonnet-high` · branch `phase-01-task-04-validate-staged-home-test-run` · commit `18b3bb5` · merge `8b013280131582459b4a30a19d29cbba7a456c53`
+- [x] [005-harden-mount-aware-home-comparison.md](./phase-01-test-isolation-foundation/005-harden-mount-aware-home-comparison.md) — tier `sonnet-med` · branch `phase-01-task-05-harden-mount-aware-home-compar` · commit `2e8ccca` · merge `…`
+- [x] [006-fix-staged-home-mirror-mode-validation.md](./phase-01-test-isolation-foundation/006-fix-staged-home-mirror-mode-validation.md) — tier `sonnet-high` · branch `phase-01-task-06-fix-staged-home-mirror-mode-va` · commit `d886098` · merge `…`
+
+### Phase 02 — Concurrent Resource Namespacing
+
+- [x] [001-add-unique-naming-helper.md](./phase-02-concurrent-resource-namespacing/001-add-unique-naming-helper.md) — tier `sonnet-med` · branch `phase-02-task-01-add-unique-naming-helper` · commit `aa74e18` · merge `aa4f05db497bfcb92f65654e70934fe98d853598`
+- [x] [002-scope-docker-proxy-sidecar-name.md](./phase-02-concurrent-resource-namespacing/002-scope-docker-proxy-sidecar-name.md) — tier `sonnet-med` · branch `phase-02-task-02-scope-docker-proxy-sidecar-nam` · commit `c9c64fc` · merge `24b871c2d0efac19e254c6c45ea6d94a164e0408`
+- [x] [003-fix-do-create-error-swallowing.md](./phase-02-concurrent-resource-namespacing/003-fix-do-create-error-swallowing.md) — tier `sonnet-med` · branch `phase-02-task-03-fix-do-create-error-swallowing` · commit `ba36956` · merge `2ab498f0cb9995eac58af279f133034cc39d65c0`
+
+### Phase 03 — Spec Rollout and Followup Closure
+
+- [x] [001-convert-container-spec-and-fix-volume-drift-assertions.md](./phase-03-spec-rollout-and-followup-closure/001-convert-container-spec-and-fix-volume-drift-assertions.md) — tier `sonnet-high` · branch `phase-03-task-01-convert-container-spec-fix-vol` · commit `ab26876` · merge `b2e9a72c74a5df8bb31d810b17b97c29e1688f76`
+- [x] [002-roll-out-naming-to-network-and-egress-specs.md](./phase-03-spec-rollout-and-followup-closure/002-roll-out-naming-to-network-and-egress-specs.md) — tier `sonnet-med` · branch `phase-03-task-02-roll-out-naming-to-network-and` · commit `a44531e` · merge `cfff221161b0993d4dbb6ffa7c837ba23b0431f7`
+- [x] [003-roll-out-naming-to-capability-and-proxy-specs.md](./phase-03-spec-rollout-and-followup-closure/003-roll-out-naming-to-capability-and-proxy-specs.md) — tier `sonnet-med` · branch `phase-03-task-03-roll-out-naming-to-capability` · commit `a862bcb` · merge `6cd84ff9cce77a21db648caaefbf98e334ed3a4e`
+- [x] [004-serialize-anonymous-instance-lifecycle-specs.md](./phase-03-spec-rollout-and-followup-closure/004-serialize-anonymous-instance-lifecycle-specs.md) — tier `sonnet-med` · branch `phase-03-task-04-serialize-anonymous-instance-l` · commit `6180336` · merge `16d5dc2c426495ee092124eaaf19a0d17f112c37`
+- [x] [005-migrate-already-named-specs-to-per-run-unique-convention.md](./phase-03-spec-rollout-and-followup-closure/005-migrate-already-named-specs-to-per-run-unique-convention.md) — tier `sonnet-med` · branch `phase-03-task-05-migrate-already-named-specs-to` · commit `2abe6f9` · merge `93596a0df9be55cb63a3ad63ad68ef79ac8de059`
+- [x] [006-run-full-integration-suite-live-and-retire-followups.md](./phase-03-spec-rollout-and-followup-closure/006-run-full-integration-suite-live-and-retire-followups.md) — tier `sonnet-high` · branch `phase-03-task-06-run-full-integration-suite-liv` · commit `ad65899` · merge `4e203a77ed87e845f23e5b35609d514df75952ce`
