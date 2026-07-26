@@ -39,7 +39,8 @@ phases:
           tier: sonnet-high
           git:
             branch: phase-01-task-03-make-test-check-mount-aware
-            commit: []
+            commit:
+                - ea8749d
             merge: null
         - number: 4
           slug: validate-staged-home-test-run
