@@ -660,3 +660,12 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: Pre-existing, unrelated make test.unit failures (7, around profile-restore teardown warnings, dropped-profile sidecar proxy-compose-file inclusion, fix-ssh clean-slate credential preservation) confirmed present on the unmodified baseline via git stash. Out of this task's scope.
+    - title: The 7 pre-existing make test.unit failures (u
+      id: Z3rk
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:concurrent-resource-namespacing
+        - priority:unspecified
+        - effort:unspecified
+      text: 'The 7 pre-existing make test.unit failures (unrelated command-dispatch Describe blocks: teardown/dropped-profile/fix-ssh regressions) mean make test.unit does not exit 0 in this environment, even though this task''s own diff introduces no new failures. Already independently flagged multiple times elsewhere in plan/followups.yaml.'
