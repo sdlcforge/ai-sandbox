@@ -117,7 +117,7 @@ phases:
             branch: phase-02-task-03-fix-do-create-error-swallowing
             commit:
                 - ba36956
-            merge: null
+            merge: 2ab498f0cb9995eac58af279f133034cc39d65c0
     - number: 3
       slug: spec-rollout-and-followup-closure
       title: Spec Rollout and Followup Closure
