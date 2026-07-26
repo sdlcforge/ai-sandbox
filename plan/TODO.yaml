@@ -55,6 +55,16 @@ phases:
             commit:
                 - 18b3bb5
             merge: 8b013280131582459b4a30a19d29cbba7a456c53
+        - number: 5
+          slug: harden-mount-aware-home-comparison
+          title: Harden Mount Aware Home Comparison
+          path: phase-01-test-isolation-foundation/005-harden-mount-aware-home-comparison.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 2
       slug: concurrent-resource-namespacing
       title: Concurrent Resource Namespacing
