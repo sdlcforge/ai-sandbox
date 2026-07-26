@@ -166,14 +166,55 @@ architectural_impact: false
 
 ## Status
 
-**Outcome: validation failed** (implementation complete; 19 of 20 examples
-across the four converted files now pass live, including a full,
-unmodified-invocation run of the literal `## Validation` shellspec command.
-One pre-existing, out-of-scope fixture gap remains — see "Retry (after
-infra fix landed)" below). 2026-07-26 (originally reported 2026-07-25; retry
-after the plan branch's infra fix landed).
+**Outcome: succeeded — 20/20 examples pass.** Implementation complete;
+final live run of the task doc's literal `## Validation` shellspec command,
+unmodified, against the staged-HOME fixture: **20 examples, 0 failures**
+(one non-failing ShellSpec informational warning, pre-existing and
+unrelated to this task — see below), confirmed reproducible across two
+consecutive runs. 2026-07-26 (originally reported 2026-07-25; retried twice
+after the plan branch's infra fix landed and again after closing the
+remaining stage-home fixture gap).
 
-### Retry (after infra fix landed)
+### Final fix: stage-home.sh fixture content (closes the last gap)
+
+The one remaining failure from the first retry (`static_playground_spec.sh`'s
+"read-through with no upfront copy") is now closed. Per the coordinator's
+guidance, extended `test/integration/support/stage-home.sh` (phase 1's
+already-merged fixture helper, no other in-flight task touching it) to
+populate `${STAGED_HOME}/playground/ai-sandbox/README.md` with a minimal,
+static, purpose-built stub — mirroring the same philosophy already used for
+the file's `.claude.json` stub (create-if-missing, deterministic, clearly
+synthetic, never the real host content). Confirmed the exact path/content
+contract from the spec itself before touching the fixture:
+`static_playground_spec.sh`'s assertion computes `expected` by `cat`-ing
+`$HOME/playground/ai-sandbox/README.md` on the *host* side (shellspec's own
+process, `$HOME` = the staged fixture under `make test.integration`), then
+compares it against the *container's* read of that exact same path through
+the playground-overlay read-through. Because both sides resolve to the same
+underlying file, the fix only needed *some* deterministic non-empty content
+at that path — not a copy of the real project README — to genuinely
+exercise the read-through behavior (not a vacuous empty-string comparison).
+`mkdir -p "${STAGED_HOME}/playground"` was widened to
+`mkdir -p "${STAGED_HOME}/playground/ai-sandbox"`, and a `[ ! -f ... ]`
+guarded `cat >... <<'FIXTURE_README'` heredoc stages the stub, alongside a
+new bullet in the file's existing "What's staged and why" header comment.
+`shellcheck` passes; this is a narrowly-scoped content addition, not a
+structural change to `stage-home.sh`'s design.
+
+Re-ran the full literal validation command twice after this fix: **20
+examples, 0 failures** both times. Cleaned up all test-created docker
+containers/volumes/networks (including the `firewall-handshake` named
+volumes `delete` does not itself remove) after each run; confirmed via
+`docker ps -a`/`docker volume ls`/`docker network ls` that none remained.
+
+The one informational item that remains (not a failure — see item 3 below,
+unchanged from the prior retry) is `flow_tools_provision_spec.sh`'s
+idempotent-re-run example producing a benign ShellSpec "WARNED" (unasserted
+stdout, pre-existing test-authoring characteristic, does not count toward
+the failure total, unrelated to naming or either fixed gap) — left
+untouched, matching the earlier retry's assessment.
+
+### Original retry (after infra-bug fix landed, before the stage-home fix)
 
 The two infrastructure bugs originally diagnosed below (`.shellspec` missing
 `--require spec_helper`/`--helperdir test`, and `test/spec_helper.sh`'s
@@ -225,15 +266,16 @@ since the loading bug blocked it entirely):
    overlay being stacked. Re-ran after the fix: this example now passes
    reliably (confirmed across two additional full runs).
 2. **`static_playground_spec.sh`'s "read-through with no upfront copy"
-   fails: `cat "$HOME/playground/ai-sandbox/README.md"` (host-side,
-   `$HOME` = the staged-HOME fixture) reports "No such file or directory".**
-   This is **not** related to instance naming or the two now-fixed infra
-   bugs. Root cause: `test/integration/support/stage-home.sh` (phase 1,
-   task 002) deliberately populates the staged fixture's `playground/`
-   directory as empty — its own scope, per
+   failed at this point in the retry: `cat
+   "$HOME/playground/ai-sandbox/README.md"` (host-side, `$HOME` = the
+   staged-HOME fixture) reported "No such file or directory".** This was
+   **not** related to instance naming or the two now-fixed infra bugs. Root
+   cause: `test/integration/support/stage-home.sh` (phase 1, task 002)
+   deliberately populated the staged fixture's `playground/` directory as
+   empty — its own scope, per
    `plan/phase-01-test-isolation-foundation/002-build-home-staging-fixture.md`
-   Requirement 3 and `plan/notes/investigation-findings.md` finding 2,
-   is "exactly the fixture content the mount wiring needs" (a stub
+   Requirement 3 and `plan/notes/investigation-findings.md` finding 2, was
+   "exactly the fixture content the mount wiring needs" (a stub
    `.claude.json`, an empty `playground/` dir to avoid root-owned
    auto-create, `.claude/`, `.docker/` context metadata) — never a copy or
    symlink of the real repo checkout. This spec's own comment assumes
@@ -241,19 +283,17 @@ since the loading bug blocked it entirely):
    repo" — true when run against a live, unstaged `$HOME`, but not under
    the staged-HOME fixture `make test.integration` uses. Because the
    `.shellspec`/`__SOURCED__` bugs blocked every `unique_instance_name`-
-   dependent live run until just now, this appears to be the **first time
-   this specific example has ever actually executed against the staged
-   fixture** — a genuine, newly-surfaced gap between phase 1's fixture
-   scope and this pre-existing (not phase-3-authored) assertion, not a
-   regression from this task's changes. **Not self-fixed**: a proper fix
-   means either populating/bind-mounting the real checkout into
-   `stage-home.sh`'s fixture (a phase-1-owned fixture-content decision with
-   its own isolation/security tradeoffs) or changing this assertion's
-   semantics to not depend on the real checkout under a fixture (a policy
-   call, not an "obvious fix") — either path requires touching
-   `test/integration/support/stage-home.sh`, a file outside this task's
-   `## Purpose and scope`/diff, so this does not qualify for the same-diff
-   self-fix carve-out. Flagged for the manager.
+   dependent live run until this retry, this appears to have been the
+   **first time this specific example ever actually executed against the
+   staged fixture** — a genuine, newly-surfaced gap between phase 1's
+   fixture scope and this pre-existing (not phase-3-authored) assertion,
+   not a regression from this task's naming-migration changes. At this
+   point in the retry it was flagged for the manager rather than
+   self-fixed, since closing it meant touching `stage-home.sh`, a file
+   outside this task's original diff. **Since resolved** — see "Final fix:
+   stage-home.sh fixture content" above; the coordinator asked for it to be
+   closed as a narrowly-scoped extension of that already-merged, otherwise
+   untouched file, which is now done.
 3. **`flow_tools_provision_spec.sh`'s idempotent-re-run example produced a
    benign ShellSpec "WARNED" (not "FAILED")**: `wait_for_marker_lines`
    returned success with 2 "ran ..." lines exactly as expected, but the
@@ -270,14 +310,12 @@ named volumes `delete` does not itself remove); `docker ps -a`/
 `docker volume ls`/`docker network ls` confirmed clean of this task's
 resources before finishing.
 
-**Remaining gap:** item 2 above (`static_playground_spec.sh`'s
-"read-through with no upfront copy" example) is the sole reason this task's
-`## Validation` does not show a clean "every example passes." It is a
-pre-existing, out-of-scope fixture-content gap (`stage-home.sh`, phase 1),
-not a naming-migration defect — recommend the manager route it as a
-dedicated follow-up (either populate the staged fixture's `playground/`
-with the real checkout, or adjust this one assertion's data source) rather
-than blocking this task's naming-convention migration on it further.
+**Gap since closed:** item 2 above was, at this point in the retry, the
+sole reason this task's `## Validation` did not show a clean "every example
+passes." It has since been closed by extending `stage-home.sh` with a
+minimal fixture stub — see "Final fix: stage-home.sh fixture content"
+above and the final outcome at the top of this `## Status` section
+(20/20, 0 failures).
 
 ### Original report (before infra fix landed)
 

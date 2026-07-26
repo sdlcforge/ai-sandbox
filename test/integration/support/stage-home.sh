@@ -49,6 +49,21 @@
 #     ${HOST_HOME}/playground; the host-side directory must exist before
 #     `docker compose up` or Docker will auto-create it root-owned, causing
 #     permission friction for the non-root container user.
+#   - playground/ai-sandbox/README.md -- a minimal, static, purpose-built
+#     stub (same philosophy as the .claude.json stub above: not a real git
+#     checkout, not anything dynamic/host-dependent), added so
+#     test/integration/static_playground_spec.sh's "read-through with no
+#     upfront copy" example has something deterministic to compare. That
+#     example reads the exact same path
+#     ($HOME/playground/ai-sandbox/README.md) on both the host side (this
+#     staged HOME) and, through the container's playground-overlay
+#     read-through, the container side -- so any fixed, non-empty content
+#     genuinely exercises the read-through behavior; the specific text
+#     doesn't matter beyond being deterministic and clearly synthetic (not
+#     mistakable for the real project README). Create-if-missing, like
+#     .claude.json -- this is static fixture content a caller has no reason
+#     to customize per-run, so there's nothing to keep "in sync" the way the
+#     derived .docker/ context metadata below is.
 #   - .claude/ -- pre-created for the same auto-create/root-ownership
 #     reason: mirror mode (the default identity mode) bind-mounts
 #     ${HOST_HOME}/.claude (docker/docker-compose.mirror-claude.yaml).
@@ -89,11 +104,22 @@ set -euo pipefail
 _tmpdir="${TMPDIR:-/tmp}"
 STAGED_HOME="${_tmpdir%/}/ai-sandbox-test-home"
 
-mkdir -p "${STAGED_HOME}/playground"
+mkdir -p "${STAGED_HOME}/playground/ai-sandbox"
 mkdir -p "${STAGED_HOME}/.claude"
 
 if [ ! -f "${STAGED_HOME}/.claude.json" ]; then
   printf '{}' >"${STAGED_HOME}/.claude.json"
+fi
+
+if [ ! -f "${STAGED_HOME}/playground/ai-sandbox/README.md" ]; then
+  cat >"${STAGED_HOME}/playground/ai-sandbox/README.md" <<'FIXTURE_README'
+# ai-sandbox staged-HOME playground fixture
+
+Synthetic, static stub content -- not a copy of the real project README --
+staged here solely so static_playground_spec.sh's "read-through with no
+upfront copy" example has deterministic content to read through the
+playground overlay on both the host and container sides.
+FIXTURE_README
 fi
 
 _docker_ctx=""
