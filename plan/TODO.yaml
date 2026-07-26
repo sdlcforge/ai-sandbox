@@ -103,7 +103,7 @@ phases:
           done: false
           tier: sonnet-med
           git:
-            branch: null
+            branch: phase-02-task-02-scope-docker-proxy-sidecar-nam
             commit: []
             merge: null
         - number: 3
