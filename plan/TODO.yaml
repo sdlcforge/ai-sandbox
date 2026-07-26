@@ -149,7 +149,7 @@ phases:
           slug: roll-out-naming-to-capability-and-proxy-specs
           title: Roll Out Naming to Capability and Proxy Specs
           path: phase-03-spec-rollout-and-followup-closure/003-roll-out-naming-to-capability-and-proxy-specs.md
-          done: false
+          done: true
           tier: sonnet-med
           digest: 'Converted web_search_spec.sh, multi_capability_spec.sh, and docker_proxy_spec.sh from the shared, unnamed default sandbox instance to phase 2''s unique_instance_name() per-run-unique naming convention. docker_proxy_spec.sh''s sidecar teardown was updated from the stale ai-sandbox--docker-proxy literal to ai-sandbox-${instance_name}-docker-proxy, matching the five already-converted sibling files'' pattern — the last piece of followup DvGv''s closure. While implementing, discovered and worked around a real environmental gap: .shellspec has no project-wide --require spec_helper, so unique_instance_name() is never auto-loaded into any spec; fixed locally per file via an explicit Include, mirroring lan_access_spec.sh''s existing technique. All validation (shellcheck, live shellspec run, orphan-container check, grep checks) passed.'
           git:
