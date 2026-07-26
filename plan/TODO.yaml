@@ -30,7 +30,7 @@ phases:
             branch: phase-01-task-02-build-home-staging-fixture
             commit:
                 - 91fc827
-            merge: null
+            merge: 072af49219e2de44697ce19e11169bee3ff25ca2
         - number: 3
           slug: make-test-check-mount-aware
           title: Make Test Check Mount Aware
