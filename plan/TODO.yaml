@@ -5,6 +5,7 @@ phases:
     - number: 1
       slug: test-isolation-foundation
       title: Test Isolation Foundation
+      diff_base: 4363a2e3758fb7e2a84f12ca1a6ab73817879b11
       tasks:
         - number: 1
           slug: key-image-tag-to-mirrored-home
