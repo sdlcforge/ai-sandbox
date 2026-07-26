@@ -196,4 +196,4 @@ phases:
             branch: phase-03-task-06-run-full-integration-suite-liv
             commit:
                 - ad65899
-            merge: null
+            merge: 4e203a77ed87e845f23e5b35609d514df75952ce
