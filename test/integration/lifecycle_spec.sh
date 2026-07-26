@@ -39,8 +39,15 @@ Describe 'Docker lifecycle' integration
   # 'cleanup_stale_container()'s prior cleanup) still holds unchanged.
   BeforeAll 'acquire_anonymous_instance_lock'
   BeforeAll 'cleanup_containers'
-  AfterAll 'cleanup_containers'
+  # ShellSpec runs same-type hooks in reverse declaration order, so
+  # release_anonymous_instance_lock (declared first) actually executes AFTER
+  # cleanup_containers (declared second) -- this ordering is intentional and
+  # load-bearing: cleanup must fully complete before the anonymous-instance
+  # lock is released, or a second concurrent `make test.integration` run could
+  # acquire the lock and start mutating this container while cleanup is still
+  # in flight.
   AfterAll 'release_anonymous_instance_lock'
+  AfterAll 'cleanup_containers'
 
   Describe 'cleanup_stale_container()'
     # The anonymous/default instance's container is named "ai-sandbox-" (a

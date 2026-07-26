@@ -33,7 +33,7 @@ Describe 'Docker socket proxy (--profile docker)' integration
     return 0
   }
   stop_with_proxy() {
-    ./bin/ai-sandbox.sh "${instance_name}" stop --profile docker --quiet 2>/dev/null || true
+    ./bin/ai-sandbox.sh "${instance_name}" delete --quiet 2>/dev/null || true
     # Sidecar container name is scoped per compose project
     # (${COMPOSE_PROJECT}-docker-proxy, docker/docker-compose.proxy.yaml,
     # closing followup DvGv), and COMPOSE_PROJECT is "ai-sandbox-${instance_name}"

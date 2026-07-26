@@ -76,7 +76,7 @@ Describe 'multiple simultaneous network capabilities (--profile web-search --pro
       return 0
     }
     stop_with_both() {
-      ./bin/ai-sandbox.sh "${instance_name}" stop --profile web-search --profile host-access --quiet 2>/dev/null || true
+      ./bin/ai-sandbox.sh "${instance_name}" delete --quiet 2>/dev/null || true
     }
 
     BeforeAll 'start_with_both'
