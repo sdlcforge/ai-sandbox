@@ -133,7 +133,8 @@ phases:
           tier: sonnet-high
           git:
             branch: phase-03-task-01-convert-container-spec-fix-vol
-            commit: []
+            commit:
+                - ab26876
             merge: null
         - number: 2
           slug: roll-out-naming-to-network-and-egress-specs
