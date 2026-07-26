@@ -63,7 +63,8 @@ phases:
           tier: sonnet-med
           git:
             branch: phase-01-task-05-harden-mount-aware-home-compar
-            commit: []
+            commit:
+                - 2e8ccca
             merge: null
         - number: 6
           slug: fix-staged-home-mirror-mode-validation
