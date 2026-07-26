@@ -73,7 +73,8 @@ phases:
           tier: sonnet-high
           git:
             branch: phase-01-task-06-fix-staged-home-mirror-mode-va
-            commit: []
+            commit:
+                - d886098
             merge: null
     - number: 2
       slug: concurrent-resource-namespacing
