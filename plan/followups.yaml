@@ -795,3 +795,12 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Unexplained mid-session anomaly: during validation, .shellspec briefly picked up a modification (content-identical to the in-flight infra-fix task''s change) at the same moment this task''s own container_spec.sh edits were reverted, without either being made deliberately via this session''s edit tools. Recovered by reverting .shellspec and rewriting container_spec.sh from previously-validated content, then re-validating (shellcheck + live shellspec run both green afterward). Root cause not determined — likely a stray cd into a sibling worktree given multiple parallel worktrees were active; no corrective action needed since the final committed state was independently re-validated.'
+    - title: git stash is repo-wide across worktrees
+      id: d1Wp
+      date: "2026-07-25"
+      tags:
+        - plan/phase:phase-03-spec-rollout-and-followup-closure
+        - type:bug
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Discovered during phase-3 of concurrent-test-isolation: this repo uses many concurrent `git worktree`s sharing one `.git` directory, and `git stash` operates on a single repo-wide `refs/stash`, not per-worktree. An agent working in one worktree ran `git stash`/`git stash pop` around an edit to get a clean baseline; the pop applied a *different* concurrently-running agent''s uncommitted WIP (from an entirely different task''s worktree) into its own working tree instead of restoring its own edit, while its own edit reverted to HEAD content in the wrong worktree. Diagnosed via `git worktree list`/`git reflog --all`; both agents independently recovered and re-validated cleanly, so no data was permanently lost this time, but this is a real, silent-corruption hazard whenever multiple task agents run `git stash` concurrently across sibling worktrees of the same repo (as this plan''s execution flow routinely does). Worth documenting as a hard rule for future task-agent dispatches in this and similar Flow-managed repos: never use `git stash` inside a task worktree when sibling worktrees may be concurrently active — use direct file Read/Write-based content swaps, or a worktree-local mechanism (e.g. a scratch commit + reset), instead.'
