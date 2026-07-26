@@ -939,6 +939,36 @@ The `--test-check` mode is specifically designed as a gate for test harnesses
 (`make test.integration` calls it before running ShellSpec), so it stays
 silent and honors `AI_SANDBOX_SKIP_PLUGIN_CHECK` / `--force`.
 
+**Mount-aware `--test-check` (phase-01/003).** `--test-check`'s host-process
+conflict check (`gather_plugin_conflicts()`/`has_plugin_conflicts()`,
+`src/plugin-conflicts.sh`) exists to prevent a test run from mounting the
+live session's real, mutable `~/.claude`/`~/.claude-mem` state into a
+container while a host-side `claude`/plugin-worker process is also writing
+to it (see *Concurrency invariant* above). That hazard only exists when the
+invocation would actually mount the real home, so `do_status()` first asks
+`home_differs_from_canonical_system_home()` (`src/utils.sh`) whether this
+invocation's effective `$HOME` is demonstrably not the live session's real
+system home directory — compared against the OS's own canonical home
+record for the current user (`dscl` on macOS), not against `$HOME` itself,
+so the check can't be defeated by simply exporting a different `$HOME`
+while still mirroring the real profile through some other path. When the
+home is demonstrably different *and* `EFFECTIVE_MODE` resolves to `mirror`
+(the only mode that ever mounts host identity state — mirrors
+`check_host_plugin_conflicts()`'s own `start`/`enter`/`up` gate,
+`src/index.sh`, itself already scoped to mirror mode only), there is no
+possible collision with the live session's real state, so `--test-check`
+skips the host-process check and returns success unconditionally. A bare
+`detail --test-check` with no `$HOME` override, or genuine real-mirror-mode
+usage, still resolves to the live session's real home, so the existing,
+unconditional host-process check applies exactly as before — this is what
+lets `make test.integration` run against a staged, isolated `$HOME` (see
+`test/integration/support/stage-home.sh`) without a live host `claude`
+session blocking the test run, while a bare invocation against the real
+`$HOME` is still blocked exactly as before. On a non-macOS host (`dscl`
+unavailable), the comparison can't be made at all, so it fails soft to
+"not demonstrably different" and the existing unconditional check applies
+— same fail-soft precedent as `compute_lan_cidr()` (`src/utils.sh`).
+
 Since the full-config-restore work, both the default and `--json` modes also
 decode and surface the persisted `ai.sandbox.config` label (when present) as a
 fourth data source alongside container state, image list, and blocking-process

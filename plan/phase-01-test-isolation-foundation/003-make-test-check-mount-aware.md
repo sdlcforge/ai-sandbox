@@ -127,6 +127,57 @@ doc and this project's own shellcheck/style conventions (`CLAUDE.md`).
 - `src/utils.sh`'s `compute_lan_cidr()` — precedent for macOS-only host detection with an explicit non-macOS fallback.
 - `docs/architecture.md`'s "Concurrency invariant" and "Status as both human and machine interface" sections — the design precedent this change must stay consistent with.
 
+## Status
+
+**Outcome:** succeeded (2026-07-25)
+
+- Added `home_differs_from_canonical_system_home()` in `src/utils.sh`
+  (placed next to `compute_lan_cidr()`, following its macOS-only /
+  warn-and-fallback precedent). Compares `$HOME` against the OS's canonical
+  home directory for the current user via `dscl . -read
+  /Users/"$(id -un)" NFSHomeDirectory`; returns failure (1, "not
+  demonstrably different") on a non-macOS host or when the `dscl` lookup
+  itself fails/returns nothing, so callers fall back to the existing
+  unconditional behavior.
+- `do_status()`'s `STATUS_TEST_CHECK` branch (`src/status.sh`) now skips the
+  `has_plugin_conflicts` check and returns success when
+  `home_differs_from_canonical_system_home` reports true **and**
+  `EFFECTIVE_MODE` resolves to `mirror` (per the Assumptions section's
+  framing, confirmed correct — matches `check_host_plugin_conflicts()`'s own
+  `src/index.sh` call site, itself mirror-only). Otherwise (matching home,
+  non-mirror mode, or non-macOS fallback) the existing, unconditional block
+  runs unchanged — same call ordering, same `gather_plugin_conflicts()` call
+  above it.
+- `check_host_plugin_conflicts()` (`src/plugin-conflicts.sh`) and its call
+  site (`src/index.sh`) are untouched — confirmed via `grep -rn
+  "check_host_plugin_conflicts" src/*.sh` (exactly one call site,
+  `src/index.sh:305`) and `git diff src/plugin-conflicts.sh` (empty).
+- `docs/architecture.md`'s "Status as both human and machine interface"
+  section now documents the mount-aware `--test-check` behavior (new
+  "Mount-aware `--test-check` (phase-01/003)" paragraph).
+- Added `Describe 'home_differs_from_canonical_system_home()'` (4 cases:
+  same home, differing home, non-macOS fallback, `dscl` lookup failure) and
+  `Describe 'do_status() — STATUS_TEST_CHECK mount-aware skip
+  (phase-01/003)'` (4 cases covering the Validation section's bullets:
+  real-hazard-unchanged, skip-fires, non-mirror-mode-does-not-skip,
+  non-macOS-fallback) to `test/unit/ai_sandbox_spec.sh`.
+- Manual sanity check from inside this live session:
+  `./bin/ai-sandbox.sh detail --test-check` against the real, unstaged
+  `$HOME` still exits 1 (real-hazard path unchanged); `HOME="$(test/
+  integration/support/stage-home.sh)" ./bin/ai-sandbox.sh detail
+  --test-check` against the task-002 staged-HOME fixture exits 0 (mount-aware
+  skip fires end-to-end), even with this same live session's host-side
+  `claude`/plugin-worker processes running — confirming the fix closes the
+  loop `make test.integration` needs.
+- `make lint` passes. `make test.unit` (both the full `test/unit/` run and
+  `ai_sandbox_spec.sh` alone) has 7 pre-existing failures, all in
+  `command dispatch: teardown commands survive an unresolvable restored
+  profile` / `command dispatch: dropped custom profile ...` / `fix-ssh on a
+  clean-slate instance ...` — confirmed identical (same 7, same names) on a
+  clean baseline worktree cut from this task's own starting commit
+  (`b6bdaa3`) before any of this task's edits, so they predate and are
+  unrelated to this task's diff. All new tests added by this task pass.
+
 ## Metadata
 
 architectural_impact: true

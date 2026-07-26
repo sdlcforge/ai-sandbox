@@ -511,6 +511,41 @@ function compute_lan_cidr() {
     printf '%s/%s\n' "${network}" "${prefix}"
 }
 
+# Security-load-bearing predicate for do_status()'s STATUS_TEST_CHECK branch
+# (src/status.sh) -- NOT a general-purpose "is HOME overridden" helper.
+# Returns success (0) only when this invocation's effective $HOME is
+# demonstrably NOT the live session's real system home directory, so the
+# caller can safely conclude there is no possible collision with the real
+# session's own ~/.claude / ~/.claude-mem state. Deliberately compares
+# against the OS's canonical home directory for the current user (via
+# `dscl`) rather than trusting $HOME alone: $HOME is just an env var, so
+# comparing it to itself (or to some other env-derived value) would let a
+# caller trivially "pass" this check by exporting a throwaway $HOME while
+# still mirroring the real profile through some other path. `dscl` reads the
+# system's own user-record database, which an ordinary process cannot
+# rewrite by setting an env var.
+# Returns failure (1, treat as "not demonstrably different" -- callers must
+# fall back to the existing, unconditional behavior) when the comparison
+# can't be made at all: non-macOS (dscl unavailable; macOS-only, same
+# precedent as compute_lan_cidr() above) or a `dscl` lookup failure.
+function home_differs_from_canonical_system_home() {
+    if [ "$(uname)" != "Darwin" ]; then
+        echo "Warning: test-check: host-side canonical-home detection (dscl) is macOS-only; cannot verify \$HOME is safely non-canonical on this platform" >&2
+        return 1
+    fi
+
+    local user canonical_home
+    user="$(id -un)"
+    # shellcheck disable=SC2016 # single-quoted '{print $2}' is awk syntax, not a shell variable to expand
+    canonical_home="$(dscl . -read "/Users/${user}" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
+    if [ -z "${canonical_home}" ]; then
+        echo "Warning: test-check: could not determine the canonical system home directory for user '${user}' via dscl; cannot verify \$HOME is safely non-canonical" >&2
+        return 1
+    fi
+
+    [ "${HOME}" != "${canonical_home}" ]
+}
+
 # Restore PROFILES / MODE_OVERRIDE / NO_ISOLATE_CONFIG / CLEAN_SLATE /
 # CLI_MARKETPLACES / CLI_PLUGINS / CLI_ENABLE_ALL / CLI_ALLOW_EGRESS /
 # STATIC_PLAYGROUND / CLI_ADD_HOST -- the complete ten-dimension config-input
