@@ -624,15 +624,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: Two stopped-but-not-removed containers remain on the host from the live spec run's own pre-existing stop-only (not delete) teardown for the default/unnamed instance in docker_proxy_spec.sh — that spec's existing designed behavior, not a leak introduced by this task.
-    - title: 'CRITICAL: test/spec_helper.sh''s spec_helper_c'
-      id: qbYF
-      date: "2026-07-26"
-      tags:
-        - type:ambiguity
-        - plan/phase:spec-rollout-and-followup-closure
-        - priority:unspecified
-        - effort:unspecified
-      text: 'CRITICAL: test/spec_helper.sh''s spec_helper_configure() exports __SOURCED__=1 globally, leaking into every child-process ./bin/ai-sandbox.sh invocation a spec''s hooks/examples shell out to, causing the real CLI to hit its own __SOURCED__ guard (bin/ai-sandbox.sh) and short-circuit instead of executing — so every instances create/delete/user-exec call from inside a spec hook fails. Reproduced on the unmodified named_instance_enter_spec.sh, outside this task''s scope. This is a small, dedicated, plan-level infrastructure fix (one .shellspec line, plus scoping the __SOURCED__ export so it doesn''t leak into subprocess CLI calls) that should land before any phase-3 task''s live validation can pass as literally specified.'
     - title: 'Cross-cutting environmental gap: .shellspec c'
       id: qtsh
       date: "2026-07-26"
