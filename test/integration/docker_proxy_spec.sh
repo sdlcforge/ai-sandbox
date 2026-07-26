@@ -18,7 +18,7 @@ Describe 'Docker socket proxy (--profile docker)' integration
   }
   stop_with_proxy() {
     ./bin/ai-sandbox.sh stop --profile docker --quiet 2>/dev/null || true
-    docker rm -f ai-sandbox-docker-proxy >/dev/null 2>&1 || true
+    docker rm -f ai-sandbox--docker-proxy >/dev/null 2>&1 || true
   }
 
   BeforeAll 'start_with_proxy'
