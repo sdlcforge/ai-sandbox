@@ -65,6 +65,16 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 6
+          slug: fix-staged-home-mirror-mode-validation
+          title: Fix Staged Home Mirror Mode Validation
+          path: phase-01-test-isolation-foundation/006-fix-staged-home-mirror-mode-validation.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 2
       slug: concurrent-resource-namespacing
       title: Concurrent Resource Namespacing
