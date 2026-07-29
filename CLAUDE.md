@@ -10,7 +10,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Read [`docs/architecture.md`](docs/architecture.md) for the full picture. The short version:
 
-- Sources live in `src/`; `@liquid-labs/bash-rollup` bundles them into `bin/ai-sandbox.sh`. **Never edit the rollup output directly.**
+- Sources live in `src/`; `@liquid-labs/bash-rollup` bundles them into `bin/ai-sandbox.sh`. **Never edit the rollup output directly.** `bin/ai-sandbox.sh` is gitignored/untracked, so regenerating it via `make build` will not show up in `git diff --stat` or `git status`.
 - `src/index.sh` is the entry point and drives a sequence of explicit phases (parse options → preflights → flag validation → compose-file assembly → dispatch). Each module owns one phase.
 - Each unique build-flag combo produces its own `ai-sandbox:<variant>` image; `is_build_stale` uses the image's own `docker inspect .Created` timestamp — no marker file.
 - `__SOURCED__=1` guard in `index.sh` lets tests include the rolled-up script as a library.
