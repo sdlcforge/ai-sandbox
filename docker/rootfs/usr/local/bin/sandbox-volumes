@@ -173,7 +173,27 @@ cmd_diff() {
     # -N treats absent paths as empty, so a path that exists on only one
     # side (e.g. an upper-layer-only file in the overlay) still produces
     # diff output instead of a "No such file or directory" error.
-    diff -urN "${diff_args[@]}" "$a" "$b" || [ $? -eq 1 ]
+    #
+    # That -N handling only covers a missing *regular file*: if the
+    # surviving side is a directory and the other side is entirely absent,
+    # GNU diffutils (confirmed against 3.12) still hard-errors with
+    # "Is a directory" (exit 2) instead of treating the missing side as an
+    # empty directory. Paper over that by substituting a real, empty
+    # scratch directory for the missing side so diff has a directory to
+    # recurse into on both sides; the scratch dir is removed once diff has
+    # run, so this leaves no persistent side effect.
+    local scratch=""
+    if [ ! -e "$a" ] && [ -d "$b" ]; then
+        scratch="$(mktemp -d)"
+        a="$scratch"
+    elif [ ! -e "$b" ] && [ -d "$a" ]; then
+        scratch="$(mktemp -d)"
+        b="$scratch"
+    fi
+    local rc=0
+    diff -urN "${diff_args[@]}" "$a" "$b" || rc=$?
+    [ -n "$scratch" ] && rm -rf "$scratch"
+    [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ]
 }
 
 cmd_sync() {
