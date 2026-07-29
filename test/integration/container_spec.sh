@@ -122,21 +122,30 @@ Describe 'Container internals' integration
     End
 
     It 'shows a diff for the drifted path'
-      # Diff the drifted *file*, not its containing probe directory. Under
-      # the live host's real ~/.config (Jis0's original target), the probe
-      # directory's parent already existed on both sides, so diffing the
-      # directory happened to work; under phase 1's pristine staged-HOME
-      # fixture, the probe directory is entirely absent from the read-only
-      # lower layer (nothing has ever been synced back to host), and GNU
-      # diffutils' `diff -urN` (confirmed empirically against this image's
-      # diffutils 3.12) only treats an absent *file* as empty under `-N` --
-      # it still hard-errors ("Is a directory", exit 2) when the top-level
-      # argument is a directory on one side and entirely missing on the
-      # other. Pointing diff at the file directly sidesteps that top-level
-      # type mismatch and matches how sandbox-volumes diff is meant to be
-      # used for a single drifted path.
+      # Diff the drifted *file* rather than its containing probe directory.
+      # Diffing the directory would also work here: followup ypaH fixed
+      # `sandbox-volumes diff`'s handling of a top-level directory that is
+      # entirely absent on one side (previously a hard "Is a directory"
+      # error from GNU diffutils, since `-N` only covers a missing regular
+      # file) by substituting an empty scratch directory for the missing
+      # side. Pointing diff at the file is just the more direct case for
+      # this test -- a single drifted file with known, assertable content --
+      # not a workaround for that now-fixed bug.
       When call user_exec sandbox-volumes diff "${sv_probe_path}/${sv_probe_file}"
       The output should include "${sv_probe_file}"
+    End
+
+    It 'shows a diff for the drifted probe directory itself'
+      # Companion to the file-level case above: exercises the ypaH fix
+      # directly by diffing the probe *directory*, which is exactly the
+      # top-level-directory-absent-on-one-side case that used to hard-error.
+      # The directory is present in the container's overlay upper layer
+      # (created by the earlier 'detects drift' write) but entirely absent
+      # from the read-only lower layer under phase 1's pristine staged-HOME
+      # fixture.
+      When call user_exec sandbox-volumes diff "${sv_probe_path}"
+      The output should include "${sv_probe_file}"
+      The status should be success
     End
 
     It 'previews match-container sync as a dry-run without touching host'
