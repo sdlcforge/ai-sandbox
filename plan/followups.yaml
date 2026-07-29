@@ -441,3 +441,11 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: '[phase-review, phase-03-spec-rollout-and-followup-closure, correctness-006] Ten integration spec files (add_host_spec.sh, allow_egress_spec.sh, host_access_spec.sh, lan_access_spec.sh, network_allow_spec.sh, container_spec.sh, docker_proxy_spec.sh, multi_capability_spec.sh, web_search_spec.sh, container_boot_spec.sh, lifecycle_spec.sh) carry an explicit `Include "$PWD/test/spec_helper.sh"` (or the unique-instance-name.sh equivalent) accompanied by a comment asserting .shellspec never auto-loads spec_helper.sh via --require/--helperdir. This same phase''s diff actually fixed .shellspec to add --helperdir test and --require spec_helper, so the comments now misdescribe the current, final state — the explicit Include calls are harmless (idempotent re-sourcing) but the comments could mislead a future reader into thinking the gap is still open. Recommend either removing the now-redundant Include lines, or updating the comments across all ten files to note .shellspec has since been fixed and the Include is now belt-and-suspenders.'
+    - title: Stale PROFILE_IMAGE_TAG comment refs
+      id: m1OZ
+      date: "2026-07-29"
+      tags:
+        - type:documentation
+        - priority:unspecified
+        - effort:unspecified
+      text: '[Discovered while fixing followup 7UqC — remove dead PROFILE_IMAGE_TAG variable] bin/profile-installer.js lines 37 and 474 carry comments referencing "Task 005 sources PROFILE_IMAGE_TAG ... from this script". These comments are now slightly stale since src/index.sh no longer sources/exports PROFILE_IMAGE_TAG (it''s still emitted by profile-installer.js and read by test/unit/profile_installer_spec.sh directly, but src/index.sh''s own export was removed as dead). Left as-is since the fixing task''s scope was limited to the dead export, not profile-installer.js''s own output contract. Worth a follow-up comment update in bin/profile-installer.js for accuracy.'
