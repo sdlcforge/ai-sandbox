@@ -47,9 +47,16 @@ needed, but the expectation is that `gen-make` is the source of truth.
 Running `ai-sandbox <cmd>` is a deterministic sequence of phases. Each phase is
 a clearly commented block in `src/index.sh` and only runs when it applies:
 
-1. **Parse options** (`options.sh`) — populate `CMD`, `ARGS`, and flag globals
-   (`NO_CHROMIUM`, `NO_DOCKER`, `ENABLE_DOCKER_PROXY`, `STATUS_JSON`,
-   `STATUS_TEST_CHECK`, `QUIET`).
+1. **Parse options** (`options.sh`) — populate `CMD`, `ARGS`, `SANDBOX_NAME`/
+   `SANDBOX_NAME_KIND`, and the flag globals consumed downstream
+   (`PROFILES`/`SANDBOX_PROFILES`, `MODE_OVERRIDE`, `NO_ISOLATE_CONFIG`,
+   `STATIC_PLAYGROUND`, `CONFIG_FLAGS_PROVIDED`, `CLI_MARKETPLACES`/
+   `CLI_PLUGINS`/`CLI_ENABLE_ALL`, `CLI_ALLOW_EGRESS`/`CLI_ADD_HOST`,
+   `CLEAN_SLATE`, `STATUS_JSON`, `STATUS_TEST_CHECK`, `QUIET`). The former
+   build-flag globals (`NO_CHROMIUM`, `NO_DOCKER`, `ENABLE_DOCKER_PROXY`) are
+   gone: `--no-chromium`, `--no-docker`/`-D`, and `--docker` now hard-error at
+   parse time, redirecting the caller to the [profile system](#profile-system)
+   below (`--profile chromium` / `--profile docker`).
 2. **Short-circuits** — a name that resolves to a profile short-circuits
    immediately to `detail`/`delete` (the only profile-appropriate verbs, gated
    by the per-name resolve-then-verb-gate mechanism described in step 11
@@ -103,19 +110,12 @@ the file.
 
 ### Per-variant image tagging
 
-Each combination of build-affecting flags (`--no-chromium`, `--no-docker`)
-produces a distinct image tagged `ai-sandbox:<variant>` (derived in
-`utils.sh:profile_image_suffix`). Switching flags selects a different tag
-rather than invalidating the previously built image. `is_build_stale` compares
-the image's `docker image inspect .Created` timestamp against the newest file
-under `docker/` — no marker file to get out of sync. The tag suffix also folds
-in a short digest of the effective mirrored home (`$HOME`), since
-`docker/Dockerfile.base` bakes the build-time home into the image's own Linux
-user and `WORKDIR`; without this, two builds with the same flags/profile but a
-different home would collide on the same tag.
-
-Trade-off: more disk usage vs. cheap mode switching. Since variants are small
-in number (chromium × docker = 4 possible), it's worth it.
+Image tags are keyed to the resolved profile composition (plus the effective
+mirrored home), so switching profiles/capabilities selects a different tag
+rather than invalidating a previously built image — see "Image tagging by
+composition hash" under [Profile system](#profile-system) below for the full
+derivation (`utils.sh:profile_image_suffix`) and `is_build_stale`'s freshness
+check.
 
 ### Plugin mount generation
 
