@@ -1,5 +1,6 @@
 # dirs
 /.ai-sandbox*.startup.log
+/.ai-sandbox.*.log
 /.claude/settings.local.json
 /.flow/
 /bin
