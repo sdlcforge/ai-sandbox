@@ -614,7 +614,22 @@ if [ "${CMD}" == "start" ] || [ "${CMD}" == "enter" ]; then
     fi
     ensure_image
     cleanup_stale_container
-    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} up -d
+    # --remove-orphans: this invocation's own resolved composition can
+    # legitimately drop a capability that adds a sidecar container/network
+    # (e.g. docker-compose.proxy.yaml's docker-socket-proxy) -- most notably
+    # an explicit `start --profile <non-docker>` against a docker-capable
+    # instance, which should_force_proxy_label_fallback() (src/utils.sh)
+    # above deliberately lets through rather than silently reverting (the
+    # "explicit invocation always wins" rule, docs/architecture.md). When
+    # that happens, COMPOSE_FILES here no longer declares the dropped
+    # sidecar's service, and without --remove-orphans `up -d` only warns
+    # ("Found orphan containers") and leaves it running -- orphaned outside
+    # every compose file this invocation passes, so nothing at this call
+    # site can stop/remove it later either. --remove-orphans makes this
+    # recreate authoritative over the whole compose project's container set,
+    # so the dropped capability's sidecar is torn down along with the
+    # composition change instead of leaking (followup iLwl).
+    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} up -d --remove-orphans
     warn_if_ssh_mount_stale
 
     run_enter_shell_if_requested
