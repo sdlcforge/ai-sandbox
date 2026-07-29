@@ -59,7 +59,7 @@ a clearly commented block in `src/index.sh` and only runs when it applies:
    below (`--profile chromium` / `--profile docker`).
 2. **Short-circuits** — a name that resolves to a profile short-circuits
    immediately to `detail`/`delete` (the only profile-appropriate verbs, gated
-   by the per-name resolve-then-verb-gate mechanism described in step 11
+   by the per-name resolve-then-verb-gate mechanism described in step 10
    below); `profiles ls`, `profiles create`, `help`, and `kill-local-ai` never
    touch Docker or the rest of the pipeline; `ls` and `instances ls` also
    short-circuit here but call `docker ps -a` (with stderr suppressed so they
@@ -74,20 +74,17 @@ a clearly commented block in `src/index.sh` and only runs when it applies:
 4. **Resolve PROJECT_ROOT** — follow symlinks out to the real script location.
 5. **Plugin-conflict preflight** (`plugin-conflicts.sh`) — only runs for
    `start` / `enter` / `up`. See *Concurrency invariant* below.
-6. **Flag validation** — reject flag/command combinations that don't make
-   sense (e.g. `--no-chromium` on anything but `build`, `--no-docker` while the
-   container is running, `--docker` + `--no-docker`).
-7. **Compose file assembly** — always `docker/docker-compose.yaml` plus a
+6. **Compose file assembly** — always `docker/docker-compose.yaml` plus a
    dynamically-generated volume-override file (`volume-override.sh`) plus
    optional chromium and proxy overlays.
-8. **XQuartz** (`xquartz.sh`) — macOS only, only when Chromium is enabled.
-9. **Export host-derived env vars** — `HOST_USER`, `HOST_UID`, `HOST_GID`,
+7. **XQuartz** (`xquartz.sh`) — macOS only, only when Chromium is enabled.
+8. **Export host-derived env vars** — `HOST_USER`, `HOST_UID`, `HOST_GID`,
    `HOST_TZ`, `HOST_ARCH`, git user identity, `AI_SANDBOX_IMAGE_TAG`. These
    feed `docker/docker-compose.yaml`'s `${VAR}` expansions.
-10. **Tool downloads** (`tool-versions.sh`) — only for build-related commands;
-    resolves language runtime versions and caches tarballs the Dockerfile
-    `COPY`s in.
-11. **Dispatch** — noun words are parsed first: `ls` for the bare grouped
+9. **Tool downloads** (`tool-versions.sh`) — only for build-related commands;
+   resolves language runtime versions and caches tarballs the Dockerfile
+   `COPY`s in.
+10. **Dispatch** — noun words are parsed first: `ls` for the bare grouped
     `Instances:`/`Profiles:` listing, and `instances ls`/`profiles
     ls`/`profiles create <name>` short-circuit ahead of the Docker pre-flight
     (step 3 above), same as step 2 above. `instances create <name>` does
@@ -161,11 +158,14 @@ Agents sometimes need Docker from inside the sandbox. Mounting `docker.sock`
 would give the container root on the host (trivially escapable via
 `docker run --privileged`). Docker-in-Docker is heavy and fragile.
 
-Instead, `--docker` attaches a `tecnativa/docker-socket-proxy` sidecar on a
-private Compose network and points the sandbox at
-`DOCKER_HOST=tcp://docker-socket-proxy:2375`. The proxy exposes a whitelisted
-subset of the Docker API. `docker/docker-compose.proxy.yaml` is the source of
-truth for which endpoints are enabled.
+Instead, the `docker` capability (granted via `--profile docker`) attaches a
+`tecnativa/docker-socket-proxy` sidecar on a private Compose network and
+points the sandbox at `DOCKER_HOST=tcp://docker-socket-proxy:2375`. (The old
+standalone `--docker` flag now hard-errors at parse time, redirecting the
+caller to `--profile docker` — see [Command flow](#command-flow) above.) The
+proxy exposes a whitelisted subset of the Docker API.
+`docker/docker-compose.proxy.yaml` is the source of truth for which endpoints
+are enabled.
 
 This is framed in `README.md` as a mitigation, not a security boundary — with
 `CONTAINERS=1` + `POST=1` a hostile workload inside can still escape via e.g.
