@@ -420,3 +420,11 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: '[Discovered while fixing followup PVKp — stale build-flag refs in docs/architecture.md] Two more references to the retired --no-chromium/--no-docker/--docker build flags remain, out of PVKp''s two named scope items: (1) "Command flow" step 6 ("Flag validation — reject flag/command combinations that don''t make sense (e.g. --no-chromium on anything but build, --no-docker while the container is running, --docker + --no-docker)") describes a flag-validation phase that no longer exists as a separate step — those three flags now hard-error during options.sh parsing (folded into step 1), not via a later flag/command-combination check. Fixing this requires renumbering steps 7-11 to 6-10, which is why it wasn''t rolled into PVKp''s fix. (2) The "Docker access: proxy, not socket or DinD" section (~line 171) still reads "Instead, --docker attaches a tecnativa/docker-socket-proxy sidecar..." — --docker is also now a hard-error, replaced by the docker capability/--profile docker.'
+    - title: Stale sandbox-volumes diff workaround note
+      id: XVBw
+      date: "2026-07-29"
+      tags:
+        - type:documentation
+        - priority:unspecified
+        - effort:unspecified
+      text: '[Discovered while fixing followup ypaH — sandbox-volumes diff hard-errors on directory-vs-absent-directory] test/integration/container_spec.sh (~lines 124-140, "shows a diff for the drifted path") contains a lengthy comment explaining why the test diffs the drifted file rather than its containing probe directory, citing the same "Is a directory" hard-error ypaH''s fix resolved. The test still passes as-is and was left untouched (out of ypaH''s scope), but the comment now describes a bug that no longer exists. Worth a follow-up to update that comment and/or add a case exercising `sandbox-volumes diff` on the directory itself now that it no longer hard-errors.'
