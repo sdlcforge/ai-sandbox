@@ -489,15 +489,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: src/index.sh exports a PROFILE_IMAGE_TAG variable (sourced from bin/profile-installer.js's output) that appears to be dead/unused downstream — the actual AI_SANDBOX_IMAGE_TAG is built solely via profile_image_suffix() reading PROFILE_COMPOSITION_HASH, never PROFILE_IMAGE_TAG. Pre-existing, unrelated to this task's fix, out of scope to change here — potential cleanup follow-up.
-    - title: The task doc's Validation bullet expecting gi
-      id: Mms1
-      date: "2026-07-26"
-      tags:
-        - type:ambiguity
-        - plan/phase:test-isolation-foundation
-        - priority:unspecified
-        - effort:unspecified
-      text: 'The task doc''s Validation bullet expecting git diff --stat to show a regenerated bin/ai-sandbox.sh doesn''t match this repo''s state: bin/ is gitignored and bin/ai-sandbox.sh has never been a tracked file. Regeneration via make build was still performed and its content verified by inspection.'
     - title: make test.unit exits non-zero at the gmake ta
       id: WWp5
       date: "2026-07-26"
