@@ -55,6 +55,10 @@ volumes:
   # Container-local upper+work storage for the ~/playground overlay. Compose
   # scopes it per project (per sandbox instance), e.g.
   # ai-sandbox-<name>_playground-overlay. Removed explicitly on `delete`/
-  # `clean` (src/index.sh) rather than via a blanket `down -v`, which would
-  # also remove the unrelated firewall-handshake volume.
+  # `clean` (src/index.sh) via a targeted `docker volume rm`, conditioned on
+  # STATIC_PLAYGROUND -- unlike the firewall-handshake volume (base
+  # docker-compose.yaml), which is unconditional and always present. A
+  # blanket `down -v` would conflate the two volumes' differing removal
+  # conditions, so both are removed via their own explicit `volume rm` call
+  # instead (followup K4K8).
   playground-overlay:

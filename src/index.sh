@@ -659,11 +659,22 @@ elif [ "${CMD}" == "delete" ]; then
         confirm_stop_running "stop and delete the running sandbox" || exit 1
     fi
     docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} down
-    # Targeted cleanup of the playground-overlay named volume when the
-    # (restored -- delete triggers restore_saved_config()) STATIC_PLAYGROUND
-    # value is true. Deliberately not a blanket `down -v`, which would also
-    # remove the unrelated firewall-handshake volume. This discards any
-    # unsynced container-side playground edits by design, matching plain
+    # Targeted cleanup of the per-instance named volumes, rather than a
+    # blanket `down -v`, so this stays precise about what gets discarded
+    # (followup K4K8): a blanket `-v` is fine in principle since every named
+    # volume here is instance-scoped (COMPOSE_PROJECT-prefixed, never shared
+    # across instances), but explicit `volume rm` calls keep the two volumes'
+    # differing lifetimes/conditions self-documenting at the call site rather
+    # than folded into compose's own (unconditional, unlisted) teardown.
+    # firewall-handshake (docker/docker-compose.yaml) always exists -- it is
+    # declared in the base compose file, not gated behind an overlay -- so it
+    # is removed unconditionally here; previously this volume was never
+    # removed by delete/clean at all, leaking one per deleted instance.
+    docker volume rm "${COMPOSE_PROJECT}_firewall-handshake" 2>/dev/null || true
+    # playground-overlay (docker/docker-compose.static-playground.yaml) only
+    # exists when the (restored -- delete triggers restore_saved_config())
+    # STATIC_PLAYGROUND value is true. This discards any unsynced
+    # container-side playground edits by design, matching plain
     # `docker compose down` expectations.
     if [ "${STATIC_PLAYGROUND:-false}" = "true" ]; then
         docker volume rm "${COMPOSE_PROJECT}_playground-overlay" 2>/dev/null || true
@@ -675,7 +686,8 @@ elif [ "${CMD}" == "clean" ]; then
         confirm_stop_running "stop and delete the running sandbox" || exit 1
     fi
     docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} down
-    # See the `delete` arm above for why this is targeted rather than `down -v`.
+    # See the `delete` arm above for why these are targeted rather than `down -v`.
+    docker volume rm "${COMPOSE_PROJECT}_firewall-handshake" 2>/dev/null || true
     if [ "${STATIC_PLAYGROUND:-false}" = "true" ]; then
         docker volume rm "${COMPOSE_PROJECT}_playground-overlay" 2>/dev/null || true
     fi
