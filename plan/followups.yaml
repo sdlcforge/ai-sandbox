@@ -324,15 +324,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: '[phase-01-anthropic-egress-fix/001-adopt-anthropic-cidr-rule.md] make test.integration must be re-run in a clean environment (no live host claude/claude-mem processes) before this task''s api.anthropic.com reachability assertion and the full Firewall rules block are considered fully validated end-to-end.'
-    - title: src/index.sh exports a PROFILE_IMAGE_TAG vari
-      id: 7UqC
-      date: "2026-07-26"
-      tags:
-        - type:ambiguity
-        - plan/phase:test-isolation-foundation
-        - priority:unspecified
-        - effort:unspecified
-      text: src/index.sh exports a PROFILE_IMAGE_TAG variable (sourced from bin/profile-installer.js's output) that appears to be dead/unused downstream — the actual AI_SANDBOX_IMAGE_TAG is built solely via profile_image_suffix() reading PROFILE_COMPOSITION_HASH, never PROFILE_IMAGE_TAG. Pre-existing, unrelated to this task's fix, out of scope to change here — potential cleanup follow-up.
     - title: 'Generated-file manual edit: make/60-test.inte'
       id: ZTNl
       date: "2026-07-26"
