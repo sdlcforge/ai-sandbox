@@ -359,15 +359,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Per Requirement 3 (document the accepted limitation): two concurrent make test.integration runs will serialize (bounded ~180s wait) on these two files specifically — an accepted, intentional trade-off, not a regression, and not a complete instance of success criterion (b) for these two files. Visible for task 6''s full-suite live-run assessment.'
-    - title: sandbox-volumes diff directory-vs-absent-dire
-      id: ypaH
-      date: "2026-07-26"
-      tags:
-        - type:ambiguity
-        - plan/phase:spec-rollout-and-followup-closure
-        - priority:unspecified
-        - effort:unspecified
-      text: 'sandbox-volumes diff directory-vs-absent-directory behavior: docker/rootfs/usr/local/bin/sandbox-volumes''s cmd_diff() (diff -urN) hard-errors (''Is a directory'', exit 2) when asked to diff a top-level directory that exists only on the container-overlay side against a host side where that directory is entirely absent — a real, reproducible GNU diffutils 3.12 limitation a real user would also hit. Worked around in the test by diffing the file directly; the underlying tool behavior is worth a UX fix (e.g. mkdir -p the absent lower-side directory before diffing) — out of this task''s file scope.'
     - title: New environmental finding (not previously tra
       id: DCkM
       date: "2026-07-26"
