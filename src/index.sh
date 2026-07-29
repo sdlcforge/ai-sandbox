@@ -161,7 +161,7 @@ PROFILE_INSTALLER_OUTPUT="$(node "${PROFILE_INSTALLER}" "${PROFILE_INSTALLER_ARG
 PROFILE_ENV_BLOCK="$(printf '%s\n' "${PROFILE_INSTALLER_OUTPUT}" \
   | awk '/^### PROFILE_ENV ###$/{f=1;next} /^###/{f=0} f && /^[A-Z_]+=/{print}')"
 eval "${PROFILE_ENV_BLOCK}"
-export PROFILE_MODE PROFILE_CAPABILITIES PROFILE_IMAGE_TAG \
+export PROFILE_MODE PROFILE_CAPABILITIES \
   PROFILE_COMPOSITION_HASH PROFILE_ASSEMBLED_DOCKERFILE
 
 # Extract the JSON blob for downstream structured-data access (plugin config,
