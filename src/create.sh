@@ -48,7 +48,18 @@ function do_create() {
     ensure_image || return $?
 
     # --- 4. Start the container with the full label set ---
-    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} up -d || {
+    # --remove-orphans: SANDBOX_NAME just passed the name-collision checks
+    # above (no existing instance/profile of this name), but the compose
+    # project namespace itself (COMPOSE_PROJECT) isn't guaranteed pristine --
+    # e.g. a prior `create` for this same name that failed or was interrupted
+    # partway (before this step) can leave containers registered under this
+    # project without matching entries in this invocation's COMPOSE_FILES
+    # list. --remove-orphans makes this first `up -d` authoritative over the
+    # whole project's container set from the start, so no leftover sidecar
+    # (e.g. docker-socket-proxy) from an earlier attempt survives into the
+    # freshly (re)created instance (same orphan-cleanup rationale as
+    # src/index.sh's start/enter recreate path; followup iLwl).
+    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} up -d --remove-orphans || {
         local rc=$?
         echo "Error: failed to start sandbox '${SANDBOX_NAME}' (docker compose up -d failed)." >&2
         return "${rc}"
