@@ -78,14 +78,14 @@ Describe 'Explicit capability-removing --profile on start actually takes effect 
     # (src/utils.sh) triggers here (the resolved composition hash changes from
     # `docker` to `base`). stderr is redirected to a log file (same pattern as
     # the BeforeAll helper above) rather than left for ShellSpec to check,
-    # since `docker compose up -d` expectedly logs a harmless "Found orphan
-    # containers ([ai-sandbox-${INSTANCE_NAME}-docker-proxy])" warning here --
-    # compose doesn't remove a service dropped from this invocation's file
-    # list without --remove-orphans, which this codebase deliberately doesn't
-    # pass (an unrelated, pre-existing orphan-cleanup gap, not in this task's
-    # scope). That warning is incidental log noise, not a test assertion
-    # target; the two Its below assert the actual outcome directly (the label
-    # + DOCKER_HOST on the recreated container).
+    # since `docker compose up -d` here (src/index.sh's start/enter recreate
+    # path) now passes --remove-orphans (followup iLwl), so the dropped
+    # docker-socket-proxy sidecar -- no longer declared by this invocation's
+    # COMPOSE_FILES -- is silently torn down as part of this same `up -d`
+    # instead of logging a "Found orphan containers" warning about it. Any
+    # remaining compose log noise is incidental, not a test assertion target;
+    # the two Its below assert the actual outcome directly (the label +
+    # DOCKER_HOST on the recreated container).
     AI_SANDBOX_SKIP_PLUGIN_CHECK=1 ./bin/ai-sandbox.sh "${INSTANCE_NAME}" start --profile base --yes --quiet \
       > "./.ai-sandbox.${INSTANCE_NAME}.start.log" 2>&1 || {
       cat "./.ai-sandbox.${INSTANCE_NAME}.start.log" >&2
