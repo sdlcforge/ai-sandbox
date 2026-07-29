@@ -23,6 +23,7 @@
   "author": "Zane Rockenbaugh <zane@liquid-labs.com>",
   "scripts": {
     "build": "make build",
+    "prepublishOnly": "make build",
     "lint": "make lint",
     "qa": "make qa",
     "test": "make test",

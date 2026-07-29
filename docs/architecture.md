@@ -26,7 +26,7 @@ Sources live in `src/` as small, single-purpose modules. `src/index.sh` is the
 entry point; it `source`s the other modules and then drives the command flow.
 `@liquid-labs/bash-rollup` bundles these into a single distributable
 `bin/ai-sandbox.sh`. **Never edit the rollup output directly** — it's a
-generated artifact.
+generated artifact. `bin/ai-sandbox.sh` is gitignored/untracked, so regenerating it via `make build` will not show up in `git diff --stat` or `git status`.
 
 The `__SOURCED__` sentinel (just after the module `source`s) lets tests include
 the rolled-up script as a library, exposing functions without running the main
