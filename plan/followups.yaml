@@ -76,15 +76,6 @@ items:
         - plan/phase:fix-dockerfile-path-drift
         - plan/phase:concurrent-resource-namespacing
       text: '[phase-01-fix-orphaned-sidecar-teardown/001-restore-config-for-teardown-commands.md; independently re-confirmed by phase-01-firewall-enforcement, phase-fix-dockerfile-path-drift, and phase-02-concurrent-resource-namespacing work] Several test/integration spec files are stale against the current CLI dispatch grammar, independent of any single task''s diff: (1) test/integration/docker_proxy_spec.sh and test/integration/clean_container_spec.sh invoke a CLI flag ordering (--profile docker start, --clean credtest start) that the current dispatch grammar rejects outright (src/options.sh arg-order bug), producing BeforeAll hook errors; (2) test/integration/lifecycle_spec.sh invokes the retired status command word (replaced by detail), falling through as an unknown per-name dispatch attempt with "Error: ''status'' is not a known instance or profile" -- the live CLI has no bare status command at all. Both are stale from an earlier CLI-grammar rewrite never propagated to these three spec files, and have been independently rediscovered multiple times since (most recently reconfirmed, and explicitly not pursued further as out-of-scope, by a 2026-07-26 task). Recommend a dedicated follow-up task to modernize docker_proxy_spec.sh/clean_container_spec.sh/lifecycle_spec.sh to the current CLI grammar so make test.integration can pass as a whole again.'
-    - title: Sidecar orphaned via new explicit-drop path
-      id: iLwl
-      date: "2026-07-10"
-      tags:
-        - type:bug
-        - priority:unspecified
-        - effort:unspecified
-        - plan/phase:fix-orphaned-sidecar-teardown
-      text: '[phase-review round 4, arch-review-003] Neither the start/enter recreate (src/index.sh) nor create (src/create.sh) `docker compose ... up -d` invocation passes --remove-orphans. This means the positive scenario task 004 fixed (explicit `start --profile <non-docker>` correctly dropping the docker capability) still leaves the docker-socket-proxy sidecar container running as an orphan after the recreate — confirmed by task 004''s own integration-test comment dismissing the "Found orphan containers" warning as out of scope. Not a correctness regression (the capability-drop itself works), but a cleanup-hygiene gap adjacent to this plan''s whole purpose. Recommend a follow-up task to add --remove-orphans to the start/enter/create up -d invocations, or otherwise tie orphan cleanup to the same should_force_proxy_label_fallback()-style command classification.'
     - title: 'Round-4 efficiency: redundant inspect calls'
       id: j7jf
       date: "2026-07-10"
