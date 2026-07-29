@@ -508,7 +508,30 @@ if [ -n "${AI_SANDBOX_ALLOW_EGRESS:-}" ]; then
             # script. A malformed/unreachable --allow-egress name must not
             # prevent the container from starting -- log a warning and skip
             # it instead.
-            _ae_resolved="$(getent ahostsv4 "${_ae_host}" 2>/dev/null | awk '{print $1}' | sort -u || true)"
+            #
+            # `--` end-of-options marker (followup sakY): src/utils.sh's
+            # is_valid_egress_hostname() (^[A-Za-z0-9.-]+$) allows a host-part
+            # beginning with '-' (e.g. a crafted "--dport"), so ${_ae_host}
+            # can't be assumed option-free by the time it reaches this getent
+            # call. Without `--`, glibc getent treats such a value as an
+            # unrecognized option and errors out before ever treating it as a
+            # hostname argument (confirmed on this project's ubuntu:latest
+            # base image: glibc 2.43's getent supports `--` and, with it
+            # present, resolves the rest of argv as positional arguments
+            # only, so "--dport" is looked up literally as a hostname instead
+            # of being parsed as an option) -- already fails closed either way
+            # (the `|| true`-guarded pipeline below just logs and skips a
+            # resolution failure), but `--` makes that fail-closed behavior
+            # driven by "hostname didn't resolve" rather than by an
+            # unrecognized-option error that happens to also fail closed.
+            # Fixed here (getent call site) rather than in
+            # is_valid_egress_hostname() itself: that function lives in
+            # src/utils.sh, is shared with --add-host validation
+            # (is_valid_add_host_spec()), and a leading '-' is not inherently
+            # invalid in a hostname label per se -- this single-line, `--`-
+            # only change is the narrower, lower-risk fix and keeps the
+            # change scoped to this getent call site.
+            _ae_resolved="$(getent ahostsv4 -- "${_ae_host}" 2>/dev/null | awk '{print $1}' | sort -u || true)"
             if [ -z "${_ae_resolved}" ]; then
                 echo "init-firewall.sh: --allow-egress hostname '${_ae_host}' did not resolve; skipping"
                 continue
