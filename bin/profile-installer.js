@@ -34,8 +34,8 @@ const SENTINEL = {
 };
 
 // ---------------------------------------------------------------------------
-// Composition-hash recipe (CONTRACT — Task 005 sources PROFILE_IMAGE_TAG and
-// PROFILE_COMPOSITION_HASH from this script and MUST NOT recompute the hash).
+// Composition-hash recipe (CONTRACT — src/index.sh sources PROFILE_COMPOSITION_HASH
+// from this script's output and MUST NOT recompute the hash).
 //
 //   input  = orderedDedupedProfileNames.join(':')
 //            + ':'
@@ -471,8 +471,9 @@ function shquote(value) {
 function renderEnvBlock(merged, hash, assembledDockerfile) {
   const sortedCaps = merged.capabilities.slice().sort();
   const lines = [];
-  // PROFILE_IMAGE_TAG carries ONLY the suffix (profile-<hash>); the bash caller
-  // (Task 005) prepends "ai-sandbox:". PROFILE_COMPOSITION_HASH is the bare hash.
+  // PROFILE_IMAGE_TAG carries ONLY the suffix (profile-<hash>); this field is
+  // informational output only — src/index.sh does not source or export it.
+  // PROFILE_COMPOSITION_HASH is the bare hash and is the one src/index.sh reads.
   lines.push(`PROFILE_MODE=${shquote(merged.mode || '')}`);
   lines.push(`PROFILE_CAPABILITIES=${shquote(sortedCaps.join(' '))}`);
   lines.push(`PROFILE_LOCAL=${shquote(merged.local ? 'true' : 'false')}`);
