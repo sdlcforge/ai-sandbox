@@ -271,8 +271,9 @@ for _cap in "${_capability_entries[@]}"; do
             # "Any non-private (public) IPv4 destination on port 443."
             # Dedicated chain: RETURN (skip this chain's own ACCEPT, fall
             # back to OUTPUT's later rules -- ultimately the default-deny
-            # LOG/DROP below) for each RFC-reserved/private range, then
-            # ACCEPT tcp/443 for everything else. The jump rule below is
+            # LOG/DROP below) for each RFC-reserved/private/IANA
+            # special-purpose range, then ACCEPT tcp/443 for everything
+            # else. The jump rule below is
             # the actual gate -- it only exists when web-search is active --
             # so the chain's own internal logic stays unconditional.
             iptables -N AI_SANDBOX_WEB_SEARCH
@@ -285,6 +286,12 @@ for _cap in "${_capability_entries[@]}"; do
             iptables -A AI_SANDBOX_WEB_SEARCH -d 224.0.0.0/4 -j RETURN       # multicast
             iptables -A AI_SANDBOX_WEB_SEARCH -d 240.0.0.0/4 -j RETURN       # reserved
             iptables -A AI_SANDBOX_WEB_SEARCH -d 0.0.0.0/8 -j RETURN         # "this network"
+            iptables -A AI_SANDBOX_WEB_SEARCH -d 192.0.0.0/24 -j RETURN     # IETF protocol assignments
+            iptables -A AI_SANDBOX_WEB_SEARCH -d 192.0.2.0/24 -j RETURN     # TEST-NET-1
+            iptables -A AI_SANDBOX_WEB_SEARCH -d 198.51.100.0/24 -j RETURN  # TEST-NET-2
+            iptables -A AI_SANDBOX_WEB_SEARCH -d 203.0.113.0/24 -j RETURN   # TEST-NET-3
+            iptables -A AI_SANDBOX_WEB_SEARCH -d 198.18.0.0/15 -j RETURN    # benchmarking
+            iptables -A AI_SANDBOX_WEB_SEARCH -d 192.88.99.0/24 -j RETURN   # deprecated 6to4 relay anycast
             iptables -A AI_SANDBOX_WEB_SEARCH -p tcp --dport 443 -j ACCEPT   # Everything else: public IPv4 HTTPS
             iptables -A OUTPUT -p tcp --dport 443 -j AI_SANDBOX_WEB_SEARCH   # Gate: only wired in when web-search is active
             ;;
