@@ -86,16 +86,6 @@ items:
         - plan/phase:fix-dockerfile-path-drift
         - plan/phase:concurrent-resource-namespacing
       text: '[phase-01-fix-orphaned-sidecar-teardown/001-restore-config-for-teardown-commands.md; independently re-confirmed by phase-01-firewall-enforcement, phase-fix-dockerfile-path-drift, and phase-02-concurrent-resource-namespacing work] Several test/integration spec files are stale against the current CLI dispatch grammar, independent of any single task''s diff: (1) test/integration/docker_proxy_spec.sh and test/integration/clean_container_spec.sh invoke a CLI flag ordering (--profile docker start, --clean credtest start) that the current dispatch grammar rejects outright (src/options.sh arg-order bug), producing BeforeAll hook errors; (2) test/integration/lifecycle_spec.sh invokes the retired status command word (replaced by detail), falling through as an unknown per-name dispatch attempt with "Error: ''status'' is not a known instance or profile" -- the live CLI has no bare status command at all. Both are stale from an earlier CLI-grammar rewrite never propagated to these three spec files, and have been independently rediscovered multiple times since (most recently reconfirmed, and explicitly not pursued further as out-of-scope, by a 2026-07-26 task). Recommend a dedicated follow-up task to modernize docker_proxy_spec.sh/clean_container_spec.sh/lifecycle_spec.sh to the current CLI grammar so make test.integration can pass as a whole again.'
-    - title: Stray .ai-sandbox instance log files ignored
-      id: MVL1
-      date: "2026-07-10"
-      tags:
-        - type:bug
-        - priority:unspecified
-        - effort:unspecified
-        - plan/phase:fix-orphaned-sidecar-teardown
-        - plan/phase:playground-isolation
-      text: '[phase-01-fix-orphaned-sidecar-teardown/002-fix-review-regressions.md; independently re-confirmed by phase-01-playground-isolation/005-integration-test.md] .gitignore only ignores .ai-sandbox*.startup.log, not the .ai-sandbox.<instance/name>.log files that running the integration suite (including named-instance integration tests) writes to the repo root -- these accumulate as untracked stray files. Latent gitignore gap in the existing test suite design, confirmed independently across two separate tasks; not fixed by either since .gitignore is outside both tasks'' assigned files scope.'
     - title: Sidecar orphaned via new explicit-drop path
       id: iLwl
       date: "2026-07-10"
