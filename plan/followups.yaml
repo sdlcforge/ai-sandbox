@@ -368,3 +368,11 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: '[phase-review, phase-03-spec-rollout-and-followup-closure, correctness-006] Ten integration spec files (add_host_spec.sh, allow_egress_spec.sh, host_access_spec.sh, lan_access_spec.sh, network_allow_spec.sh, container_spec.sh, docker_proxy_spec.sh, multi_capability_spec.sh, web_search_spec.sh, container_boot_spec.sh, lifecycle_spec.sh) carry an explicit `Include "$PWD/test/spec_helper.sh"` (or the unique-instance-name.sh equivalent) accompanied by a comment asserting .shellspec never auto-loads spec_helper.sh via --require/--helperdir. This same phase''s diff actually fixed .shellspec to add --helperdir test and --require spec_helper, so the comments now misdescribe the current, final state — the explicit Include calls are harmless (idempotent re-sourcing) but the comments could mislead a future reader into thinking the gap is still open. Recommend either removing the now-redundant Include lines, or updating the comments across all ten files to note .shellspec has since been fixed and the Include is now belt-and-suspenders.'
+    - title: Stale .shellspec workaround comment
+      id: Tpp0
+      date: "2026-07-29"
+      tags:
+        - type:documentation
+        - priority:unspecified
+        - effort:unspecified
+      text: '[Discovered while fixing followup XVBw — sandbox-volumes diff comment/test update] test/integration/container_spec.sh''s file header comment (~lines 4-20) states this repo''s .shellspec lacks `--helperdir test` / `--require spec_helper`, causing spec_helper.sh (and unique_instance_name()) to never auto-load via a plain `shellspec <path>` invocation, and that this file works around it locally via an explicit Include. However, the task agent directly read the current .shellspec and observed it DOES contain both `--helperdir test` and `--require spec_helper`. This suggests the header comment describing the workaround''s rationale may now be stale/inaccurate relative to the current .shellspec config. Needs verification: confirm whether the explicit Include workaround is still necessary given the current .shellspec content, and update or remove the stale comment accordingly.'
