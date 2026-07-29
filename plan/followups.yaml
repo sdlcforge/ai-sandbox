@@ -421,3 +421,11 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: '[Discovered while fixing followup 7UqC — remove dead PROFILE_IMAGE_TAG variable] bin/profile-installer.js lines 37 and 474 carry comments referencing "Task 005 sources PROFILE_IMAGE_TAG ... from this script". These comments are now slightly stale since src/index.sh no longer sources/exports PROFILE_IMAGE_TAG (it''s still emitted by profile-installer.js and read by test/unit/profile_installer_spec.sh directly, but src/index.sh''s own export was removed as dead). Left as-is since the fixing task''s scope was limited to the dead export, not profile-installer.js''s own output contract. Worth a follow-up comment update in bin/profile-installer.js for accuracy.'
+    - title: More stale flag refs in architecture.md
+      id: icai
+      date: "2026-07-29"
+      tags:
+        - type:documentation
+        - priority:unspecified
+        - effort:unspecified
+      text: '[Discovered while fixing followup PVKp — stale build-flag refs in docs/architecture.md] Two more references to the retired --no-chromium/--no-docker/--docker build flags remain, out of PVKp''s two named scope items: (1) "Command flow" step 6 ("Flag validation — reject flag/command combinations that don''t make sense (e.g. --no-chromium on anything but build, --no-docker while the container is running, --docker + --no-docker)") describes a flag-validation phase that no longer exists as a separate step — those three flags now hard-error during options.sh parsing (folded into step 1), not via a later flag/command-combination check. Fixing this requires renumbering steps 7-11 to 6-10, which is why it wasn''t rolled into PVKp''s fix. (2) The "Docker access: proxy, not socket or DinD" section (~line 171) still reads "Instead, --docker attaches a tecnativa/docker-socket-proxy sidecar..." — --docker is also now a hard-error, replaced by the docker capability/--profile docker.'
