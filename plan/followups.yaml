@@ -1,462 +1,453 @@
 version: 2
 items:
-- title: 'Pre-existing latent bug, not touched (out of '
-  id: bgCr
-  date: '2026-07-09'
-  tags:
-  - type:bug
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:profiles-resource
-  text: '[phase-02-profiles-resource/002-complete-name-resolution-and-verb-gating.md] Pre-existing latent bug, not touched (out of scope, unrelated to this task''s Requirements): src/profiles.sh''s profiles_create() -> _cp_entries_to_json() uses `local -n` (bash 4.3+ nameref syntax), which throws under macOS system bash 3.2 (bin/ai-sandbox.sh''s shebang target) — harmlessly swallowed in the smoke-tested empty-array case, but would silently produce empty skills/hooks/agents JSON for a profile that has real discoverable entries. Introduced in phase-02 task 001, which fixed two other bash-3.2 portability issues in this same file but missed this one.'
-- title: docs/architecture.md has stale build-flag refs
-  id: PVKp
-  date: '2026-07-09'
-  tags:
-  - type:documentation
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:docs-and-help
-  - plan/phase:phase-01-test-isolation-foundation
-  text: '[phase-03-docs-and-help/002-update-architecture-and-help-text.md; also phase-01-test-isolation-foundation phase-review arch-review-004] docs/architecture.md has multiple stale references to build flags removed project-wide in favor of the profiles system (src/options.sh now hard-errors on --no-chromium/--no-docker/ENABLE_DOCKER_PROXY, redirecting to --profile): (1) step 1 still lists NO_CHROMIUM/NO_DOCKER/ENABLE_DOCKER_PROXY as globals populated by options.sh; (2) the "Per-variant image tagging" section (~lines 104-118) still frames image tagging around --no-chromium/--no-docker build flags, redundant with and contradicted by the doc''s own later "Image tagging by composition hash" section (~line 990+), which correctly describes the current profile-hash mechanism. Worth a single follow-up task to update step 1''s globals list and fold/rewrite "Per-variant image tagging" to remove the flag-based framing entirely.'
-- title: 'src/help.sh''s per-instance commands list and '
-  id: cfdc
-  date: '2026-07-09'
-  tags:
-  - type:documentation
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:docs-and-help
-  text: '[phase-03-docs-and-help/002-update-architecture-and-help-text.md] src/help.sh''s per-instance commands list and architecture.md''s step-11 dispatch-word enumeration both omit the ''up'' word (present in PER_INSTANCE_COMMANDS) — this gap predates the CLI restructure entirely (never documented before either) and was out of this task''s named scope.'
-- title: Linux host/lan-access detection
-  id: uL4v
-  date: '2026-07-10'
-  tags:
-  - type:enhancement
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:lockdown-egress
-  text: 'The lockdown-egress plan''s host-access and lan-access capabilities (plan/phase-02-network-capabilities/003-add-host-access-capability.md, 005-add-lan-access-capability.md) implement host-side detection (listening-port enumeration via lsof, LAN-CIDR detection via route get default/ipconfig) as macOS-only, consistent with the project''s macOS-first stance — this is a deliberate, flagged V1 scope limit, not an oversight. Follow-up: add Linux equivalents (ss/ip route or similar) for both detection steps so host-access/lan-access work when ai-sandbox runs on a Linux host. Also needs a cross-platform test structure before this can be validated: settle on an approach that is host-aware (run definitive tests against whatever host OS is actually running the suite) plus uses Docker to run the same suite against one or more Linux target images for verification from a macOS host (and vice versa in principle). Investigate existing frameworks/patterns for this kind of host-plus-containerized-target test matrix before hand-rolling one.'
-- title: claude-install fallback broken under deny
-  id: AK1Z
-  date: '2026-07-10'
-  tags:
-  - type:bug
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:firewall-enforcement
-  text: '[phase-review, phase-01-firewall-enforcement, correctness-002] docker/rootfs/etc/cont-init.d/05-install-claude (pre-existing, unmodified) falls back to `bun install -g @anthropic-ai/claude-code` against registry.npmjs.org when the binary is missing at container start. registry.npmjs.org is not on the new default-deny allow-list, so this fallback now silently fails (caught, logged as warning, non-fatal) instead of always succeeding as before. Narrow real-world exposure since normal builds pre-install claude at Dockerfile build time, but a genuine undocumented behavior change. Decide: allow-list the npm/bun registry host, or explicitly document that this bootstrap path is now build-time-only.'
-- title: No CIDR breadth floor on egress-widening
-  id: RbKz
-  date: '2026-07-10'
-  tags:
-  - type:security
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:firewall-enforcement
-  - plan/phase:allow-egress-flag
-  text: '[phase-review, phase-01-firewall-enforcement security-002 & phase-03-allow-egress-flag security-001] No CIDR/prefix-length breadth floor is validated across the two mechanisms that can widen egress: (1) neither bin/profile-installer.js''s network.allow schema check nor docker/init-firewall.sh''s marketplace/network.allow ACCEPT-rule loops validate CIDR breadth -- a profile with network.allow: ["0.0.0.0/0"] silently and completely defeats the port-443 default-deny scoping; (2) is_valid_ipv4_cidr() (--allow-egress) accepts any prefix 0-32 with no lower bound, so --allow-egress 0.0.0.0/0:443 opens the port to the entire IPv4 space in one invocation. Neither is externally exploitable (profile author / --allow-egress operator is the same trust level as the sandbox operator), and the --allow-egress case is an explicit, test-exercised Requirement 1 design choice, not a bug. Worth a single manager/product decision to ratify a consistent fix across both call sites: warn/reject below a reasonable prefix floor (e.g. /16 or /24), or explicitly document that CIDR breadth is the operator''s own responsibility.'
-- title: Non-atomic firewall flush window
-  id: NlrG
-  date: '2026-07-10'
-  tags:
-  - type:security
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:firewall-enforcement
-  text: '[phase-review, phase-01-firewall-enforcement, security-004] docker/init-firewall.sh flushes the OUTPUT chain (iptables -F/-X) and only re-establishes the default-deny catch-all at the end via incremental `iptables -A` calls, leaving a brief unfiltered window between flush and final DROP rule. Narrow, early-boot-only exposure (suggestion/low confidence). If this matters for the threat model, replace incremental rule-building with a single atomic `iptables-restore` of the fully-assembled ruleset including the final DROP.'
-- title: network_allow missing from persist triad
-  id: PmJ2
-  date: '2026-07-10'
-  tags:
-  - type:conflict
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:firewall-enforcement
-  text: '[phase-review, phase-01-firewall-enforcement, architecture-002] docs/architecture.md''s "Config persistence and restore" section documents a triad pattern (docker-compose environment: entry + ai.sandbox.<field> container label + running_config_matches() comparison dimension) for profile-derived env vars like AI_SANDBOX_MARKETPLACES. The new AI_SANDBOX_NETWORK_ALLOW (Task 003) matches the environment: half but has no ai.sandbox.network-allow label and isn''t compared in running_config_matches()/surfaced in `ai-sandbox detail`''s Configuration: output. Not currently exploitable (network.allow has no CLI-delta yet, fully covered by PROFILE_COMPOSITION_HASH), but plan/notes/investigation-findings.md commits Phase 3 (--allow-egress) to the same triad shape end-to-end, so this should be closed then (or explicitly documented as deferred) rather than left silently incomplete.'
-- title: Integration specs broken by CLI-grammar drift
-  id: AQag
-  date: '2026-07-10'
-  tags:
-  - type:bug
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:fix-orphaned-sidecar-teardown
-  - plan/phase:firewall-enforcement
-  - plan/phase:fix-dockerfile-path-drift
-  - plan/phase:concurrent-resource-namespacing
-  text: '[phase-01-fix-orphaned-sidecar-teardown/001-restore-config-for-teardown-commands.md; independently re-confirmed by phase-01-firewall-enforcement, phase-fix-dockerfile-path-drift, and phase-02-concurrent-resource-namespacing work] Several test/integration spec files are stale against the current CLI dispatch grammar, independent of any single task''s diff: (1) test/integration/docker_proxy_spec.sh and test/integration/clean_container_spec.sh invoke a CLI flag ordering (--profile docker start, --clean credtest start) that the current dispatch grammar rejects outright (src/options.sh arg-order bug), producing BeforeAll hook errors; (2) test/integration/lifecycle_spec.sh invokes the retired status command word (replaced by detail), falling through as an unknown per-name dispatch attempt with "Error: ''status'' is not a known instance or profile" -- the live CLI has no bare status command at all. Both are stale from an earlier CLI-grammar rewrite never propagated to these three spec files, and have been independently rediscovered multiple times since (most recently reconfirmed, and explicitly not pursued further as out-of-scope, by a 2026-07-26 task). Recommend a dedicated follow-up task to modernize docker_proxy_spec.sh/clean_container_spec.sh/lifecycle_spec.sh to the current CLI grammar so make test.integration can pass as a whole again.'
-- title: Stray .ai-sandbox instance log files ignored
-  id: MVL1
-  date: '2026-07-10'
-  tags:
-  - type:bug
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:fix-orphaned-sidecar-teardown
-  - plan/phase:playground-isolation
-  text: '[phase-01-fix-orphaned-sidecar-teardown/002-fix-review-regressions.md; independently re-confirmed by phase-01-playground-isolation/005-integration-test.md] .gitignore only ignores .ai-sandbox*.startup.log, not the .ai-sandbox.<instance/name>.log files that running the integration suite (including named-instance integration tests) writes to the repo root -- these accumulate as untracked stray files. Latent gitignore gap in the existing test suite design, confirmed independently across two separate tasks; not fixed by either since .gitignore is outside both tasks'' assigned files scope.'
-- title: Sidecar orphaned via new explicit-drop path
-  id: iLwl
-  date: '2026-07-10'
-  tags:
-  - type:bug
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:fix-orphaned-sidecar-teardown
-  text: '[phase-review round 4, arch-review-003] Neither the start/enter recreate (src/index.sh) nor create (src/create.sh) `docker compose ... up -d` invocation passes --remove-orphans. This means the positive scenario task 004 fixed (explicit `start --profile <non-docker>` correctly dropping the docker capability) still leaves the docker-socket-proxy sidecar container running as an orphan after the recreate — confirmed by task 004''s own integration-test comment dismissing the "Found orphan containers" warning as out of scope. Not a correctness regression (the capability-drop itself works), but a cleanup-hygiene gap adjacent to this plan''s whole purpose. Recommend a follow-up task to add --remove-orphans to the start/enter/create up -d invocations, or otherwise tie orphan cleanup to the same should_force_proxy_label_fallback()-style command classification.'
-- title: 'Round-4 efficiency: redundant inspect calls'
-  id: j7jf
-  date: '2026-07-10'
-  tags:
-  - type:optimization
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:fix-orphaned-sidecar-teardown
-  text: '[phase-review round 4, efficiency-001/002/003] (1) For stop/delete/clean/fix-ssh, a single invocation can now issue up to three separate docker inspect calls against the same container (existence check, ai.sandbox.config label via restore_saved_config(), ai.sandbox.docker-proxy label via is_docker_proxy_label_true()) where the codebase''s own running_config_matches() precedent (followup 4DzF) consolidates exactly this kind of same-container multi-label lookup into one multi-field `docker inspect -f` call. Recommend consolidating into a shared helper. (2) Minor: restore_saved_config()''s profile re-validation loop re-derives _profiles_project_root() per iteration (loop-invariant, negligible at typical list sizes but worth hoisting if profile lists ever grow). (3) Minor: docker_proxy_teardown_spec.sh''s ''stop'' and ''fix-ssh'' Describe blocks each run independent full create/delete cycles for a docker-capable instance despite having no structural need to be separate (fix-ssh could reuse the stopped instance from the stop scenario) — could merge to remove one docker-capable create/delete cycle from the suite''s critical path.'
-- title: 'Round-5: fix-ssh test could reuse instance'
-  id: zSn1
-  date: '2026-07-10'
-  tags:
-  - type:optimization
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:fix-orphaned-sidecar-teardown
-  text: '[phase-review round 5, efficiency-004 — non-blocking, deliberate choice not an oversight] test/integration/docker_proxy_fix_ssh_explicit_override_spec.sh (task 005) runs its own full docker-capable create/delete cycle for one fix-ssh --profile scenario, structurally identical to docker_proxy_explicit_profile_override_spec.sh''s (task 004) start --profile scenario one file over. Unlike that sibling test, fix-ssh doesn''t trigger resolve_and_download_tools() (src/index.sh), so it lacks the same technical justification for a separate live-Docker create/delete cycle. Task 005''s own Assumptions section explicitly permitted a mocked-docker alternative here. Recommend either merging this scenario into docker_proxy_explicit_profile_override_spec.sh''s existing instance (exercise fix-ssh --profile before deletion) or adding a unit-level mocked-docker equivalent, removing one docker-capable create/delete cycle from the suite''s serialized critical path.'
-- title: Orphaned firewall-handshake volume
-  id: K4K8
-  date: '2026-07-10'
-  tags:
-  - type:bug
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:firewall-enforcement
-  text: '[phase-review re-review, phase-01-firewall-enforcement, arch-review-001] The new firewall-handshake named Docker volume (docker/docker-compose.yaml) is never removed by `ai-sandbox delete`/`clean` (docker compose down with no -v/--volumes), leaving an orphaned per-instance volume behind for every deleted sandbox instance. Add -v/--volumes to the down calls in src/index.sh''s delete/clean branches, or explicitly docker volume rm the instance-scoped volume, mirroring the project''s existing "close what you open" cleanup convention.'
-- title: Untested config-drift recreate + sidecar
-  id: Ssa5
-  date: '2026-07-10'
-  tags:
-  - type:enhancement
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:firewall-enforcement
-  text: '[phase-review re-review, phase-01-firewall-enforcement, arch-review-002] Whether Compose reliably recreates the dependent firewall-init sidecar in lockstep whenever ai-sandbox is implicitly recreated via plain `docker compose up -d` on config drift (e.g. a new --add-marketplace value, per running_config_matches()) was never exercised — only the explicit --force-recreate --no-deps ai-sandbox firewall-init pair in fix_ssh() was validated. Low risk (marker''s clear-before-poll design fails loud on a timeout, never silently unprotected) but unverified. Add an integration test or manual verification: change a config-drift-triggering option on a running instance via plain enter/start and confirm the firewall re-applies (or confirm the fail-loud timeout path if it doesn''t).'
-- title: Stale comment on firewall-handshake volume
-  id: ZiET
-  date: '2026-07-10'
-  tags:
-  - type:documentation
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:firewall-enforcement
-  text: '[phase-01-firewall-enforcement, task 006] docker/docker-compose.yaml''s firewall-handshake volume comment ("the wait stage clears any stale marker before polling") describes the pre-task-006 mechanism. Task 006 moved marker-clearing from the consumer (03-init-firewall) to the producer (init-firewall-sidecar.sh, at the start of its run) to fix a cross-container race. Update the comment to reflect the producer-clears-first invariant.'
-- title: Token-file staleness on restart (fail-closed)
-  id: QuAe
-  date: '2026-07-10'
-  tags:
-  - type:bug
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:firewall-enforcement
-  text: '[phase-01-firewall-enforcement, task 007] The nonce/token handshake''s expected-token file (written by 03-init-firewall) itself persists across restarts on the shared firewall-handshake volume, and the sidecar reads it on mere existence rather than a content sync to this exact boot. On a restart, if the sidecar reads the token before the current lifecycle''s 03-init-firewall overwrites a stale leftover value, the sidecar signs the completion marker with the wrong token. This is NOT a security regression (03-init-firewall''s content check correctly rejects the mismatched marker, same fail-closed timeout as always) but can cause a spurious full-timeout startup failure in a narrow restart-timing window. Implementer attempted a "wait for observed change" fix, empirically confirmed it closed this gap (6/6) but regressed Task 007''s own required inverted-race scenario (5/5 failed) — reverted rather than ship a broken fix. A proper fix needs a two-way ack protocol (sidecar acks the token it read; consumer only trusts a marker once the ack is confirmed) — larger design change, out of scope for a same-diff self-fix.'
-- title: --quiet leaks docker-check output to stdout
-  id: Trit
-  date: '2026-07-10'
-  tags:
-  - type:bug
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:fix-dockerfile-path-drift
-  - plan/phase:concurrent-resource-namespacing
-  text: 'Discovered while fixing followup J9mV (Dockerfile PATH drift), confirmed pre-existing on baseline via git stash A/B test -- unrelated to that fix, out of scope for it. Under --quiet, several user-exec/root-exec invocations still print "Checking docker is running... confirmed." to stdout (src/utils.sh:42 area -- qecho -n "Checking docker is running... " followed by an apparently un-guarded echo/print of "confirmed."). This pollutes stdout for tests using exact-match assertions (`The output should eq ...`), causing 10 failures in test/integration/container_spec.sh (sandbox-volumes status, Bun, User UID, Firewall rules, SSH agent forwarding, DEVCONTAINER env, Config isolation) plus similar failures observed in lifecycle_spec.sh, clean_container_spec.sh, and docker_proxy_spec.sh during a full `make test.integration` run. Independently re-confirmed 2026-07-26: docker_proxy_dropped_profile_spec.sh:66 ("The output should include ''deleted''") fails the same way -- delete --quiet''s stdout is correctly suppressed by qecho under --quiet, but the assertion still expects the literal ''deleted'' text. Needs investigation of the docker-running-check and delete/qecho output paths to properly gate all such confirmation text behind QUIET, and update the affected test assertions accordingly.'
-- title: 'Design note: only the disallowed-host probe i'
-  id: Qp8z
-  date: '2026-07-10'
-  tags:
-  - type:enhancement
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:firewall-enforcement
-  text: '[phase-01-firewall-enforcement/001-author-failing-egress-test.md] Design note: only the disallowed-host probe in the new firewall test is gated by AI_SANDBOX_SKIP_EGRESS_NET; the new allowed-host-reachable probe is also network-dependent but has no opt-out, unlike the existing SSH-auth test''s pattern. Worth reconsidering if a genuinely network-isolated CI runner is ever used. (test/integration/container_spec.sh)'
-- title: profiles/README.md missing new profiles
-  id: MUou
-  date: '2026-07-11'
-  tags:
-  - type:documentation
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:network-capabilities
-  text: '[phase-02-network-capabilities, task 001] profiles/README.md''s "Available profiles" table lists docker/chromium/mirror/static but not the new web-search profile (and will need host-access/lan-access added too as those land). This file is separate from docs/ai-sandbox-profiles-spec.md and isn''t explicitly in Phase 4''s doc-updates task scope (README.md, docs/architecture.md, docs/ai-sandbox-profiles-spec.md). Update profiles/README.md''s table for all three new network-capability profiles.'
-- title: web-search missing some IANA ranges
-  id: cMtS
-  date: '2026-07-11'
-  tags:
-  - type:security
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:network-capabilities
-  text: '[phase-review, phase-02-network-capabilities, security-003] The AI_SANDBOX_WEB_SEARCH iptables chain''s RFC-reserved/private exclusion list covers all security-relevant ranges (RFC1918, loopback, link-local incl. cloud-metadata, CGNAT, multicast, reserved) matching Task 001''s explicit spec, but omits a few non-private IANA special-purpose ranges: 192.0.0.0/24 (IETF Protocol Assignments), 192.0.2.0/24 / 198.51.100.0/24 / 203.0.113.0/24 (TEST-NET-1/2/3), 198.18.0.0/15 (benchmarking), 192.88.99.0/24 (deprecated 6to4 relay). No security benefit (none are LAN/host-facing) but worth closing for completeness against the IANA registry.'
-- title: Boot-window docker exec can race firewall
-  id: Qk6L
-  date: '2026-07-11'
-  tags:
-  - type:security
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:network-capabilities
-  text: '[phase-02-network-capabilities, task 008] The container is docker-exec-able the instant PID 1 starts, during 03-init-firewall''s poll loop, before the firewall is confirmed applied. A docker exec that races the boot window can attach to an unfirewalled shell (empirically confirmed). This window is inherent to Phase 1''s wait-based handshake design (exists in the success path too, ~1-2s typically, bounded by AI_SANDBOX_FIREWALL_WAIT_TIMEOUT default 60s) and unchanged by task 008 (S6_BEHAVIOUR_IF_STAGE2_FAILS=2 only governs what happens after 03-init-firewall returns, not the window before it does). Matters most for `ai-sandbox enter`, whose start_shell (src/utils.sh) execs in right after `up -d` without blocking on the firewall marker. Recommended fix: gate start_shell/enter''s exec on the firewall completion marker, or tie a container healthcheck to 03-init-firewall and have the launcher --wait on it.'
-- title: Leading-dash allow-egress hostname unguarded
-  id: sakY
-  date: '2026-07-11'
-  tags:
-  - type:bug
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:allow-egress-flag
-  text: '[phase-review, phase-03-allow-egress-flag, correctness-002] is_valid_egress_hostname()''s regex (^[A-Za-z0-9.-]+$) permits a host-part beginning with ''-'' (e.g. "--dport"), which is then passed to `getent ahostsv4 "${_ae_host}"` unguarded in docker/init-firewall.sh. Fails closed today (getent errors, entry warn-and-skipped, no privilege widening), but worth tightening: either reject a leading ''-'' in is_valid_egress_hostname(), or invoke getent with an explicit `--` end-of-options marker (verify glibc getent on the actual base image supports it first).'
-- title: Label join delimiter confusion (allow-egress)
-  id: YjnD
-  date: '2026-07-11'
-  tags:
-  - type:security
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:allow-egress-flag
-  text: '[phase-review, phase-03-allow-egress-flag, security-002] restore_saved_config() rehydrates CLI_ALLOW_EGRESS by jq-joining the ai.sandbox.config label''s allow_egress JSON array with "|" then splitting on "|" before per-entry validation. A directly-tampered label (requires the same access needed to write the label field at all, so no privilege is actually gained) with a JSON array element embedding a literal "|" can produce a different set of validated entries than the JSON array''s actual elements, since the join/split round-trip isn''t count-preserving. Low severity (attacker could get the identical result by just writing the entry directly), but this delimiter-confusion pattern is shared with the pre-existing saved_marketplaces/saved_plugins handling it was modeled on, so any fix belongs at the shared-pattern level (e.g. re-split and compare element counts, or a NUL-delimited join) not allow-egress-specific.'
-- title: CRITICAL, previously-unknown finding discover
-  id: FCGy
-  date: '2026-07-11'
-  tags:
-  - type:security
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:network-capabilities
-  text: '[phase-02-network-capabilities/007-fix-capability-ifs-word-splitting.md] CRITICAL, previously-unknown finding discovered during this task''s fail-open verification (out of this task''s file scope to fix): S6_BEHAVIOUR_IF_STAGE2_FAILS is unset everywhere in this project. Empirically confirmed via a real s6-overlay v3.2.0.2 container repro that with it unset, a cont-init.d script exiting nonzero -- including docker/rootfs/etc/cont-init.d/03-init-firewall''s own exit 1 after its 60s wait for the firewall-init sidecar times out -- does NOT halt the container; all later cont-init.d stages still run and the container reports started successfully. This means the ''wait-then-fail-loud'' mechanism the Phase 1 code comments describe does not actually function as documented under this project''s current, unmodified configuration: ANY future failure of the firewall-init sidecar (not just the IFS bug this task fixes) would let ai-sandbox start with an unrestricted default-ACCEPT OUTPUT policy. This undermines the fail-closed guarantee the entire Phase 1 security fix depends on. Confirmed the fix direction empirically: with S6_BEHAVIOUR_IF_STAGE2_FAILS=2 explicitly set, the container DOES correctly halt -- but only after every cont-init.d script in the directory has already run to completion (pass/fail is decided once, at the end, not per-script), so pairing this setting alone may still leave a window unless combined with earlier-ordered guarding. Needs a dedicated, high-priority follow-up task.'
-- title: 'make lint''s file-discovery glob doesn''t pick '
-  id: J55X
-  date: '2026-07-14'
-  tags:
-  - type:bug
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:playground-isolation
-  text: '[phase-01-playground-isolation/002-docker-overlay-mechanism.md] make lint''s file-discovery glob doesn''t pick up extensionless cont-init.d scripts (pre-existing gap, not in this task''s scope) — worth a follow-up to cover them automatically.'
-- title: One transient failure observed in the new spe
-  id: r3Q2
-  date: '2026-07-14'
-  tags:
-  - type:bug
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:playground-isolation
-  text: '[phase-01-playground-isolation/005-integration-test.md] One transient failure observed in the new spec''s overlay-fstype assertion during a single heavily-loaded full-suite make test.integration run; not reproduced in 3 isolated reruns before/after. Likely a rare race/resource-contention issue in Task 002''s 06-overlay-playground cont-init mount under heavy concurrent load, or sandbox-environment flakiness. Recommend treating as a follow-up monitoring item rather than a defect in the test.'
-- title: static_playground shares label-poison risk
-  id: p9cI
-  date: '2026-07-14'
-  tags:
-  - type:security
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:playground-isolation
-  text: '[phase-review, phase-01-playground-isolation, arch-review-002] restore_saved_config() restores static_playground the same unvalidated way as no_isolate_config/clean_slate/enable_all_plugins, per existing precedent. docs/architecture.md already documents an open, deliberately-deferred risk: a container-escape via --docker capability grants enough host Docker access to recreate the container with a poisoned ai.sandbox.config label, which restore_saved_config() then durably re-applies on every subsequent per-instance command. static_playground marginally widens the blast radius of that already-accepted, already-documented risk (a poisoned label could now also silently flip static_playground=true, granting CAP_SYS_ADMIN + apparmor=unconfined via the shared privileges fragment). Not a new risk class — no action required to conform to current architecture — but if/when the project revisits the label-poisoning risk, fold static_playground into that same discussion rather than treating it as newly introduced. Suggestion-severity, medium confidence.'
-- title: 'Minor process note: the task doc''s own Metada'
-  id: Oe6b
-  date: '2026-07-14'
-  tags:
-  - type:conflict
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:doc-updates
-  text: '[phase-02-doc-updates/001-update-architecture-docs.md] Minor process note: the task doc''s own Metadata lines named role_doc: architect-cloud.md and task-procedure: update-architecture-docs/SKILL.md, differing from the architect-backend.md role and implement-task-only skill chain actually dispatched. The agent additionally consulted the task-doc-named update-architecture-docs/SKILL.md procedure on its own initiative since the task doc''s own Purpose and scope named it. No impact on output quality, but worth checking whether task-doc authoring and dispatch role-derivation are drifting apart for this task type.'
-- title: 7 pre-existing make test.unit failures (ai_sa
-  id: BV5P
-  date: '2026-07-14'
-  tags:
-  - type:bug
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:playground-isolation
-  - plan/phase:add-host-passthrough
-  - plan/phase:concurrent-resource-namespacing
-  - plan/phase:test-isolation-foundation
-  text: '[First confirmed at phase-01-playground-isolation/001-cli-flag-and-config-persistence.md (2026-07-14); most-detailed confirmation at phase-01-add-host-passthrough/002-thread-add-host-extra-hosts.md (2026-07-18); independently re-confirmed at least three more times through phase-02-concurrent-resource-namespacing and phase-01-test-isolation-foundation (2026-07-26)] 7 pre-existing make test.unit failures (ai_sandbox_spec.sh lines 3181,3190,3199,3273,3283,3293,3392 -- teardown/dropped-profile/fix-ssh dispatch regressions, around profile-restore teardown warnings, dropped-profile sidecar proxy-compose-file inclusion, and fix-ssh clean-slate credential preservation) are confirmed present on baseline via repeated independent git-stash A/B comparisons, unrelated to any of the tasks that flagged them. This is the most repeatedly re-discovered item in this log (independently flagged at least six separate times across four phases spanning 2026-07-14 through 2026-07-26) -- make test.unit does not exit 0 in this environment regardless of task diff, which affects how "validation passes" should be interpreted for any task in this repo. Strongly recommend a dedicated fix task rather than continuing to re-flag it per-task.'
-- title: Observed ./bin/ai-sandbox.sh start <name> pro
-  id: UoDr
-  date: '2026-07-18'
-  tags:
-  - type:bug
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:add-host-passthrough
-  text: '[phase-01-add-host-passthrough/002-thread-add-host-extra-hosts.md] Observed ./bin/ai-sandbox.sh start <name> producing a container named ''ai-sandbox-'' with empty sandbox-name component and garbled instances ls listing, reproduced with and without --add-host so unrelated to this task''s diff; unverified against a clean environment, flagged as an observation only.'
-- title: The -u root fix is a correctness fix required
-  id: Dd3N
-  date: '2026-07-18'
-  tags:
-  - type:bug
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:add-host-passthrough
-  text: '[phase-01-add-host-passthrough/004-host-access-visibility.md] The -u root fix is a correctness fix required for Requirement 2 to function, not optional hardening — worth confirming no other docker-exec-based diagnostic read in this codebase makes the same non-root-default assumption against a root-owned path on the firewall-handshake volume.'
-- title: Positional-field risk in config-match fmt
-  id: uZmo
-  date: '2026-07-18'
-  tags:
-  - type:style
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:add-host-passthrough
-  text: '[phase-review, phase-01-add-host-passthrough, arch-review-003] running_config_matches() (src/utils.sh ~697-770) relies on a hand-maintained, positionally-ordered docker-inspect format string (fmt) and matching IFS read field list, now at 14 fields (grew from 9 to 11 to 14 across three phases). A single misordered insertion or forgotten local declaration would silently misalign every field after it, with no compiler/structural check to catch it — only test coverage. Not blocking, not introduced by this diff (pre-existing pattern, compounded by it). Worth a future followup to consider a self-describing comparison (e.g. decode the same jq-parseable structure the ai.sandbox.config input record already uses) instead of continuing to extend a fixed-position delimited string, now that the field count is large enough for ordinal-alignment risk to be real. No concrete alternative mandated — flagging for awareness.'
-- title: 'README.md''s Network access section documents '
-  id: t1on
-  date: '2026-07-19'
-  tags:
-  - type:documentation
-  - priority:unspecified
-  - effort:unspecified
-  - plan/phase:doc-updates
-  text: '[phase-02-doc-updates/001-update-architecture-docs.md] README.md''s Network access section documents --allow-egress in prose but has no equivalent coverage for --add-host (pre-existing convention gap, not a regression) — candidate follow-up doc task, out of this task''s scope (docs/architecture.md and docs/ai-sandbox-profiles-spec.md only).'
-- title: Determine real github subdomain coverage
-  id: KMrt
-  date: '2026-07-22'
-  tags:
-  - plan/phase:firewall-enforcement
-  - type:ambiguity
-  - priority:unspecified
-  - effort:unspecified
-  text: '[Follow-on from tZrJ''s cleanup, resolved 2026-07-22] docker/init-firewall.sh''s dead leading-dot/bare github web-asset allow-list entries (.github.com, githubusercontent.com/.githubusercontent.com, githubassets.com/.githubassets.com, .anthropic.com) have been removed since they were permanently non-functional (iptables -d has no wildcard syntax; the bare domains have no DNS record of their own). Whether ai-sandbox''s traffic actually needs egress to github''s web/asset subdomains (e.g. raw.githubusercontent.com, github.githubassets.com, *.github.com beyond the CIDR-covered git/web IPs) -- and if so, the correct explicit host list to allow -- is still undetermined. This is a judgment call requiring knowledge of what the sandboxed environment''s traffic profile actually touches, not a mechanical fix. (docker/init-firewall.sh)'
-- title: '[phase-01-anthropic-egress-fix/001-adopt-anth'
-  id: RJoS
-  date: '2026-07-23'
-  tags:
-  - type:ambiguity
-  - plan/phase:anthropic-egress-fix
-  - priority:unspecified
-  - effort:unspecified
-  text: '[phase-01-anthropic-egress-fix/001-adopt-anthropic-cidr-rule.md] make test.integration must be re-run in a clean environment (no live host claude/claude-mem processes) before this task''s api.anthropic.com reachability assertion and the full Firewall rules block are considered fully validated end-to-end.'
-- title: src/index.sh exports a PROFILE_IMAGE_TAG vari
-  id: 7UqC
-  date: '2026-07-26'
-  tags:
-  - type:ambiguity
-  - plan/phase:test-isolation-foundation
-  - priority:unspecified
-  - effort:unspecified
-  text: src/index.sh exports a PROFILE_IMAGE_TAG variable (sourced from bin/profile-installer.js's output) that appears to be dead/unused downstream — the actual AI_SANDBOX_IMAGE_TAG is built solely via profile_image_suffix() reading PROFILE_COMPOSITION_HASH, never PROFILE_IMAGE_TAG. Pre-existing, unrelated to this task's fix, out of scope to change here — potential cleanup follow-up.
-- title: 'Generated-file manual edit: make/60-test.inte'
-  id: ZTNl
-  date: '2026-07-26'
-  tags:
-  - type:ambiguity
-  - plan/phase:test-isolation-foundation
-  - priority:unspecified
-  - effort:unspecified
-  text: 'Generated-file manual edit: make/60-test.integration-bash.mk was hand-edited to add the HOME= staging prefix to its two recipe lines. The file''s header/footer are intact but its trailing ''# @sdlcforge/gen-make hash: 305f7ef684ee'' comment is now stale/mismatched against the manual edit. A future gen-make regeneration will not know about this customization and could silently drop the wiring — whoever next regenerates make/ needs to reapply this two-line change.'
-- title: Concurrency limitation (deliberately deferred
-  id: mdOQ
-  date: '2026-07-26'
-  tags:
-  - type:ambiguity
-  - plan/phase:test-isolation-foundation
-  - priority:unspecified
-  - effort:unspecified
-  text: 'Concurrency limitation (deliberately deferred to phase 2/3 per plan): the fixed fixture path is not safe against two simultaneous staged-HOME make test.integration runs — both would target the same fixture directory and the same task-001-derived image tag. Not a defect in this task''s scope.'
-- title: .claude/ pre-creation necessity unverified wi
-  id: Xa30
-  date: '2026-07-26'
-  tags:
-  - type:ambiguity
-  - plan/phase:test-isolation-foundation
-  - priority:unspecified
-  - effort:unspecified
-  text: '.claude/ pre-creation necessity unverified within this task''s own scope: kept per Requirement 3''s default-safe instruction, but this task''s validation never reaches an actual docker compose up/bind-mount step, so whether Docker/macOS auto-create behavior would have handled .claude/ gracefully on its own remains unconfirmed. Task 003/004 (which do exercise real container starts) are better positioned to confirm or refute.'
-- title: The dscl-unavailable fail-soft test case coul
-  id: ralq
-  date: '2026-07-26'
-  tags:
-  - type:ambiguity
-  - plan/phase:test-isolation-foundation
-  - priority:unspecified
-  - effort:unspecified
-  text: 'The dscl-unavailable fail-soft test case could not be preserved as originally written: once dscl/id are called by absolute path, no shell-function mock can intercept them, and the real dscl/id pair cannot be forced to fail deterministically for a working macOS test account. Substituted an equivalent-class deterministic fail-soft test (nonexistent-directory $HOME) plus the retained non-macOS-host case. Flagging in case the manager wants this test-strategy trade-off reviewed explicitly.'
-- title: Staged-HOME fixture fixed path symlink risk
-  id: fkD2
-  date: '2026-07-25'
-  tags:
-  - plan/phase:phase-01-test-isolation-foundation
-  - type:security
-  - priority:unspecified
-  - effort:unspecified
-  text: '[phase-review re-review, phase-01-test-isolation-foundation, security-003 — minor, low confidence] test/integration/support/stage-home.sh uses a fixed, predictable path (${TMPDIR:-/tmp}/ai-sandbox-test-home) rather than mktemp -d (the pattern used elsewhere in this codebase for test $HOME staging). The fixed-path choice is deliberate and documented (image-tag/build-cache stability across make test.integration runs) and already carries a documented "not concurrency-safe" caveat. On a host where $TMPDIR (or /tmp) is writable by other local users, an attacker who pre-creates a symlink at that fixed path before this script runs could redirect the mkdir -p/file-write calls into an attacker-influenced location, which would then be bind-mounted into the container as the "isolated" $HOME. macOS''s per-user, non-world-writable $TMPDIR mitigates this in the project''s primary (macOS-first, single-user-workstation) target environment; realistic only on a shared/multi-tenant host with a world-writable temp directory. If this fixture is ever expected to run on such a host, consider a symlink-safe creation pattern (e.g. an ownership check on the resolved path before writing) before treating its content as trustworthy.'
-- title: Requirement 1's parenthetical (a global varia
-  id: YrpG
-  date: '2026-07-26'
-  tags:
-  - type:ambiguity
-  - plan/phase:concurrent-resource-namespacing
-  - priority:unspecified
-  - effort:unspecified
-  text: Requirement 1's parenthetical (a global variable incremented on each call) is not literally achievable given the function's own echo/command-substitution calling convention — implemented as a functionally equivalent file-backed counter instead, with the discrepancy and rationale recorded in the doc comment and the task doc's Status section. Flagging in case phase 3's rollout tasks or a reviewer expected the literal in-process-variable mechanism.
-- title: Three pre-existing ShellSpec 'unasserted outp
-  id: KLXP
-  date: '2026-07-26'
-  tags:
-  - type:ambiguity
-  - plan/phase:spec-rollout-and-followup-closure
-  - priority:unspecified
-  - effort:unspecified
-  text: Three pre-existing ShellSpec 'unasserted output' warnings in web_search_spec.sh's firewall-block assertions, independent of this task's naming change — left as-is, pre-existing test-quality gap out of this task's scope.
-- title: Per Requirement 3 (document the accepted limi
-  id: 0N1q
-  date: '2026-07-26'
-  tags:
-  - type:ambiguity
-  - plan/phase:spec-rollout-and-followup-closure
-  - priority:unspecified
-  - effort:unspecified
-  text: 'Per Requirement 3 (document the accepted limitation): two concurrent make test.integration runs will serialize (bounded ~180s wait) on these two files specifically — an accepted, intentional trade-off, not a regression, and not a complete instance of success criterion (b) for these two files. Visible for task 6''s full-suite live-run assessment.'
-- title: sandbox-volumes diff directory-vs-absent-dire
-  id: ypaH
-  date: '2026-07-26'
-  tags:
-  - type:ambiguity
-  - plan/phase:spec-rollout-and-followup-closure
-  - priority:unspecified
-  - effort:unspecified
-  text: 'sandbox-volumes diff directory-vs-absent-directory behavior: docker/rootfs/usr/local/bin/sandbox-volumes''s cmd_diff() (diff -urN) hard-errors (''Is a directory'', exit 2) when asked to diff a top-level directory that exists only on the container-overlay side against a host side where that directory is entirely absent — a real, reproducible GNU diffutils 3.12 limitation a real user would also hit. Worked around in the test by diffing the file directly; the underlying tool behavior is worth a UX fix (e.g. mkdir -p the absent lower-side directory before diffing) — out of this task''s file scope.'
-- title: git stash is repo-wide across worktrees
-  id: d1Wp
-  date: '2026-07-25'
-  tags:
-  - plan/phase:phase-03-spec-rollout-and-followup-closure
-  - type:bug
-  - priority:unspecified
-  - effort:unspecified
-  text: 'Discovered during phase-3 of concurrent-test-isolation: this repo uses many concurrent `git worktree`s sharing one `.git` directory, and `git stash` operates on a single repo-wide `refs/stash`, not per-worktree. An agent working in one worktree ran `git stash`/`git stash pop` around an edit to get a clean baseline; the pop applied a *different* concurrently-running agent''s uncommitted WIP (from an entirely different task''s worktree) into its own working tree instead of restoring its own edit, while its own edit reverted to HEAD content in the wrong worktree. Diagnosed via `git worktree list`/`git reflog --all`; both agents independently recovered and re-validated cleanly, so no data was permanently lost this time, but this is a real, silent-corruption hazard whenever multiple task agents run `git stash` concurrently across sibling worktrees of the same repo (as this plan''s execution flow routinely does). Worth documenting as a hard rule for future task-agent dispatches in this and similar Flow-managed repos: never use `git stash` inside a task worktree when sibling worktrees may be concurrently active — use direct file Read/Write-based content swaps, or a worktree-local mechanism (e.g. a scratch commit + reset), instead.'
-- title: New environmental finding (not previously tra
-  id: DCkM
-  date: '2026-07-26'
-  tags:
-  - type:ambiguity
-  - plan/phase:spec-rollout-and-followup-closure
-  - priority:unspecified
-  - effort:unspecified
-  text: 'New environmental finding (not previously tracked): clean_container_spec.sh cannot be positively validated from inside a dispatched coding-agent''s Bash-tool session because that session''s permission classifier denies direct Keychain reads that ensure_clean_slate_credentials() (src/credentials.sh) needs. Recommend filing a followup referencing src/credentials.sh and test/integration/clean_container_spec.sh so future validation runs know this file needs a genuine interactive terminal session with real Keychain access.'
-- title: make qa cannot serve as a single pass/fail ga
-  id: Xp1s
-  date: '2026-07-26'
-  tags:
-  - type:ambiguity
-  - plan/phase:spec-rollout-and-followup-closure
-  - priority:unspecified
-  - effort:unspecified
-  text: make qa cannot serve as a single pass/fail gate today since make halts at the first failing prerequisite before reaching lint/test.unit (Makefile fragments are generated, not in this task's scope to change) — worth tracking so future phase-closeout validation tasks know to verify make lint and make test.unit as separate invocations instead of relying on make qa's exit code alone.
-- title: Stale .shellspec-gap comments across 10 specs
-  id: 1ej4
-  date: '2026-07-26'
-  tags:
-  - plan/phase:phase-03-spec-rollout-and-followup-closure
-  - type:documentation
-  - priority:unspecified
-  - effort:unspecified
-  text: '[phase-review, phase-03-spec-rollout-and-followup-closure, correctness-006] Ten integration spec files (add_host_spec.sh, allow_egress_spec.sh, host_access_spec.sh, lan_access_spec.sh, network_allow_spec.sh, container_spec.sh, docker_proxy_spec.sh, multi_capability_spec.sh, web_search_spec.sh, container_boot_spec.sh, lifecycle_spec.sh) carry an explicit `Include "$PWD/test/spec_helper.sh"` (or the unique-instance-name.sh equivalent) accompanied by a comment asserting .shellspec never auto-loads spec_helper.sh via --require/--helperdir. This same phase''s diff actually fixed .shellspec to add --helperdir test and --require spec_helper, so the comments now misdescribe the current, final state — the explicit Include calls are harmless (idempotent re-sourcing) but the comments could mislead a future reader into thinking the gap is still open. Recommend either removing the now-redundant Include lines, or updating the comments across all ten files to note .shellspec has since been fixed and the Include is now belt-and-suspenders.'
+    - title: 'Pre-existing latent bug, not touched (out of '
+      id: bgCr
+      date: "2026-07-09"
+      tags:
+        - type:bug
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:profiles-resource
+      text: '[phase-02-profiles-resource/002-complete-name-resolution-and-verb-gating.md] Pre-existing latent bug, not touched (out of scope, unrelated to this task''s Requirements): src/profiles.sh''s profiles_create() -> _cp_entries_to_json() uses `local -n` (bash 4.3+ nameref syntax), which throws under macOS system bash 3.2 (bin/ai-sandbox.sh''s shebang target) — harmlessly swallowed in the smoke-tested empty-array case, but would silently produce empty skills/hooks/agents JSON for a profile that has real discoverable entries. Introduced in phase-02 task 001, which fixed two other bash-3.2 portability issues in this same file but missed this one.'
+    - title: docs/architecture.md has stale build-flag refs
+      id: PVKp
+      date: "2026-07-09"
+      tags:
+        - type:documentation
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:docs-and-help
+        - plan/phase:phase-01-test-isolation-foundation
+      text: '[phase-03-docs-and-help/002-update-architecture-and-help-text.md; also phase-01-test-isolation-foundation phase-review arch-review-004] docs/architecture.md has multiple stale references to build flags removed project-wide in favor of the profiles system (src/options.sh now hard-errors on --no-chromium/--no-docker/ENABLE_DOCKER_PROXY, redirecting to --profile): (1) step 1 still lists NO_CHROMIUM/NO_DOCKER/ENABLE_DOCKER_PROXY as globals populated by options.sh; (2) the "Per-variant image tagging" section (~lines 104-118) still frames image tagging around --no-chromium/--no-docker build flags, redundant with and contradicted by the doc''s own later "Image tagging by composition hash" section (~line 990+), which correctly describes the current profile-hash mechanism. Worth a single follow-up task to update step 1''s globals list and fold/rewrite "Per-variant image tagging" to remove the flag-based framing entirely.'
+    - title: 'src/help.sh''s per-instance commands list and '
+      id: cfdc
+      date: "2026-07-09"
+      tags:
+        - type:documentation
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:docs-and-help
+      text: '[phase-03-docs-and-help/002-update-architecture-and-help-text.md] src/help.sh''s per-instance commands list and architecture.md''s step-11 dispatch-word enumeration both omit the ''up'' word (present in PER_INSTANCE_COMMANDS) — this gap predates the CLI restructure entirely (never documented before either) and was out of this task''s named scope.'
+    - title: Linux host/lan-access detection
+      id: uL4v
+      date: "2026-07-10"
+      tags:
+        - type:enhancement
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:lockdown-egress
+      text: 'The lockdown-egress plan''s host-access and lan-access capabilities (plan/phase-02-network-capabilities/003-add-host-access-capability.md, 005-add-lan-access-capability.md) implement host-side detection (listening-port enumeration via lsof, LAN-CIDR detection via route get default/ipconfig) as macOS-only, consistent with the project''s macOS-first stance — this is a deliberate, flagged V1 scope limit, not an oversight. Follow-up: add Linux equivalents (ss/ip route or similar) for both detection steps so host-access/lan-access work when ai-sandbox runs on a Linux host. Also needs a cross-platform test structure before this can be validated: settle on an approach that is host-aware (run definitive tests against whatever host OS is actually running the suite) plus uses Docker to run the same suite against one or more Linux target images for verification from a macOS host (and vice versa in principle). Investigate existing frameworks/patterns for this kind of host-plus-containerized-target test matrix before hand-rolling one.'
+    - title: claude-install fallback broken under deny
+      id: AK1Z
+      date: "2026-07-10"
+      tags:
+        - type:bug
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:firewall-enforcement
+      text: '[phase-review, phase-01-firewall-enforcement, correctness-002] docker/rootfs/etc/cont-init.d/05-install-claude (pre-existing, unmodified) falls back to `bun install -g @anthropic-ai/claude-code` against registry.npmjs.org when the binary is missing at container start. registry.npmjs.org is not on the new default-deny allow-list, so this fallback now silently fails (caught, logged as warning, non-fatal) instead of always succeeding as before. Narrow real-world exposure since normal builds pre-install claude at Dockerfile build time, but a genuine undocumented behavior change. Decide: allow-list the npm/bun registry host, or explicitly document that this bootstrap path is now build-time-only.'
+    - title: No CIDR breadth floor on egress-widening
+      id: RbKz
+      date: "2026-07-10"
+      tags:
+        - type:security
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:firewall-enforcement
+        - plan/phase:allow-egress-flag
+      text: '[phase-review, phase-01-firewall-enforcement security-002 & phase-03-allow-egress-flag security-001] No CIDR/prefix-length breadth floor is validated across the two mechanisms that can widen egress: (1) neither bin/profile-installer.js''s network.allow schema check nor docker/init-firewall.sh''s marketplace/network.allow ACCEPT-rule loops validate CIDR breadth -- a profile with network.allow: ["0.0.0.0/0"] silently and completely defeats the port-443 default-deny scoping; (2) is_valid_ipv4_cidr() (--allow-egress) accepts any prefix 0-32 with no lower bound, so --allow-egress 0.0.0.0/0:443 opens the port to the entire IPv4 space in one invocation. Neither is externally exploitable (profile author / --allow-egress operator is the same trust level as the sandbox operator), and the --allow-egress case is an explicit, test-exercised Requirement 1 design choice, not a bug. Worth a single manager/product decision to ratify a consistent fix across both call sites: warn/reject below a reasonable prefix floor (e.g. /16 or /24), or explicitly document that CIDR breadth is the operator''s own responsibility.'
+    - title: Non-atomic firewall flush window
+      id: NlrG
+      date: "2026-07-10"
+      tags:
+        - type:security
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:firewall-enforcement
+      text: '[phase-review, phase-01-firewall-enforcement, security-004] docker/init-firewall.sh flushes the OUTPUT chain (iptables -F/-X) and only re-establishes the default-deny catch-all at the end via incremental `iptables -A` calls, leaving a brief unfiltered window between flush and final DROP rule. Narrow, early-boot-only exposure (suggestion/low confidence). If this matters for the threat model, replace incremental rule-building with a single atomic `iptables-restore` of the fully-assembled ruleset including the final DROP.'
+    - title: network_allow missing from persist triad
+      id: PmJ2
+      date: "2026-07-10"
+      tags:
+        - type:conflict
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:firewall-enforcement
+      text: '[phase-review, phase-01-firewall-enforcement, architecture-002] docs/architecture.md''s "Config persistence and restore" section documents a triad pattern (docker-compose environment: entry + ai.sandbox.<field> container label + running_config_matches() comparison dimension) for profile-derived env vars like AI_SANDBOX_MARKETPLACES. The new AI_SANDBOX_NETWORK_ALLOW (Task 003) matches the environment: half but has no ai.sandbox.network-allow label and isn''t compared in running_config_matches()/surfaced in `ai-sandbox detail`''s Configuration: output. Not currently exploitable (network.allow has no CLI-delta yet, fully covered by PROFILE_COMPOSITION_HASH), but plan/notes/investigation-findings.md commits Phase 3 (--allow-egress) to the same triad shape end-to-end, so this should be closed then (or explicitly documented as deferred) rather than left silently incomplete.'
+    - title: Integration specs broken by CLI-grammar drift
+      id: AQag
+      date: "2026-07-10"
+      tags:
+        - type:bug
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:fix-orphaned-sidecar-teardown
+        - plan/phase:firewall-enforcement
+        - plan/phase:fix-dockerfile-path-drift
+        - plan/phase:concurrent-resource-namespacing
+      text: '[phase-01-fix-orphaned-sidecar-teardown/001-restore-config-for-teardown-commands.md; independently re-confirmed by phase-01-firewall-enforcement, phase-fix-dockerfile-path-drift, and phase-02-concurrent-resource-namespacing work] Several test/integration spec files are stale against the current CLI dispatch grammar, independent of any single task''s diff: (1) test/integration/docker_proxy_spec.sh and test/integration/clean_container_spec.sh invoke a CLI flag ordering (--profile docker start, --clean credtest start) that the current dispatch grammar rejects outright (src/options.sh arg-order bug), producing BeforeAll hook errors; (2) test/integration/lifecycle_spec.sh invokes the retired status command word (replaced by detail), falling through as an unknown per-name dispatch attempt with "Error: ''status'' is not a known instance or profile" -- the live CLI has no bare status command at all. Both are stale from an earlier CLI-grammar rewrite never propagated to these three spec files, and have been independently rediscovered multiple times since (most recently reconfirmed, and explicitly not pursued further as out-of-scope, by a 2026-07-26 task). Recommend a dedicated follow-up task to modernize docker_proxy_spec.sh/clean_container_spec.sh/lifecycle_spec.sh to the current CLI grammar so make test.integration can pass as a whole again.'
+    - title: Stray .ai-sandbox instance log files ignored
+      id: MVL1
+      date: "2026-07-10"
+      tags:
+        - type:bug
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:fix-orphaned-sidecar-teardown
+        - plan/phase:playground-isolation
+      text: '[phase-01-fix-orphaned-sidecar-teardown/002-fix-review-regressions.md; independently re-confirmed by phase-01-playground-isolation/005-integration-test.md] .gitignore only ignores .ai-sandbox*.startup.log, not the .ai-sandbox.<instance/name>.log files that running the integration suite (including named-instance integration tests) writes to the repo root -- these accumulate as untracked stray files. Latent gitignore gap in the existing test suite design, confirmed independently across two separate tasks; not fixed by either since .gitignore is outside both tasks'' assigned files scope.'
+    - title: Sidecar orphaned via new explicit-drop path
+      id: iLwl
+      date: "2026-07-10"
+      tags:
+        - type:bug
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:fix-orphaned-sidecar-teardown
+      text: '[phase-review round 4, arch-review-003] Neither the start/enter recreate (src/index.sh) nor create (src/create.sh) `docker compose ... up -d` invocation passes --remove-orphans. This means the positive scenario task 004 fixed (explicit `start --profile <non-docker>` correctly dropping the docker capability) still leaves the docker-socket-proxy sidecar container running as an orphan after the recreate — confirmed by task 004''s own integration-test comment dismissing the "Found orphan containers" warning as out of scope. Not a correctness regression (the capability-drop itself works), but a cleanup-hygiene gap adjacent to this plan''s whole purpose. Recommend a follow-up task to add --remove-orphans to the start/enter/create up -d invocations, or otherwise tie orphan cleanup to the same should_force_proxy_label_fallback()-style command classification.'
+    - title: 'Round-4 efficiency: redundant inspect calls'
+      id: j7jf
+      date: "2026-07-10"
+      tags:
+        - type:optimization
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:fix-orphaned-sidecar-teardown
+      text: '[phase-review round 4, efficiency-001/002/003] (1) For stop/delete/clean/fix-ssh, a single invocation can now issue up to three separate docker inspect calls against the same container (existence check, ai.sandbox.config label via restore_saved_config(), ai.sandbox.docker-proxy label via is_docker_proxy_label_true()) where the codebase''s own running_config_matches() precedent (followup 4DzF) consolidates exactly this kind of same-container multi-label lookup into one multi-field `docker inspect -f` call. Recommend consolidating into a shared helper. (2) Minor: restore_saved_config()''s profile re-validation loop re-derives _profiles_project_root() per iteration (loop-invariant, negligible at typical list sizes but worth hoisting if profile lists ever grow). (3) Minor: docker_proxy_teardown_spec.sh''s ''stop'' and ''fix-ssh'' Describe blocks each run independent full create/delete cycles for a docker-capable instance despite having no structural need to be separate (fix-ssh could reuse the stopped instance from the stop scenario) — could merge to remove one docker-capable create/delete cycle from the suite''s critical path.'
+    - title: 'Round-5: fix-ssh test could reuse instance'
+      id: zSn1
+      date: "2026-07-10"
+      tags:
+        - type:optimization
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:fix-orphaned-sidecar-teardown
+      text: '[phase-review round 5, efficiency-004 — non-blocking, deliberate choice not an oversight] test/integration/docker_proxy_fix_ssh_explicit_override_spec.sh (task 005) runs its own full docker-capable create/delete cycle for one fix-ssh --profile scenario, structurally identical to docker_proxy_explicit_profile_override_spec.sh''s (task 004) start --profile scenario one file over. Unlike that sibling test, fix-ssh doesn''t trigger resolve_and_download_tools() (src/index.sh), so it lacks the same technical justification for a separate live-Docker create/delete cycle. Task 005''s own Assumptions section explicitly permitted a mocked-docker alternative here. Recommend either merging this scenario into docker_proxy_explicit_profile_override_spec.sh''s existing instance (exercise fix-ssh --profile before deletion) or adding a unit-level mocked-docker equivalent, removing one docker-capable create/delete cycle from the suite''s serialized critical path.'
+    - title: Orphaned firewall-handshake volume
+      id: K4K8
+      date: "2026-07-10"
+      tags:
+        - type:bug
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:firewall-enforcement
+      text: '[phase-review re-review, phase-01-firewall-enforcement, arch-review-001] The new firewall-handshake named Docker volume (docker/docker-compose.yaml) is never removed by `ai-sandbox delete`/`clean` (docker compose down with no -v/--volumes), leaving an orphaned per-instance volume behind for every deleted sandbox instance. Add -v/--volumes to the down calls in src/index.sh''s delete/clean branches, or explicitly docker volume rm the instance-scoped volume, mirroring the project''s existing "close what you open" cleanup convention.'
+    - title: Untested config-drift recreate + sidecar
+      id: Ssa5
+      date: "2026-07-10"
+      tags:
+        - type:enhancement
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:firewall-enforcement
+      text: '[phase-review re-review, phase-01-firewall-enforcement, arch-review-002] Whether Compose reliably recreates the dependent firewall-init sidecar in lockstep whenever ai-sandbox is implicitly recreated via plain `docker compose up -d` on config drift (e.g. a new --add-marketplace value, per running_config_matches()) was never exercised — only the explicit --force-recreate --no-deps ai-sandbox firewall-init pair in fix_ssh() was validated. Low risk (marker''s clear-before-poll design fails loud on a timeout, never silently unprotected) but unverified. Add an integration test or manual verification: change a config-drift-triggering option on a running instance via plain enter/start and confirm the firewall re-applies (or confirm the fail-loud timeout path if it doesn''t).'
+    - title: Stale comment on firewall-handshake volume
+      id: ZiET
+      date: "2026-07-10"
+      tags:
+        - type:documentation
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:firewall-enforcement
+      text: '[phase-01-firewall-enforcement, task 006] docker/docker-compose.yaml''s firewall-handshake volume comment ("the wait stage clears any stale marker before polling") describes the pre-task-006 mechanism. Task 006 moved marker-clearing from the consumer (03-init-firewall) to the producer (init-firewall-sidecar.sh, at the start of its run) to fix a cross-container race. Update the comment to reflect the producer-clears-first invariant.'
+    - title: Token-file staleness on restart (fail-closed)
+      id: QuAe
+      date: "2026-07-10"
+      tags:
+        - type:bug
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:firewall-enforcement
+      text: '[phase-01-firewall-enforcement, task 007] The nonce/token handshake''s expected-token file (written by 03-init-firewall) itself persists across restarts on the shared firewall-handshake volume, and the sidecar reads it on mere existence rather than a content sync to this exact boot. On a restart, if the sidecar reads the token before the current lifecycle''s 03-init-firewall overwrites a stale leftover value, the sidecar signs the completion marker with the wrong token. This is NOT a security regression (03-init-firewall''s content check correctly rejects the mismatched marker, same fail-closed timeout as always) but can cause a spurious full-timeout startup failure in a narrow restart-timing window. Implementer attempted a "wait for observed change" fix, empirically confirmed it closed this gap (6/6) but regressed Task 007''s own required inverted-race scenario (5/5 failed) — reverted rather than ship a broken fix. A proper fix needs a two-way ack protocol (sidecar acks the token it read; consumer only trusts a marker once the ack is confirmed) — larger design change, out of scope for a same-diff self-fix.'
+    - title: --quiet leaks docker-check output to stdout
+      id: Trit
+      date: "2026-07-10"
+      tags:
+        - type:bug
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:fix-dockerfile-path-drift
+        - plan/phase:concurrent-resource-namespacing
+      text: 'Discovered while fixing followup J9mV (Dockerfile PATH drift), confirmed pre-existing on baseline via git stash A/B test -- unrelated to that fix, out of scope for it. Under --quiet, several user-exec/root-exec invocations still print "Checking docker is running... confirmed." to stdout (src/utils.sh:42 area -- qecho -n "Checking docker is running... " followed by an apparently un-guarded echo/print of "confirmed."). This pollutes stdout for tests using exact-match assertions (`The output should eq ...`), causing 10 failures in test/integration/container_spec.sh (sandbox-volumes status, Bun, User UID, Firewall rules, SSH agent forwarding, DEVCONTAINER env, Config isolation) plus similar failures observed in lifecycle_spec.sh, clean_container_spec.sh, and docker_proxy_spec.sh during a full `make test.integration` run. Independently re-confirmed 2026-07-26: docker_proxy_dropped_profile_spec.sh:66 ("The output should include ''deleted''") fails the same way -- delete --quiet''s stdout is correctly suppressed by qecho under --quiet, but the assertion still expects the literal ''deleted'' text. Needs investigation of the docker-running-check and delete/qecho output paths to properly gate all such confirmation text behind QUIET, and update the affected test assertions accordingly.'
+    - title: 'Design note: only the disallowed-host probe i'
+      id: Qp8z
+      date: "2026-07-10"
+      tags:
+        - type:enhancement
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:firewall-enforcement
+      text: '[phase-01-firewall-enforcement/001-author-failing-egress-test.md] Design note: only the disallowed-host probe in the new firewall test is gated by AI_SANDBOX_SKIP_EGRESS_NET; the new allowed-host-reachable probe is also network-dependent but has no opt-out, unlike the existing SSH-auth test''s pattern. Worth reconsidering if a genuinely network-isolated CI runner is ever used. (test/integration/container_spec.sh)'
+    - title: profiles/README.md missing new profiles
+      id: MUou
+      date: "2026-07-11"
+      tags:
+        - type:documentation
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:network-capabilities
+      text: '[phase-02-network-capabilities, task 001] profiles/README.md''s "Available profiles" table lists docker/chromium/mirror/static but not the new web-search profile (and will need host-access/lan-access added too as those land). This file is separate from docs/ai-sandbox-profiles-spec.md and isn''t explicitly in Phase 4''s doc-updates task scope (README.md, docs/architecture.md, docs/ai-sandbox-profiles-spec.md). Update profiles/README.md''s table for all three new network-capability profiles.'
+    - title: web-search missing some IANA ranges
+      id: cMtS
+      date: "2026-07-11"
+      tags:
+        - type:security
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:network-capabilities
+      text: '[phase-review, phase-02-network-capabilities, security-003] The AI_SANDBOX_WEB_SEARCH iptables chain''s RFC-reserved/private exclusion list covers all security-relevant ranges (RFC1918, loopback, link-local incl. cloud-metadata, CGNAT, multicast, reserved) matching Task 001''s explicit spec, but omits a few non-private IANA special-purpose ranges: 192.0.0.0/24 (IETF Protocol Assignments), 192.0.2.0/24 / 198.51.100.0/24 / 203.0.113.0/24 (TEST-NET-1/2/3), 198.18.0.0/15 (benchmarking), 192.88.99.0/24 (deprecated 6to4 relay). No security benefit (none are LAN/host-facing) but worth closing for completeness against the IANA registry.'
+    - title: Boot-window docker exec can race firewall
+      id: Qk6L
+      date: "2026-07-11"
+      tags:
+        - type:security
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:network-capabilities
+      text: '[phase-02-network-capabilities, task 008] The container is docker-exec-able the instant PID 1 starts, during 03-init-firewall''s poll loop, before the firewall is confirmed applied. A docker exec that races the boot window can attach to an unfirewalled shell (empirically confirmed). This window is inherent to Phase 1''s wait-based handshake design (exists in the success path too, ~1-2s typically, bounded by AI_SANDBOX_FIREWALL_WAIT_TIMEOUT default 60s) and unchanged by task 008 (S6_BEHAVIOUR_IF_STAGE2_FAILS=2 only governs what happens after 03-init-firewall returns, not the window before it does). Matters most for `ai-sandbox enter`, whose start_shell (src/utils.sh) execs in right after `up -d` without blocking on the firewall marker. Recommended fix: gate start_shell/enter''s exec on the firewall completion marker, or tie a container healthcheck to 03-init-firewall and have the launcher --wait on it.'
+    - title: Leading-dash allow-egress hostname unguarded
+      id: sakY
+      date: "2026-07-11"
+      tags:
+        - type:bug
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:allow-egress-flag
+      text: '[phase-review, phase-03-allow-egress-flag, correctness-002] is_valid_egress_hostname()''s regex (^[A-Za-z0-9.-]+$) permits a host-part beginning with ''-'' (e.g. "--dport"), which is then passed to `getent ahostsv4 "${_ae_host}"` unguarded in docker/init-firewall.sh. Fails closed today (getent errors, entry warn-and-skipped, no privilege widening), but worth tightening: either reject a leading ''-'' in is_valid_egress_hostname(), or invoke getent with an explicit `--` end-of-options marker (verify glibc getent on the actual base image supports it first).'
+    - title: Label join delimiter confusion (allow-egress)
+      id: YjnD
+      date: "2026-07-11"
+      tags:
+        - type:security
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:allow-egress-flag
+      text: '[phase-review, phase-03-allow-egress-flag, security-002] restore_saved_config() rehydrates CLI_ALLOW_EGRESS by jq-joining the ai.sandbox.config label''s allow_egress JSON array with "|" then splitting on "|" before per-entry validation. A directly-tampered label (requires the same access needed to write the label field at all, so no privilege is actually gained) with a JSON array element embedding a literal "|" can produce a different set of validated entries than the JSON array''s actual elements, since the join/split round-trip isn''t count-preserving. Low severity (attacker could get the identical result by just writing the entry directly), but this delimiter-confusion pattern is shared with the pre-existing saved_marketplaces/saved_plugins handling it was modeled on, so any fix belongs at the shared-pattern level (e.g. re-split and compare element counts, or a NUL-delimited join) not allow-egress-specific.'
+    - title: CRITICAL, previously-unknown finding discover
+      id: FCGy
+      date: "2026-07-11"
+      tags:
+        - type:security
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:network-capabilities
+      text: '[phase-02-network-capabilities/007-fix-capability-ifs-word-splitting.md] CRITICAL, previously-unknown finding discovered during this task''s fail-open verification (out of this task''s file scope to fix): S6_BEHAVIOUR_IF_STAGE2_FAILS is unset everywhere in this project. Empirically confirmed via a real s6-overlay v3.2.0.2 container repro that with it unset, a cont-init.d script exiting nonzero -- including docker/rootfs/etc/cont-init.d/03-init-firewall''s own exit 1 after its 60s wait for the firewall-init sidecar times out -- does NOT halt the container; all later cont-init.d stages still run and the container reports started successfully. This means the ''wait-then-fail-loud'' mechanism the Phase 1 code comments describe does not actually function as documented under this project''s current, unmodified configuration: ANY future failure of the firewall-init sidecar (not just the IFS bug this task fixes) would let ai-sandbox start with an unrestricted default-ACCEPT OUTPUT policy. This undermines the fail-closed guarantee the entire Phase 1 security fix depends on. Confirmed the fix direction empirically: with S6_BEHAVIOUR_IF_STAGE2_FAILS=2 explicitly set, the container DOES correctly halt -- but only after every cont-init.d script in the directory has already run to completion (pass/fail is decided once, at the end, not per-script), so pairing this setting alone may still leave a window unless combined with earlier-ordered guarding. Needs a dedicated, high-priority follow-up task.'
+    - title: 'make lint''s file-discovery glob doesn''t pick '
+      id: J55X
+      date: "2026-07-14"
+      tags:
+        - type:bug
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:playground-isolation
+      text: '[phase-01-playground-isolation/002-docker-overlay-mechanism.md] make lint''s file-discovery glob doesn''t pick up extensionless cont-init.d scripts (pre-existing gap, not in this task''s scope) — worth a follow-up to cover them automatically.'
+    - title: One transient failure observed in the new spe
+      id: r3Q2
+      date: "2026-07-14"
+      tags:
+        - type:bug
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:playground-isolation
+      text: '[phase-01-playground-isolation/005-integration-test.md] One transient failure observed in the new spec''s overlay-fstype assertion during a single heavily-loaded full-suite make test.integration run; not reproduced in 3 isolated reruns before/after. Likely a rare race/resource-contention issue in Task 002''s 06-overlay-playground cont-init mount under heavy concurrent load, or sandbox-environment flakiness. Recommend treating as a follow-up monitoring item rather than a defect in the test.'
+    - title: static_playground shares label-poison risk
+      id: p9cI
+      date: "2026-07-14"
+      tags:
+        - type:security
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:playground-isolation
+      text: '[phase-review, phase-01-playground-isolation, arch-review-002] restore_saved_config() restores static_playground the same unvalidated way as no_isolate_config/clean_slate/enable_all_plugins, per existing precedent. docs/architecture.md already documents an open, deliberately-deferred risk: a container-escape via --docker capability grants enough host Docker access to recreate the container with a poisoned ai.sandbox.config label, which restore_saved_config() then durably re-applies on every subsequent per-instance command. static_playground marginally widens the blast radius of that already-accepted, already-documented risk (a poisoned label could now also silently flip static_playground=true, granting CAP_SYS_ADMIN + apparmor=unconfined via the shared privileges fragment). Not a new risk class — no action required to conform to current architecture — but if/when the project revisits the label-poisoning risk, fold static_playground into that same discussion rather than treating it as newly introduced. Suggestion-severity, medium confidence.'
+    - title: 'Minor process note: the task doc''s own Metada'
+      id: Oe6b
+      date: "2026-07-14"
+      tags:
+        - type:conflict
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:doc-updates
+      text: '[phase-02-doc-updates/001-update-architecture-docs.md] Minor process note: the task doc''s own Metadata lines named role_doc: architect-cloud.md and task-procedure: update-architecture-docs/SKILL.md, differing from the architect-backend.md role and implement-task-only skill chain actually dispatched. The agent additionally consulted the task-doc-named update-architecture-docs/SKILL.md procedure on its own initiative since the task doc''s own Purpose and scope named it. No impact on output quality, but worth checking whether task-doc authoring and dispatch role-derivation are drifting apart for this task type.'
+    - title: 7 pre-existing make test.unit failures (ai_sa
+      id: BV5P
+      date: "2026-07-14"
+      tags:
+        - type:bug
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:playground-isolation
+        - plan/phase:add-host-passthrough
+        - plan/phase:concurrent-resource-namespacing
+        - plan/phase:test-isolation-foundation
+      text: '[First confirmed at phase-01-playground-isolation/001-cli-flag-and-config-persistence.md (2026-07-14); most-detailed confirmation at phase-01-add-host-passthrough/002-thread-add-host-extra-hosts.md (2026-07-18); independently re-confirmed at least three more times through phase-02-concurrent-resource-namespacing and phase-01-test-isolation-foundation (2026-07-26)] 7 pre-existing make test.unit failures (ai_sandbox_spec.sh lines 3181,3190,3199,3273,3283,3293,3392 -- teardown/dropped-profile/fix-ssh dispatch regressions, around profile-restore teardown warnings, dropped-profile sidecar proxy-compose-file inclusion, and fix-ssh clean-slate credential preservation) are confirmed present on baseline via repeated independent git-stash A/B comparisons, unrelated to any of the tasks that flagged them. This is the most repeatedly re-discovered item in this log (independently flagged at least six separate times across four phases spanning 2026-07-14 through 2026-07-26) -- make test.unit does not exit 0 in this environment regardless of task diff, which affects how "validation passes" should be interpreted for any task in this repo. Strongly recommend a dedicated fix task rather than continuing to re-flag it per-task.'
+    - title: Observed ./bin/ai-sandbox.sh start <name> pro
+      id: UoDr
+      date: "2026-07-18"
+      tags:
+        - type:bug
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:add-host-passthrough
+      text: '[phase-01-add-host-passthrough/002-thread-add-host-extra-hosts.md] Observed ./bin/ai-sandbox.sh start <name> producing a container named ''ai-sandbox-'' with empty sandbox-name component and garbled instances ls listing, reproduced with and without --add-host so unrelated to this task''s diff; unverified against a clean environment, flagged as an observation only.'
+    - title: The -u root fix is a correctness fix required
+      id: Dd3N
+      date: "2026-07-18"
+      tags:
+        - type:bug
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:add-host-passthrough
+      text: '[phase-01-add-host-passthrough/004-host-access-visibility.md] The -u root fix is a correctness fix required for Requirement 2 to function, not optional hardening — worth confirming no other docker-exec-based diagnostic read in this codebase makes the same non-root-default assumption against a root-owned path on the firewall-handshake volume.'
+    - title: Positional-field risk in config-match fmt
+      id: uZmo
+      date: "2026-07-18"
+      tags:
+        - type:style
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:add-host-passthrough
+      text: '[phase-review, phase-01-add-host-passthrough, arch-review-003] running_config_matches() (src/utils.sh ~697-770) relies on a hand-maintained, positionally-ordered docker-inspect format string (fmt) and matching IFS read field list, now at 14 fields (grew from 9 to 11 to 14 across three phases). A single misordered insertion or forgotten local declaration would silently misalign every field after it, with no compiler/structural check to catch it — only test coverage. Not blocking, not introduced by this diff (pre-existing pattern, compounded by it). Worth a future followup to consider a self-describing comparison (e.g. decode the same jq-parseable structure the ai.sandbox.config input record already uses) instead of continuing to extend a fixed-position delimited string, now that the field count is large enough for ordinal-alignment risk to be real. No concrete alternative mandated — flagging for awareness.'
+    - title: 'README.md''s Network access section documents '
+      id: t1on
+      date: "2026-07-19"
+      tags:
+        - type:documentation
+        - priority:unspecified
+        - effort:unspecified
+        - plan/phase:doc-updates
+      text: '[phase-02-doc-updates/001-update-architecture-docs.md] README.md''s Network access section documents --allow-egress in prose but has no equivalent coverage for --add-host (pre-existing convention gap, not a regression) — candidate follow-up doc task, out of this task''s scope (docs/architecture.md and docs/ai-sandbox-profiles-spec.md only).'
+    - title: Determine real github subdomain coverage
+      id: KMrt
+      date: "2026-07-22"
+      tags:
+        - plan/phase:firewall-enforcement
+        - type:ambiguity
+        - priority:unspecified
+        - effort:unspecified
+      text: '[Follow-on from tZrJ''s cleanup, resolved 2026-07-22] docker/init-firewall.sh''s dead leading-dot/bare github web-asset allow-list entries (.github.com, githubusercontent.com/.githubusercontent.com, githubassets.com/.githubassets.com, .anthropic.com) have been removed since they were permanently non-functional (iptables -d has no wildcard syntax; the bare domains have no DNS record of their own). Whether ai-sandbox''s traffic actually needs egress to github''s web/asset subdomains (e.g. raw.githubusercontent.com, github.githubassets.com, *.github.com beyond the CIDR-covered git/web IPs) -- and if so, the correct explicit host list to allow -- is still undetermined. This is a judgment call requiring knowledge of what the sandboxed environment''s traffic profile actually touches, not a mechanical fix. (docker/init-firewall.sh)'
+    - title: '[phase-01-anthropic-egress-fix/001-adopt-anth'
+      id: RJoS
+      date: "2026-07-23"
+      tags:
+        - type:ambiguity
+        - plan/phase:anthropic-egress-fix
+        - priority:unspecified
+        - effort:unspecified
+      text: '[phase-01-anthropic-egress-fix/001-adopt-anthropic-cidr-rule.md] make test.integration must be re-run in a clean environment (no live host claude/claude-mem processes) before this task''s api.anthropic.com reachability assertion and the full Firewall rules block are considered fully validated end-to-end.'
+    - title: src/index.sh exports a PROFILE_IMAGE_TAG vari
+      id: 7UqC
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:test-isolation-foundation
+        - priority:unspecified
+        - effort:unspecified
+      text: src/index.sh exports a PROFILE_IMAGE_TAG variable (sourced from bin/profile-installer.js's output) that appears to be dead/unused downstream — the actual AI_SANDBOX_IMAGE_TAG is built solely via profile_image_suffix() reading PROFILE_COMPOSITION_HASH, never PROFILE_IMAGE_TAG. Pre-existing, unrelated to this task's fix, out of scope to change here — potential cleanup follow-up.
+    - title: 'Generated-file manual edit: make/60-test.inte'
+      id: ZTNl
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:test-isolation-foundation
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Generated-file manual edit: make/60-test.integration-bash.mk was hand-edited to add the HOME= staging prefix to its two recipe lines. The file''s header/footer are intact but its trailing ''# @sdlcforge/gen-make hash: 305f7ef684ee'' comment is now stale/mismatched against the manual edit. A future gen-make regeneration will not know about this customization and could silently drop the wiring — whoever next regenerates make/ needs to reapply this two-line change.'
+    - title: Concurrency limitation (deliberately deferred
+      id: mdOQ
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:test-isolation-foundation
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Concurrency limitation (deliberately deferred to phase 2/3 per plan): the fixed fixture path is not safe against two simultaneous staged-HOME make test.integration runs — both would target the same fixture directory and the same task-001-derived image tag. Not a defect in this task''s scope.'
+    - title: .claude/ pre-creation necessity unverified wi
+      id: Xa30
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:test-isolation-foundation
+        - priority:unspecified
+        - effort:unspecified
+      text: '.claude/ pre-creation necessity unverified within this task''s own scope: kept per Requirement 3''s default-safe instruction, but this task''s validation never reaches an actual docker compose up/bind-mount step, so whether Docker/macOS auto-create behavior would have handled .claude/ gracefully on its own remains unconfirmed. Task 003/004 (which do exercise real container starts) are better positioned to confirm or refute.'
+    - title: The dscl-unavailable fail-soft test case coul
+      id: ralq
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:test-isolation-foundation
+        - priority:unspecified
+        - effort:unspecified
+      text: 'The dscl-unavailable fail-soft test case could not be preserved as originally written: once dscl/id are called by absolute path, no shell-function mock can intercept them, and the real dscl/id pair cannot be forced to fail deterministically for a working macOS test account. Substituted an equivalent-class deterministic fail-soft test (nonexistent-directory $HOME) plus the retained non-macOS-host case. Flagging in case the manager wants this test-strategy trade-off reviewed explicitly.'
+    - title: Staged-HOME fixture fixed path symlink risk
+      id: fkD2
+      date: "2026-07-25"
+      tags:
+        - plan/phase:phase-01-test-isolation-foundation
+        - type:security
+        - priority:unspecified
+        - effort:unspecified
+      text: '[phase-review re-review, phase-01-test-isolation-foundation, security-003 — minor, low confidence] test/integration/support/stage-home.sh uses a fixed, predictable path (${TMPDIR:-/tmp}/ai-sandbox-test-home) rather than mktemp -d (the pattern used elsewhere in this codebase for test $HOME staging). The fixed-path choice is deliberate and documented (image-tag/build-cache stability across make test.integration runs) and already carries a documented "not concurrency-safe" caveat. On a host where $TMPDIR (or /tmp) is writable by other local users, an attacker who pre-creates a symlink at that fixed path before this script runs could redirect the mkdir -p/file-write calls into an attacker-influenced location, which would then be bind-mounted into the container as the "isolated" $HOME. macOS''s per-user, non-world-writable $TMPDIR mitigates this in the project''s primary (macOS-first, single-user-workstation) target environment; realistic only on a shared/multi-tenant host with a world-writable temp directory. If this fixture is ever expected to run on such a host, consider a symlink-safe creation pattern (e.g. an ownership check on the resolved path before writing) before treating its content as trustworthy.'
+    - title: Requirement 1's parenthetical (a global varia
+      id: YrpG
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:concurrent-resource-namespacing
+        - priority:unspecified
+        - effort:unspecified
+      text: Requirement 1's parenthetical (a global variable incremented on each call) is not literally achievable given the function's own echo/command-substitution calling convention — implemented as a functionally equivalent file-backed counter instead, with the discrepancy and rationale recorded in the doc comment and the task doc's Status section. Flagging in case phase 3's rollout tasks or a reviewer expected the literal in-process-variable mechanism.
+    - title: Three pre-existing ShellSpec 'unasserted outp
+      id: KLXP
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: Three pre-existing ShellSpec 'unasserted output' warnings in web_search_spec.sh's firewall-block assertions, independent of this task's naming change — left as-is, pre-existing test-quality gap out of this task's scope.
+    - title: Per Requirement 3 (document the accepted limi
+      id: 0N1q
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Per Requirement 3 (document the accepted limitation): two concurrent make test.integration runs will serialize (bounded ~180s wait) on these two files specifically — an accepted, intentional trade-off, not a regression, and not a complete instance of success criterion (b) for these two files. Visible for task 6''s full-suite live-run assessment.'
+    - title: sandbox-volumes diff directory-vs-absent-dire
+      id: ypaH
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: 'sandbox-volumes diff directory-vs-absent-directory behavior: docker/rootfs/usr/local/bin/sandbox-volumes''s cmd_diff() (diff -urN) hard-errors (''Is a directory'', exit 2) when asked to diff a top-level directory that exists only on the container-overlay side against a host side where that directory is entirely absent — a real, reproducible GNU diffutils 3.12 limitation a real user would also hit. Worked around in the test by diffing the file directly; the underlying tool behavior is worth a UX fix (e.g. mkdir -p the absent lower-side directory before diffing) — out of this task''s file scope.'
+    - title: New environmental finding (not previously tra
+      id: DCkM
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: 'New environmental finding (not previously tracked): clean_container_spec.sh cannot be positively validated from inside a dispatched coding-agent''s Bash-tool session because that session''s permission classifier denies direct Keychain reads that ensure_clean_slate_credentials() (src/credentials.sh) needs. Recommend filing a followup referencing src/credentials.sh and test/integration/clean_container_spec.sh so future validation runs know this file needs a genuine interactive terminal session with real Keychain access.'
+    - title: make qa cannot serve as a single pass/fail ga
+      id: Xp1s
+      date: "2026-07-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:spec-rollout-and-followup-closure
+        - priority:unspecified
+        - effort:unspecified
+      text: make qa cannot serve as a single pass/fail gate today since make halts at the first failing prerequisite before reaching lint/test.unit (Makefile fragments are generated, not in this task's scope to change) — worth tracking so future phase-closeout validation tasks know to verify make lint and make test.unit as separate invocations instead of relying on make qa's exit code alone.
+    - title: Stale .shellspec-gap comments across 10 specs
+      id: 1ej4
+      date: "2026-07-26"
+      tags:
+        - plan/phase:phase-03-spec-rollout-and-followup-closure
+        - type:documentation
+        - priority:unspecified
+        - effort:unspecified
+      text: '[phase-review, phase-03-spec-rollout-and-followup-closure, correctness-006] Ten integration spec files (add_host_spec.sh, allow_egress_spec.sh, host_access_spec.sh, lan_access_spec.sh, network_allow_spec.sh, container_spec.sh, docker_proxy_spec.sh, multi_capability_spec.sh, web_search_spec.sh, container_boot_spec.sh, lifecycle_spec.sh) carry an explicit `Include "$PWD/test/spec_helper.sh"` (or the unique-instance-name.sh equivalent) accompanied by a comment asserting .shellspec never auto-loads spec_helper.sh via --require/--helperdir. This same phase''s diff actually fixed .shellspec to add --helperdir test and --require spec_helper, so the comments now misdescribe the current, final state — the explicit Include calls are harmless (idempotent re-sourcing) but the comments could mislead a future reader into thinking the gap is still open. Recommend either removing the now-redundant Include lines, or updating the comments across all ten files to note .shellspec has since been fixed and the Include is now belt-and-suspenders.'
