@@ -580,3 +580,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: This task edited test/integration/argv_passthrough_spec.sh's 'claude --help' assertion (re-expressed to check stderr contains 'claude' + exit 127, since the shim now intercepts the OCI exec and changes which layer reports 'not found') but could not verify this against a live container (none exists on this host) - task 005 should confirm this assertion on its first real-container run, since task 005 is the integration-test task that will actually build and run against a live image.
+    - title: While iterating, a shellspec --focus invocati
+      id: zcfP
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-transport-fidelity
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: While iterating, a shellspec --focus invocation was mistyped without a file argument and briefly ran the project's full default spec set (including destructive tests) before being killed ~2 min in - built 3 ai-sandbox:profile-* images (normal cached artifacts) and untagged the destructive suite's own fixture images; no containers left running, no user data touched, but a handful of ai-sandbox-*_firewall-handshake volumes exist that could not be distinguished as pre-existing vs. from this run. Flagging for awareness/cleanup, not urgent.
