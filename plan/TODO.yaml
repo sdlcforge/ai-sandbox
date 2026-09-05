@@ -157,7 +157,8 @@ phases:
           tier: opus-high
           git:
             branch: plan/flow-claude-ai-sandbox-07-001
-            commit: []
+            commit:
+                - 1bb498d
             merge: null
         - number: 2
           slug: implement-mounts-in-profile-installer
