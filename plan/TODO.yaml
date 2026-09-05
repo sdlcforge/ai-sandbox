@@ -46,6 +46,16 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 5
+          slug: document-argv-contract
+          title: Document The Argv Passthrough Contract And Breaking Change
+          path: phase-05-exec-argv-passthrough/005-document-argv-contract.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 6
       slug: exec-transport-fidelity
       title: 'Exec Transport Fidelity: Signal And TERM Forwarding'
