@@ -18,3 +18,7 @@ phases:
       slug: mirror-mode-credentials
       title: Mirror-Mode Container Credentials
       tasks: []
+    - number: 9
+      slug: config-overlay-ownership
+      title: Copy-On-Write Overlay Ownership
+      tasks: []
