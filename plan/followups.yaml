@@ -640,3 +640,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: Pre-existing *_firewall-handshake volumes remain on the host (docker-proxy-88221-1, flow-research-tmp2, multi-capability-93938-1, web-search-4091-1, web-search-98855-1) - present before this task started, not this task's to remove.
+    - title: Deliberately not covered (outside this task's
+      id: FELG
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-transport-fidelity
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Deliberately not covered (outside this task''s Requirements): the user-exec-with-no-trailing-command edge case (shim now yields ''no command given''/exit 2) - confirmed expected per task 004 but not asserted anywhere in the suite.'
