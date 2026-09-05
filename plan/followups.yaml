@@ -700,3 +700,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'IMPORTANT for task 003''s dispatch: both this task''s original doc and task 003''s doc state the pre-existing cross-source mount collision is one Docker rejects at container create. Empirically this is false - through the Compose path the collision is a silent last-wins drop, and in the volume-maps + file://-marketplace case the survivor is the marketplace''s :ro entry (a silent read-write to read-only downgrade). Task 003''s ''empirically confirm the current failure mode'' requirement should be read as confirming the silent-drop shape, not a create-time error.'
+    - title: Design additions beyond the Requirements' enu
+      id: LIGM
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:profile-declared-mounts
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Design additions beyond the Requirements'' enumerated decisions, approved by the manager for tasks 002/003 to implement: (a) an optional: true per-entry flag (warn-and-skip on missing src rather than hard error); (b) a reserved-destination rejection list in profile-installer.js (/run/ai-sandbox, /mnt/ai-sandbox, /var/lib/ai-sandbox-rw, /var/lib/ai-sandbox-overlay, /var/lib/ai-sandbox-firewall prefixes, plus exact ${HOME}/.claude and ${HOME}/.config) - needed because ${GENERATED_COMPOSE} is appended to COMPOSE_FILES after every base/overlay file, so an unguarded declared mount would silently replace the SSH-agent socket, firewall handshake volume, or ~/.claude/~/.config identity mounts; (c) single-quoted YAML emission in generate_volume_override(), which also fixes a latent pre-existing bug (an unquoted volume-maps/dot-dir/marketplace path containing '' #'' truncates and Compose reinterprets the remainder as an anonymous named volume).'
