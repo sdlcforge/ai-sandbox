@@ -279,7 +279,8 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/flow-claude-ai-sandbox-09-001
-            commit: []
+            commit:
+                - 18186a6
             merge: null
         - number: 2
           slug: sandbox-volumes-reown-verb
