@@ -39,7 +39,8 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/flow-claude-ai-sandbox-05-003
-            commit: []
+            commit:
+                - a1871d8
             merge: null
         - number: 4
           slug: integration-coverage-argv-round-trip
