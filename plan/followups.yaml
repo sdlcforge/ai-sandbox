@@ -670,3 +670,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: Two of the eight new integration hardening test cases (read-wrong-starttime, read-foreign-uid) do not discriminate against the base commit for an unrelated reason (base helper's single-variable read already treats the two-field record as malformed) - still meaningful as regression guards against a future implementation that records the binding but doesn't check it, but flagged for honesty since the task's Validation asked for tests that fail pre-hardening.
+    - title: A pre-existing make test.unit baseline of 7 f
+      id: ItFc
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-transport-fidelity
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: A pre-existing make test.unit baseline of 7 failures (teardown/dropped-profile/fix-ssh describe blocks, same symptom class as followup Trit but this task could not confirm it's the identical tracked instance since Trit's own text describes an integration-suite baseline) - confirmed identical on base commit, not investigated, out of scope.
