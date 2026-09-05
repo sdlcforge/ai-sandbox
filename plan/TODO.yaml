@@ -177,7 +177,17 @@ phases:
     - number: 8
       slug: mirror-mode-credentials
       title: Mirror-Mode Container Credentials
-      tasks: []
+      tasks:
+        - number: 1
+          slug: token-intake-and-transport-decision
+          title: Token Intake And Transport Decision
+          path: phase-08-mirror-mode-credentials/001-token-intake-and-transport-decision.md
+          done: false
+          tier: opus-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 9
       slug: config-overlay-ownership
       title: Copy-On-Write Overlay Ownership
