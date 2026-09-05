@@ -232,4 +232,109 @@ Describe 'exec transport fidelity (phase-06-exec-transport-fidelity)' integratio
       End
     End
   End
+
+  # Deliberately LAST in this file. The read-side cases hand the root-
+  # privileged delivery helper deliberately hostile pid files; if one of the
+  # guards under test regressed, the blast radius is a signal delivered
+  # somewhere inside this throwaway instance, and nothing above should be
+  # asked to run afterwards.
+  Describe 'pid-file rendezvous hardening (phase-06 task 006)'
+    # The pid directory is world-writable (tmpfs, mode 1777) and delivery is
+    # always `-u root`, so before this task any co-resident process could
+    # overwrite a session's pid file -- ordinary same-owner file-write
+    # permission, no race -- and redirect an operator's Ctrl-C into a
+    # root-privileged `kill` against a process group of its choosing. The
+    # shim now records `<pid> <start-time>` under noclobber, and the helper
+    # refuses anything that is not a plain regular file naming that same
+    # process instance, owned by the pid file's own owner.
+    #
+    # These run against a live container because every mechanic involved is
+    # a Linux property evaluated by the container's /bin/sh: /proc start
+    # times, O_EXCL vs a symlink, file-vs-process ownership. The macOS host
+    # running these specs has no /proc at all.
+    hardening_probe() {
+      test/integration/support/exec-pidfile-hardening-probe.sh "${instance_name}" "$1"
+    }
+
+    Describe 'the write side'
+      It 'refuses a symlink pre-placed at the pid-file path instead of following it'
+        # For root-exec the shim itself runs as root, so following a planted
+        # symlink is a root-privileged create-or-truncate of an
+        # attacker-chosen file. Recording is best-effort by contract, so the
+        # command must still run.
+        When call hardening_probe write-symlink
+        The status should be success
+        The output should include 'COMMAND_RAN=yes'
+        The output should include 'DECOY_INTACT=yes'
+        The output should include 'PATH_STILL_SYMLINK=yes'
+        The output should include 'SHIM_WARNED=yes'
+      End
+
+      It 'refuses to overwrite a regular file already occupying the pid-file path'
+        # The host mints a fresh path per invocation, so an occupied one is
+        # never legitimate -- noclobber makes the write fail rather than
+        # truncate whatever is there.
+        When call hardening_probe write-existing-file
+        The status should be success
+        The output should include 'COMMAND_RAN=yes'
+        The output should include 'FILE_INTACT=yes'
+        The output should include 'SHIM_WARNED=yes'
+      End
+
+      It 'records a pid and start time that identify the exec-d process itself'
+        # Both halves survive execve, which is what makes the record name one
+        # specific process *instance* rather than a reusable number.
+        When call hardening_probe write-binding
+        The status should be success
+        The output should include 'RECORD_PID_MATCHES=yes'
+        The output should include 'RECORD_STARTTIME_MATCHES=yes'
+      End
+    End
+
+    Describe 'the read side'
+      It 'refuses a symlink at the pid-file path, distinctly from an absent pid file'
+        # Helper exit 6 and probe exit 2 are both "not a regular file", which
+        # the host reports as tampering -- never as the "pid file not yet
+        # written" case, whose backstop response is to RE-RUN the command.
+        When call hardening_probe read-symlink
+        The status should be success
+        The output should include 'HELPER_RC=6'
+        The output should include 'PROBE_RC=2'
+      End
+
+      It 'refuses a bare-pid record with no invocation binding'
+        When call hardening_probe read-legacy-pid
+        The status should be success
+        The output should include 'HELPER_RC=3'
+        The output should include 'TARGET_ALIVE=yes'
+      End
+
+      It 'refuses a live pid whose recorded start time does not match'
+        When call hardening_probe read-wrong-starttime
+        The status should be success
+        The output should include 'HELPER_RC=3'
+        The output should include 'TARGET_ALIVE=yes'
+      End
+
+      It 'refuses to signal a root-owned process named by a user-owned pid file'
+        # The escalation the finding described: delivery is root, so without
+        # this check a same-uid process gets "root signals any process group
+        # I name" out of a four-byte file write.
+        When call hardening_probe read-foreign-uid
+        The status should be success
+        The output should include 'TARGET_UID=0'
+        The output should include 'HELPER_RC=3'
+        The output should include 'TARGET_ALIVE=yes'
+      End
+
+      It 'still delivers to an untampered record'
+        # The guards must not cost the happy path: an intact record is
+        # verified and signalled exactly as before.
+        When call hardening_probe read-valid
+        The status should be success
+        The output should include 'HELPER_RC=0'
+        The output should include 'TARGET_ALIVE=no'
+      End
+    End
+  End
 End

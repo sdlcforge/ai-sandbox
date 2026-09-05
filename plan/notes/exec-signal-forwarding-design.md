@@ -45,11 +45,12 @@ group at scheduled times.
 | Pid directory | `/run/ai-sandbox/exec-pids` |
 | tmpfs mount | `- /run/ai-sandbox/exec-pids:mode=1777` in the **base** `docker/docker-compose.yaml` |
 | Token shape | `<host-pid>-<epoch-seconds>-<RANDOM>`, charset restricted to `[A-Za-z0-9._-]` |
+| Pid-file record | `<pid> <start-time>` (`/proc/<pid>/stat` field 22), written under `set -C` — see [§7](#7-pid-file-integrity-invocation-binding-and-symlink-safety) |
 | Pid-file lifecycle | Shim writes on start; host removes it only when it already opened a signal channel; shim opportunistically prunes dead entries once the directory exceeds 64 files |
-| Signal delivery | One `docker compose exec -T -u root ai-sandbox sh -c '<helper>' …` per signal, targeting the **process group** (`kill -<sig> -<pid>`), falling back to the bare pid |
+| Signal delivery | One `docker compose exec -T -u root ai-sandbox sh -c '<helper>' …` per signal, targeting the **process group** (`kill -<sig> -<pid>`), falling back to the bare pid, and only after the record verifies ([§7](#7-pid-file-integrity-invocation-binding-and-symlink-safety)) |
 | Retry policy | The bounded wait happens **inside** that one exec: 100 iterations × `sleep 0.02` ≈ 2 s, then give up with a warning |
 | Signals trapped | `INT`, `TERM`, `HUP`, `QUIT` — all forwarded **unconditionally**; no TTY gate |
-| Stale-container detection | Primary: image label `ai.sandbox.exec-shim="1"` read with one `docker inspect` (~15 ms). Backstop: exit `126`/`127` **and** no pid file → re-run without the shim |
+| Stale-container detection | Primary: image label `ai.sandbox.exec-shim` read with one `docker inspect` (~15 ms); its value is the shim's **protocol version**, currently `"2"`. Backstop: exit `126`/`127` **and** no pid file → re-run without the shim |
 | Backgrounding | `exec 3<&0` then `… <&3 &`; a bare `&` is a hard failure |
 
 Measured cost of the whole design on the happy path: **+9 ms** (`74.3 ms` → `83.2 ms` median for
@@ -556,7 +557,151 @@ The backstop's one cosmetic cost: on the label-missing-but-somehow-reached path 
 error text reaches the user's stderr before the warning. That is acceptable, and with the label
 check in place it should never be seen in practice.
 
+## 7. Pid-file integrity: invocation binding and symlink safety
+
+**Added by [task 006](../phase-06-exec-transport-fidelity/006-harden-pid-file-rendezvous.md),
+after the phase-boundary security review, and resolved empirically against a live container on
+2026-09-05. This section is normative and supersedes the pid-file record format and the delivery /
+backstop bodies shown in the task-003/004 reference implementations below, which predate it.**
+
+### What was wrong
+
+The rendezvous the sections above settle is a *path plus a number* in a world-writable directory
+(`mode=1777`, §4), read back by a helper that always runs `-u root` (§5). Nothing bound either half
+to the invocation that created it, which gave two independent gaps:
+
+1. **No invocation binding.** Any co-resident process sharing the exec session's uid could overwrite
+   an existing pid file with a number of its choosing — ordinary same-owner write permission, no
+   race. The next forwarded signal then became `kill -<sig> -<attacker-chosen-pgid>` executed *by
+   root*, which is a privilege escalation, not merely a misdirected signal: it reaches process
+   groups the attacker could not signal itself.
+2. **No symlink/TOCTOU protection.** `printf … > "${_pid_file}"` follows symlinks. Under `root-exec`
+   the shim is root, so a pre-placed symlink turned the record into a root-privileged
+   create-or-truncate of an attacker-chosen file. Independently, the always-root read side
+   (`read` in the delivery helper, `test -e` in the 126/127 backstop) followed the same class of
+   symlink into a root-privileged open of an arbitrary path.
+
+Plus one reporting gap: the host swallowed helper exit `3`, so a delivery defeated by either gap was
+indistinguishable from one that succeeded.
+
+### The record: `<pid> <start-time>`
+
+The shim reads its own start time — `/proc/<pid>/stat` field 22, clock ticks since boot — and writes
+`<pid> <start-time>`. The field is assigned by the kernel at fork and **survives `execve`**, which is
+what makes it usable here: the shim records before it `exec`s, and the value still describes the
+process the caller actually ran. Verified directly, by having the exec'd command report its own
+identity and compare:
+
+```text
+$ … -e AI_SANDBOX_EXEC_PID_FILE=$P sandbox-exec-shim sh -c 'cat $P; echo self=$$ …'
+29 238821812
+self=29
+```
+
+Parsing is `${line##*') '}` and then field 20, **not** `awk '{print $22}'`: `comm` (field 2) is
+parenthesized and may itself contain spaces and `)`, and awk gets that wrong where the
+last-`') '` split does not:
+
+```text
+/proc/N/stat: 10 (we (ird) sh) S 1 1 1 0 -1 … 238792174 …
+  last-') ' split -> 238792174   (correct)
+  awk '{print $22}' -> 1         (wrong)
+```
+
+`set --` inside a shell function replaces only that function's own positional parameters, so the
+shim can split the stat line without disturbing the `"$@"` it is about to `exec` — confirmed under
+dash, which is what `/bin/sh` is in this image.
+
+### The guards, and what each one is for
+
+Write side (the shim):
+
+- Skip recording entirely, **loudly**, if anything already occupies the path (`-e` or `-L`). The
+  host mints a fresh path per invocation, so an occupied one is never legitimate. This is the shim's
+  only warning; every other recording failure stays silent and still runs the command, per §4.
+- Write under `set -C` (noclobber ⇒ `O_EXCL`), which closes the window between that test and the
+  write and refuses a symlink rather than following it. Verified against a live symlink, a *dangling*
+  symlink, and a pre-existing regular file — all three refused, target and content untouched, while
+  a fresh path still writes.
+- The prune loop sweeps symlinks and non-regular entries without reading them, and reads the record
+  as two fields (a single-variable `read` would take the whole `<pid> <start-time>` line and mark
+  every *live* entry stale).
+
+Read side (the delivery helper, `AI_SANDBOX_EXEC_SIGNAL_HELPER`) — in order:
+
+| Check | Why |
+| --- | --- |
+| `[ -L ]`, then regular-file | As root, following a planted symlink is an arbitrary-file read |
+| `<pid> <start-time>`, both numeric | A bare pid is a pre-hardening record; refuse rather than trust it |
+| `pid > 1` | `kill -<sig> -1` means *every process I can signal*: a forged `1` would turn one Ctrl-C into a container-wide kill |
+| `/proc/<pid>` start time equals the record | The invocation binding proper; also closes the recycled-pid window §2 listed as a residual risk |
+| process uid equals the **pid file's** uid | The escalation bound (below) |
+
+The last check is the one that actually stops gap 1, and it is worth being explicit about why the
+start time alone does not: `/proc` is world-readable, so an attacker can read the start time of *any*
+process and forge a perfectly well-formed `<pid> <start-time>` pair for a process it does not own.
+What it cannot do is make the kernel say that process is *its own*. Since delivery is `-u root` by
+settled contract (§5) — the cheap fix of delivering as the exec user was considered and is out of
+scope — the helper re-imposes that privilege bound in software: a `${HOST_USER}`-owned pid file can
+only ever cause a `${HOST_USER}`-owned process group to be signalled, which is exactly what that user
+could have done directly. Verified both ways against a live container: a user-owned pid file naming a
+root-owned process is refused and the root process survives; an untampered record still delivers.
+
+The 126/127 backstop gets its own probe script (`AI_SANDBOX_EXEC_PID_FILE_PROBE`) for the same
+reason, because its answer decides whether the caller's command is run a **second** time: a bare
+root `test -e` follows a planted symlink and would report "absent" for a command that did run —
+a silent double execution. Its answers are `0` regular file present / `1` absent / `2` present but
+not a regular file, and `2` produces a warning and no re-run.
+
+### Exit codes and what the operator sees
+
+| Code | Meaning | Host behavior |
+| --- | --- | --- |
+| 0 | delivered | silent |
+| 3 | record failed verification (malformed, forged, or start-time/uid mismatch) | **warns**, naming tampering as a possible cause |
+| 4 | nothing alive left to signal | silent — a process that finished first is a normal race |
+| 5 | pid file never appeared within the bound | warns (unchanged) |
+| 6 | pid-file path is not a regular file | **warns**, naming the path |
+
+3 and 6 are new warnings. Before them, a signal defeated by tampering looked exactly like one that
+was delivered — which is the whole reason a `4`-style silent path is *not* acceptable for them.
+
+### Version skew: the label carries a protocol version
+
+`LABEL ai.sandbox.exec-shim` moves from `"1"` to `"2"`, and `AI_SANDBOX_EXEC_SHIM_LABEL_VALUE`
+(`src/utils.sh`) must move with it whenever the record format changes again. This matters because
+`user-exec` does not recreate containers (§6): a container still running a `"1"` image writes bare
+pids, which this helper correctly refuses, and without the bump every forwarded Ctrl-C on such a
+container would produce a tampering warning the user cannot act on. With it, that container takes the
+already-designed pre-shim path instead — today's direct exec plus the actionable "rebuild and
+restart" warning.
+
+### Residual risks specific to this hardening
+
+- **A same-uid attacker can still misdirect a signal within its own uid.** It can delete its own
+  session's pid file (sticky bit permits the owner) and substitute a valid record for another process
+  group it owns. The result is a lost forwarding channel and a signal delivered to a group the
+  attacker was already entitled to signal itself — a denial of forwarding, not an escalation.
+- **A residual TOCTOU remains on the read side.** The `-L`/regular-file test and the subsequent
+  `read` are separate syscalls; POSIX `sh` has no `O_NOFOLLOW` open. Winning that window requires
+  same-uid write access to the directory *and* precise timing against a single ~72 ms exec, and it
+  buys only what the bullet above already grants.
+- **Group members that changed uid.** The uid check binds the process *group leader*. A descendant
+  that gained privilege (e.g. through `sudo`) is still in that group and would receive the signal.
+  Unchanged from the pre-hardening behavior, and inherent to process-group delivery.
+- **The helper fails closed if `stat` is missing.** Reading the pid file's owner uid needs one
+  external `stat -c %u`; if it were unavailable the helper refuses (exit 3) rather than skipping the
+  check. Acceptable in a fixed Ubuntu-derived image, and the integration suite exercises it.
+- **Recording depends on a readable `/proc`.** If the start time cannot be read the shim records
+  nothing at all rather than falling back to a bare pid — forwarding degrades to the exit-5 warning
+  instead of silently reverting to the unverifiable format.
+
 ## Reference implementations
+
+The two blocks below are the task-003/004 originals as they stood when this spike concluded. They
+are retained for the rationale embedded in them; where they conflict with
+[§7](#7-pid-file-integrity-invocation-binding-and-symlink-safety) — the pid-file record format, the
+delivery helper body, and the backstop's `test -e` — §7 is the contract.
 
 Both are shellcheck-clean under the version `make lint` uses (`shellcheck 0.11.0`) and were the exact
 artifacts the final validation below ran against. The shim needs no Makefile change to be linted:
@@ -903,9 +1048,14 @@ risk is judged more expensive than the shim.
 - **The fallback re-run assumes the failed exec had no effect.** True for `126`/`127` from the OCI
   runtime, because the process never started — but it does mean the OCI error text reaches the user's
   stderr before the warning on that path.
-- **Signalling a recycled container pid** is theoretically possible in the microseconds between the
-  command finishing and the trap handler running. Not reachable in practice, and closing it fully
-  would reintroduce the process-group orphan bug documented in section 2.
+- **Signalling a recycled container pid** was theoretically possible in the microseconds between the
+  command finishing and the trap handler running. Closed by the `<pid> <start-time>` binding in
+  [§7](#7-pid-file-integrity-invocation-binding-and-symlink-safety): a recycled pid has a different
+  start time, so the helper refuses instead of signalling the wrong process. The refusal is reported
+  (exit 3), not silent — it is indistinguishable at the helper from deliberate tampering.
+- **The pid-file rendezvous carries its own residual risks** now that it verifies rather than
+  trusts; they are listed in [§7](#residual-risks-specific-to-this-hardening) rather than repeated
+  here.
 - **The rig bypassed s6-overlay** (`entrypoint: []`) to avoid the firewall sidecar. Nothing measured
   here depends on s6, but the in-container process's parent is pid 1 either way, and the real image's
   `/init` reaps — the `init: true` substitution reproduced that. Task 005's integration coverage is

@@ -127,3 +127,78 @@ architecture-conformant and out of scope here.
 - [Task 001 — signal-forwarding design spike](001-signal-forwarding-design-spike.md)
 - [Task 003 — container exec signal shim](003-container-exec-signal-shim.md)
 - [Task 004 — host signal trap forwarding](004-host-signal-trap-forwarding.md)
+
+## Status
+
+**succeeded — 2026-09-05.**
+
+### Mechanism chosen
+
+**Invocation binding (Requirement 1).** The recommended `/proc` start-time approach was practical in
+the shim's `#!/bin/sh` (dash) environment and is implemented: the shim writes `<pid> <start-time>`
+(`/proc/<pid>/stat` field 22), and the delivery helper re-reads it and refuses on a mismatch. Parsing
+splits on the **last** `') '` rather than using `awk '{print $22}'`, because `comm` is parenthesized
+and may contain spaces (verified: awk returns `1` for a command named `we (ird) sh`); `set --` inside
+a shell function does not disturb the shim's `"$@"`.
+
+Start time alone was judged **insufficient** against the finding's actual threat, and one further
+check was added: `/proc` is world-readable, so an attacker can read any process's start time and
+forge a well-formed pair for a process it does not own. The helper therefore also requires the
+**recorded process's uid to equal the pid file's own uid**. Since delivery must stay `-u root` (out
+of scope per this task's Purpose), that check is what re-imposes the privilege bound: a
+`${HOST_USER}`-owned pid file can only ever cause a `${HOST_USER}`-owned process group to be
+signalled. It additionally refuses `pid <= 1`, because `kill -<sig> -1` means "every process I can
+signal" — a forged `1` would have turned one forwarded Ctrl-C into a container-wide root kill.
+
+**Symlink safety (Requirement 2).** Write side: the shim skips recording (loudly) if anything already
+occupies the path, and writes under `set -C` (noclobber ⇒ `O_EXCL`) so the create cannot follow a
+symlink planted in the check-to-write window. Its prune loop also sweeps symlinks/non-regular entries
+without reading them. Read side: the delivery helper rejects a symlink or non-regular file with a new
+exit `6`, and the 126/127 backstop replaces its bare root `test -e` with a `[ -L ]`-guarded probe
+script whose answers are `0` regular file present / `1` absent / `2` not a regular file — `2` warns
+and re-runs nothing, because a symlink would otherwise make `test -e` report "absent" for a command
+that did run and silently execute it twice.
+
+**Reporting (Requirement 3).** Helper exit `3` (verification failed) and the new exit `6` each get
+their own operator warning, distinct from exit `5`'s benign "did not record a pid in time". Exit `4`
+stays silent, as the task specifies.
+
+**Version skew.** `LABEL ai.sandbox.exec-shim` moved `"1"` → `"2"` (a protocol version, mirrored by
+`AI_SANDBOX_EXEC_SHIM_LABEL_VALUE` in `src/utils.sh`). Without it, a container still running a
+pre-hardening image writes bare pids and would produce a tampering warning on every forwarded signal;
+with it, that container takes the phase's already-designed pre-shim degradation instead.
+
+### Residual risk
+
+Recorded in full in the design note's new
+[§7 residual risks](../notes/exec-signal-forwarding-design.md): a same-uid attacker can still
+misdirect a signal *within its own uid* (denial of forwarding, not escalation); a narrow read-side
+TOCTOU remains because POSIX `sh` has no `O_NOFOLLOW`; the uid check binds the group *leader*, not
+every group member; the helper fails closed if `stat` is unavailable; and the shim records nothing at
+all (rather than a bare pid) if `/proc` cannot be read.
+
+### Validation
+
+- `make build`, `make lint` — pass.
+- `make test.unit` — 517 examples, 7 failures; the base commit (`6dd558bb`, exported and built
+  separately) produces 512 examples with the *same* 7 failures, so no new failures were added.
+- `shellspec test/integration/exec_transport_spec.sh` against a live container — 28 examples,
+  0 failures (task 005's full signal grid, the exit-status matrix, TERM forwarding across all four
+  verbs, and the 8 new hardening cases). `shellspec test/integration/argv_passthrough_spec.sh` —
+  9 examples, 0 failures (it exercises the genuine-127 backstop path).
+- A/B against the pre-hardening artifacts in a live container: the base shim **overwrote** the
+  symlink's target and truncated a pre-existing file, recorded a bare pid, and the base helper
+  **delivered** a root-privileged `SIGTERM` to a root-owned process named by a user-owned pid file
+  (exit 0, target killed). The hardened versions refuse all five, and still deliver an untampered
+  record.
+
+### Affected files
+
+- `docker/rootfs/usr/local/bin/sandbox-exec-shim`
+- `docker/Dockerfile.base`
+- `src/utils.sh`
+- `test/unit/ai_sandbox_spec.sh`
+- `test/integration/exec_transport_spec.sh`
+- `test/integration/support/exec-pidfile-hardening-probe.sh` (new)
+- `docs/architecture.md`
+- `plan/notes/exec-signal-forwarding-design.md`
