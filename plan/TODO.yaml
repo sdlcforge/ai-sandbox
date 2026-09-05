@@ -63,7 +63,8 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/flow-claude-ai-sandbox-05-005
-            commit: []
+            commit:
+                - 8e65477
             merge: null
     - number: 6
       slug: exec-transport-fidelity
