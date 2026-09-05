@@ -92,7 +92,8 @@ phases:
           tier: sonnet-med
           git:
             branch: plan/flow-claude-ai-sandbox-06-002
-            commit: []
+            commit:
+                - a6519af
             merge: null
         - number: 3
           slug: container-exec-signal-shim
