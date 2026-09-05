@@ -70,6 +70,16 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 2
+          slug: term-forwarding
+          title: Forward Caller TERM On All Exec-Shaped Verbs
+          path: phase-06-exec-transport-fidelity/002-term-forwarding.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 7
       slug: profile-declared-mounts
       title: Profile-Declared Mounts
