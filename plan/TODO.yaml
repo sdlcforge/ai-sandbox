@@ -25,6 +25,7 @@ phases:
           path: phase-05-exec-argv-passthrough/002-restructure-argv-grammar-boundary.md
           done: false
           tier: opus-high
+          digest: 'Restructured parse_options() in src/options.sh around a real argv-passthrough boundary: a new is_argv_passthrough_command() predicate (true for FORWARDING_VERBS members user-exec/root-exec, or any word not in PER_INSTANCE_COMMANDS - the unrecognized-verb docker-compose fall-through) gates all three verb-resolution sites so every token past the boundary is copied byte-for-byte into ARGS, never flag-matched. A literal -- is now a genuine universal end-of-ai-sandbox-options terminator honored in both Phase 1 and Phase 3. The Phase 1 prescan is bounded to --force/--yes|-y/--quiet|-q/--help|-h/--, with those four also accepted in Phase 3. A flag-looking token in the first operand slot now errors naming the violated boundary instead of a misleading invalid-sandbox-name message. 83 new unit examples added (all passing); the 7 pre-existing failures (followup Trit) are byte-identical to the task 001 baseline. make build and make lint both clean. Finalized grammar contract recorded in the task doc''s new Status section for tasks 003/004/005 to consume.'
           git:
             branch: plan/flow-claude-ai-sandbox-05-002
             commit:
