@@ -124,6 +124,16 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 5
+          slug: integration-coverage-declared-mounts
+          title: Integration Coverage For Declared Mounts
+          path: phase-07-profile-declared-mounts/005-integration-coverage-declared-mounts.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 8
       slug: mirror-mode-credentials
       title: Mirror-Mode Container Credentials
