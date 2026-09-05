@@ -630,3 +630,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: Three ai-sandbox:profile-*-homeddb6abe4 images present on this host at task start were gone by end of work; nothing this task ran can account for it (no integration spec removes images, no Untagged/Deleted log lines) - likely a concurrent worktree/agent or Docker Desktop builder GC on this shared host. Flagging in case a sibling task reports a surprise rebuild.
+    - title: Pre-existing *_firewall-handshake volumes rem
+      id: kgsa
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-transport-fidelity
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: Pre-existing *_firewall-handshake volumes remain on the host (docker-proxy-88221-1, flow-research-tmp2, multi-capability-93938-1, web-search-4091-1, web-search-98855-1) - present before this task started, not this task's to remove.
