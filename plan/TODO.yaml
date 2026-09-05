@@ -128,7 +128,8 @@ phases:
           tier: opus-med
           git:
             branch: plan/flow-claude-ai-sandbox-06-005
-            commit: []
+            commit:
+                - 18f2e77
             merge: null
     - number: 7
       slug: profile-declared-mounts
