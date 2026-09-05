@@ -115,7 +115,7 @@ phases:
           done: false
           tier: opus-high
           git:
-            branch: null
+            branch: plan/flow-claude-ai-sandbox-06-004
             commit: []
             merge: null
         - number: 5
