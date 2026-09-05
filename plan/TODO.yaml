@@ -218,6 +218,16 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 5
+          slug: credential-transport-documentation
+          title: Credential Transport Documentation
+          path: phase-08-mirror-mode-credentials/005-credential-transport-documentation.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 9
       slug: config-overlay-ownership
       title: Copy-On-Write Overlay Ownership
