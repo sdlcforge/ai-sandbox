@@ -98,11 +98,13 @@ phases:
           slug: container-exec-signal-shim
           title: Add In-Container Exec Signal Shim
           path: phase-06-exec-transport-fidelity/003-container-exec-signal-shim.md
-          done: false
+          done: true
           tier: sonnet-high
+          digest: 'Implemented the image-side exec signal shim per task 001''s settled design contract: docker/rootfs/usr/local/bin/sandbox-exec-shim (new, #!/bin/sh, 0755), wired into docker/Dockerfile.base''s chmod +x list plus a baked pid-dir fallback and the ai.sandbox.exec-shim="1" stale-container label (verified inert to running_config_matches()), and a mode=1777 tmpfs declaration in the base docker/docker-compose.yaml. Validated against a real Docker build/run on the live daemon: label, mode, tmpfs append-not-replace, pid-recording-equals-exec''d-pid (no wrapper indirection), argv fidelity (including -- and embedded-space args), and exit-code fidelity all confirmed empirically. make build/make lint both clean.'
           git:
-            branch: null
-            commit: []
+            branch: plan/flow-claude-ai-sandbox-06-003
+            commit:
+                - 23e35e3
             merge: null
         - number: 4
           slug: host-signal-trap-forwarding
