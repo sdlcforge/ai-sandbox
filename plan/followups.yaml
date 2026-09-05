@@ -384,3 +384,11 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: '`ai-sandbox <name> delete` leaks the `<project>_firewall-handshake` Docker volume despite the delete path explicitly running `docker volume rm` for it. Reproduced on two independently-created instances during the flow-claude-ai-sandbox plan''s research (2026-09-04). `delete` should not be assumed to be complete teardown until this is fixed. Independent of that plan''s own scope.'
+    - title: github.com IP outside hardcoded allow-list
+      id: vqQr
+      date: "2026-09-04"
+      tags:
+        - type:bug
+        - priority:unspecified
+        - effort:unspecified
+      text: On at least this host, `github.com` resolves to an IP (e.g. 172.182.252.133) outside ai-sandbox's hardcoded GitHub allow-range (140.82.112.0/20), so all GitHub traffic is blocked by default until the user manually adds `github.com`/its resolved IP to `network.allow`. The hardcoded range should either be widened, or (better) the firewall should resolve and allow the `github.com` hostname dynamically like other `network.allow` hostname entries rather than relying on a static IP range. Found during flow-claude-ai-sandbox plan's research (2026-09-04); independent of that plan's own scope.
