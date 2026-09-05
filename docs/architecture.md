@@ -750,6 +750,52 @@ subpath here too — an unscoped recursive diff across a 19GB+ multi-repo tree
 (with `.git` internals and `node_modules`) is a real, currently unmitigated
 performance risk.
 
+### In-container exec signal shim (`sandbox-exec-shim`)
+
+`user-exec`/`root-exec` runs each command through a small shim,
+`/usr/local/bin/sandbox-exec-shim`
+(`docker/rootfs/usr/local/bin/sandbox-exec-shim`), so that a signal sent to
+the host-side `ai-sandbox` process (Ctrl-C, a supervisor's `SIGTERM`, etc.)
+can be forwarded to the actual in-container process rather than being
+swallowed by `docker exec`, which has no `--sig-proxy` equivalent. This
+section covers the image-side half of that mechanism (the shim, its pid
+directory, and the stale-container label); the host-side trap/forwarding
+logic is documented separately alongside `src/utils.sh`.
+
+- The shim (`#!/bin/sh`, mode `0755` so it's executable by the unprivileged
+  `${HOST_USER}`, not just root) is added to the `chmod +x` list in
+  `docker/Dockerfile.base` alongside `sandbox-volumes`. It takes the
+  caller's command as `"$@"`, records its own `$$` to a per-invocation pid
+  file, then `exec "$@"`s — it never forks, so the recorded pid *is* the
+  final process for the command's whole lifetime, with no wrapper-process
+  indirection to account for and no change to the caller's argv.
+- The pid-file path is passed via the `AI_SANDBOX_EXEC_PID_FILE`
+  environment variable (`docker compose exec -e`), not an argv position —
+  that keeps `"$@"` exactly the caller's argv, preserving the opacity
+  guarantee `user-exec`/`root-exec` argv passthrough depends on.
+- Pid files live on a tmpfs, `/run/ai-sandbox/exec-pids` (mode `1777`),
+  declared in the base `docker/docker-compose.yaml` so forwarding works
+  regardless of which capability overlays are active; `docker/Dockerfile.base`
+  also bakes the directory (`mkdir -p ... && chmod 1777`) as a fallback for
+  running the image without that compose file. Nothing survives cleanup of
+  the shim process itself, so the pid file's lifecycle is host-driven
+  (removed only when a signal was actually forwarded) plus an opportunistic
+  in-shim prune once the directory holds more than 64 entries — see
+  `plan/notes/exec-signal-forwarding-design.md` for the full lifecycle and
+  the sticky-bit rationale (a `user-exec` shim can't prune a `root-exec`
+  leftover and vice versa).
+- `docker/Dockerfile.base` also carries `LABEL ai.sandbox.exec-shim="1"`.
+  The host reads this with a single `docker inspect` (~15ms) to detect a
+  container still running a pre-shim image before relying on the shim,
+  which is far cheaper than a full `docker compose exec` pre-probe (~70ms)
+  on every call. This label is deliberately inert to `running_config_matches()`
+  (`src/utils.sh:821`), which checks an explicit list of `ai.sandbox.*`
+  labels that does not include it — so upgrading the image never forces an
+  unwanted recreate prompt on a running container. A container whose image
+  predates the label (or whose exec genuinely fails with `126`/`127` and
+  leaves no pid file behind) falls back to running the command without the
+  shim, with a one-time warning.
+
 ### SSH agent forwarding is decoupled from the host path
 
 The container needs the host's `ssh-agent` — without it, `git push` over SSH
