@@ -652,7 +652,9 @@ elif is_forwarding_verb "${CMD}"; then
     else
         _forward_exec_user="root"
     fi
-    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} exec -u "${_forward_exec_user}" ai-sandbox "${ARGS[@]+"${ARGS[@]}"}"
+    term_forward_args
+    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} exec -u "${_forward_exec_user}" \
+        "${TERM_FORWARD_ARGS[@]+"${TERM_FORWARD_ARGS[@]}"}" ai-sandbox "${ARGS[@]+"${ARGS[@]}"}"
 elif [ "${CMD}" == "detail" ]; then
     do_status || exit $?
 elif [ "${CMD}" == "stop" ]; then
