@@ -95,7 +95,7 @@ phases:
             branch: plan/flow-claude-ai-sandbox-06-002
             commit:
                 - a6519af
-            merge: null
+            merge: b702918424e05073fae47ed2cc04ac5d95347c4b
         - number: 3
           slug: container-exec-signal-shim
           title: Add In-Container Exec Signal Shim
