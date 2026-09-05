@@ -31,14 +31,53 @@ mkdir -p "${UPPER}" "${WORK}" "${TARGET}"
 # kernel — no chown needed.
 chown "${HOST_USER}:${HOST_USER}" "${UPPER}" "${TARGET}" 2>/dev/null || true
 
+# Mount with metacopy=on so the chown pass below copies up *metadata only*: the
+# upper stays free of file data and reads still fall through to the host. The
+# module defaults are metacopy=N / redirect_dir=N, so this must be a per-mount
+# option; the kernel enables redirect_dir=on implicitly alongside it.
+METACOPY_OK=1
 if ! mount -t overlay overlay \
-      -o "lowerdir=${HOST_CFG},upperdir=${UPPER},workdir=${WORK}" \
-      "${TARGET}"; then
-  echo "warn: overlay mount failed at ${TARGET}; host .config will not be visible" >&2
-  echo "      (check CAP_SYS_ADMIN / AppArmor / kernel overlayfs support)" >&2
-  exit 0
+      -o "lowerdir=${HOST_CFG},upperdir=${UPPER},workdir=${WORK},metacopy=on" \
+      "${TARGET}" 2>/dev/null; then
+  METACOPY_OK=0
+  # An unsupported option makes mount(8) fail outright and leaves nothing
+  # mounted, so retrying the plain mount is safe. This attempt's stderr is left
+  # visible on purpose: if it fails too, its diagnostics are the useful ones.
+  if ! mount -t overlay overlay \
+        -o "lowerdir=${HOST_CFG},upperdir=${UPPER},workdir=${WORK}" \
+        "${TARGET}"; then
+    echo "warn: overlay mount failed at ${TARGET}; host .config will not be visible" >&2
+    echo "      (check CAP_SYS_ADMIN / AppArmor / kernel overlayfs support)" >&2
+    exit 0
+  fi
 fi
 echo "config overlay mounted at ${TARGET} (copy-on-write; host is read-only)"
+
+if [ "${METACOPY_OK}" = "1" ]; then
+  # Give the overlay's contents the host user's uid/gid so a 0600 host file is
+  # readable inside the container and passes an owning-uid check. -h, not bare
+  # -R: the tree has symlinks and must not be dereferenced. HOST_USER (not
+  # HOST_UID/HOST_GID, which are build ARGs, not runtime env) is the correct
+  # runtime form; create-user.sh makes a group of the same name at the host gid.
+  #
+  # chown -R exits non-zero if *any* path fails, and partial failure against a
+  # live host tree is normal. S6_BEHAVIOUR_IF_STAGE2_FAILS=2 halts the entire
+  # container boot on a non-zero cont-init exit, so this must never abort.
+  if chown -Rh "${HOST_USER}:${HOST_USER}" "${TARGET}"; then
+    echo "config overlay ownership set to ${HOST_USER} (metacopy=on)"
+  else
+    echo "warn: some paths under ${TARGET} could not be chowned; continuing" >&2
+  fi
+else
+  # Deliberately NO chown on this arm. Chowning through a non-metacopy overlay
+  # is not a degraded fix, it is a worse outcome: it copies the whole of
+  # ~/.config (164 MB measured) into the RAM-backed tmpfs upper and converts the
+  # overlay from read-through into a frozen boot-time snapshot, breaking a
+  # property README.md documents. Degrading to the previous (unfixed) ownership
+  # behavior is the correct fallback here.
+  echo "warn: overlay mounted without metacopy=on; skipping the ownership pass" >&2
+  echo "      (host 0600/0700 files under ${TARGET} stay unreadable in-container)" >&2
+fi
 
 # Harden the RW bind's parent so only root can traverse into the writable
 # view of the host. Docker auto-creates the target's parent at mount time
