@@ -550,3 +550,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: Task 004's src/index.sh dispatch-arm diff should compose cleanly with this task's 3-line addition (term_forward_args call + one wrapped line splicing TERM_FORWARD_ARGS) directly adjacent to the existing docker compose exec line - noted for task 004's dispatch.
+    - title: The 7 pre-existing make test.unit failures (t
+      id: GXRO
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-transport-fidelity
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: The 7 pre-existing make test.unit failures (teardown/dropped-profile/fix-ssh describe blocks, followup Trit) remain unchanged and unrelated to this task's scope.
