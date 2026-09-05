@@ -430,3 +430,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Deliberate grammar narrowing: the four prescan flags (--force/--yes|-y/--quiet|-q/--help|-h) are no longer accepted inside the two-word noun grammar (e.g. ''ai-sandbox instances --force ls'' now errors) because the noun grammar has no promotion step to recover a displaced sub-verb. Every other flag already behaved this way there. Documented in src/options.sh''s header and pinned by a test; task 005 should carry this into the published docs as-is unless the manager wants it restored (which would need a new per-branch flag-consuming step).'
+    - title: The 7 pre-existing make test.unit failures (f
+      id: dET6
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-argv-passthrough
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: The 7 pre-existing make test.unit failures (followup Trit) remain unchanged from the task 001 baseline.
