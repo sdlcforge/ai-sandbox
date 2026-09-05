@@ -59,7 +59,17 @@ phases:
     - number: 6
       slug: exec-transport-fidelity
       title: 'Exec Transport Fidelity: Signal And TERM Forwarding'
-      tasks: []
+      tasks:
+        - number: 1
+          slug: signal-forwarding-design-spike
+          title: Design And Validate Signal-Forwarding Mechanics
+          path: phase-06-exec-transport-fidelity/001-signal-forwarding-design-spike.md
+          done: false
+          tier: opus-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 7
       slug: profile-declared-mounts
       title: Profile-Declared Mounts
