@@ -42,7 +42,7 @@ phases:
             branch: plan/flow-claude-ai-sandbox-05-003
             commit:
                 - a1871d8
-            merge: null
+            merge: 27b2a2dcd3bf761d97d16d33d37477f3c8d81b60
         - number: 4
           slug: integration-coverage-argv-round-trip
           title: Integration Coverage For The End-To-End Argv Round Trip
