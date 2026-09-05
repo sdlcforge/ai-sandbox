@@ -202,6 +202,16 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 3
+          slug: overlay-ownership-integration-coverage
+          title: Overlay Ownership Integration Coverage
+          path: phase-09-config-overlay-ownership/003-overlay-ownership-integration-coverage.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 10
       slug: doc-updates
       title: Documentation Updates
