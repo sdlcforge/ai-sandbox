@@ -212,6 +212,7 @@ phases:
     - number: 8
       slug: mirror-mode-credentials
       title: Mirror-Mode Container Credentials
+      diff_base: d8920b7af5de637f6308db4e7a701bbd7b84ffb4
       tasks:
         - number: 1
           slug: token-intake-and-transport-decision
