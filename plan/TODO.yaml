@@ -47,7 +47,7 @@ phases:
           slug: integration-coverage-argv-round-trip
           title: Integration Coverage For The End-To-End Argv Round Trip
           path: phase-05-exec-argv-passthrough/004-integration-coverage-argv-round-trip.md
-          done: false
+          done: true
           tier: sonnet-high
           digest: 'Definitive answer for the flow-side plan: YES, flow-claude can pass a normal argv list to ''ai-sandbox <name> user-exec'' (and root-exec), proven end-to-end against a real live container - the single-token zsh -c string marshalling workaround is no longer necessary. New test/integration/argv_passthrough_spec.sh (9 examples, all passing) proves: (1) byte-for-byte argv round trip through user-exec and root-exec for the full silent-swallow flag repertoire plus a literal --, using a bash -c printf probe (the container''s uutils printf treats --help as its own flag, so a bare printf probe would have been unsound); (2) ''ai-sandbox <name> user-exec claude --help'' no longer prints ai-sandbox''s own help and genuinely reaches Docker''s exec layer (claude not on PATH there directly - a separate, already-answered, explicitly out-of-scope zsh/PATH question, confirmed reachable via zsh -lc); (3) the 0/1/7/42/255 exit-status matrix propagates unchanged. make test.integration''s full suite shows 16 pre-existing, environment-caused failures (no live network egress, no real host credentials/SSH-agent in the staged-HOME fixture, no docker-proxy reachability on this host) confirmed unrelated to argv/option-parsing and outside this task''s scope.'
           git:
