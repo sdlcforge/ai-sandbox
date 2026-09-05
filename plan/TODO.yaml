@@ -6,3 +6,7 @@ phases:
       slug: exec-argv-passthrough
       title: Opaque Argv Passthrough For Forwarding Verbs
       tasks: []
+    - number: 6
+      slug: exec-transport-fidelity
+      title: 'Exec Transport Fidelity: Signal And TERM Forwarding'
+      tasks: []
