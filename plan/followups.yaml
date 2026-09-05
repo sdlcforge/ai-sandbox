@@ -610,3 +610,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Minor, contract-conformant observation not acted on: signal delivery and pid-file cleanup use -u root for both user-exec and root-exec per task 001''s explicit contract (needed for root-exec cleanup under the sticky-bit tmpfs); -u ${HOST_USER} would suffice for user-exec specifically, but this was left as designed.'
+    - title: make test.integration does not pass as a whol
+      id: gr6G
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-transport-fidelity
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: make test.integration does not pass as a whole on this host (16 failures + 14 warnings, all pre-existing/environmental - network-egress curl timeouts and clean_container credential-injection, confirmed unrelated via control run) - the same category of pre-existing environment gap already flagged by task 004 in phase 5. Not touched, per scope.
