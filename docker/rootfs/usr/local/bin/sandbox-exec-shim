@@ -1,0 +1,69 @@
+#!/bin/sh
+# sandbox-exec-shim -- record this process's own pid, then exec the caller's
+# argv unmodified.
+#
+# Installed on the hot path of every `ai-sandbox ... user-exec`/`root-exec`
+# call (see docker/Dockerfile.base and docker/docker-compose.yaml), which is
+# why this is /bin/sh rather than bash: no bash features are needed and the
+# dependency surface stays minimal (measured startup cost is inside the
+# noise either way -- see plan/notes/exec-signal-forwarding-design.md).
+#
+# The host passes a per-invocation pid-file path via the
+# AI_SANDBOX_EXEC_PID_FILE environment variable -- not argv -- specifically
+# so "$@" below stays exactly the caller's argv, with no shift and no chance
+# of a first-argument collision. This shim never forks: it records its own
+# $$ and then `exec`s, so the recorded pid *is* the final process for the
+# lifetime of the command, with no wrapper-process indirection for a signal
+# sender to account for.
+#
+# Every recording failure (missing/foreign token, unwritable directory) is
+# silent and non-fatal -- the real command still runs unrecorded rather than
+# failing the caller's invocation.
+#
+# See plan/notes/exec-signal-forwarding-design.md for the full contract this
+# implements (pid-token shape, tmpfs mount, pid-file lifecycle, prune
+# threshold, stale-container fallback).
+
+PID_DIR=/run/ai-sandbox/exec-pids
+PRUNE_THRESHOLD=64
+
+if [ "$#" -eq 0 ]; then
+    echo 'sandbox-exec-shim: no command given' >&2
+    exit 2
+fi
+
+_pid_file="${AI_SANDBOX_EXEC_PID_FILE:-}"
+
+case "${_pid_file}" in
+    "${PID_DIR}"/?*)
+        _n=0
+        for _f in "${PID_DIR}"/*; do
+            [ -e "${_f}" ] || break
+            _n=$((_n + 1))
+        done
+        if [ "${_n}" -gt "${PRUNE_THRESHOLD}" ]; then
+            _stale=''
+            for _f in "${PID_DIR}"/*; do
+                [ -f "${_f}" ] || continue
+                _p=''
+                read -r _p 2>/dev/null < "${_f}" || _p=''
+                case "${_p}" in
+                    '' | *[!0-9]*) _stale="${_stale} ${_f}" ; continue ;;
+                esac
+                kill -0 "${_p}" 2>/dev/null || _stale="${_stale} ${_f}"
+            done
+            if [ -n "${_stale}" ]; then
+                # shellcheck disable=SC2086 # deliberate: _stale is a space-separated
+                # path list built from PID_DIR entries, whose names the host
+                # restricts to [A-Za-z0-9._-] -- no element can contain a space.
+                rm -f -- ${_stale} 2>/dev/null || :
+            fi
+        fi
+        printf '%s\n' "$$" 2>/dev/null > "${_pid_file}" || :
+        ;;
+    *)
+        : # no token, or a path outside PID_DIR: run unrecorded rather than fail
+        ;;
+esac
+
+exec "$@"

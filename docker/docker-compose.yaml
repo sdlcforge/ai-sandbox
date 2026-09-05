@@ -127,6 +127,22 @@ services:
       # this container's 03-init-firewall cont-init stage blocks on it before
       # letting any later init stage or agent process send traffic.
       - firewall-handshake:/var/lib/ai-sandbox-firewall
+    tmpfs:
+      # Per-invocation pid files written by /usr/local/bin/sandbox-exec-shim
+      # (docker/rootfs/usr/local/bin/sandbox-exec-shim), read by the host's
+      # exec signal forwarding to find the in-container process to signal.
+      # Declared in the base compose file (not a capability overlay) so
+      # user-exec/root-exec signal forwarding works in every composition.
+      # `tmpfs:` lists append across merged compose files rather than
+      # replacing (verified against docker-compose.isolate-config.yaml's own
+      # tmpfs entry), so this composes safely with every overlay. mode=0755
+      # is not sufficient here -- confirmed empirically that the
+      # unprivileged ${HOST_USER} cannot write into a 0755 tmpfs root it
+      # doesn't own -- so this needs the sticky bit, mode=1777. No explicit
+      # size=: the default is generous and the shim's own opportunistic
+      # prune (above PRUNE_THRESHOLD entries) is the intended bound, not a
+      # tmpfs quota. See plan/notes/exec-signal-forwarding-design.md.
+      - /run/ai-sandbox/exec-pids:mode=1777
     environment:
       # credentials
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
