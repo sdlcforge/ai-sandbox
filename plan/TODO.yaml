@@ -267,6 +267,7 @@ phases:
     - number: 9
       slug: config-overlay-ownership
       title: Copy-On-Write Overlay Ownership
+      diff_base: d8920b7af5de637f6308db4e7a701bbd7b84ffb4
       tasks:
         - number: 1
           slug: metacopy-overlay-ownership
