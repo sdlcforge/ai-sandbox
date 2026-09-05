@@ -5200,4 +5200,497 @@ time.sleep(30)
       The contents of file "${DISPATCH_DOCKER_LOG}" should include 'force-recreate'
     End
   End
+
+  # -------------------------------------------------------------------------
+  # Mirror-mode Claude credential intake (src/claude-credentials.sh).
+  #
+  # Every token string in this section is a FAKE, structurally-valid-looking
+  # value. Nothing here reads the host Keychain, the host's ~/.claude, or any
+  # real credential: src/claude-credentials.sh has no code path that could,
+  # which is half of what these examples exist to pin down.
+  # -------------------------------------------------------------------------
+
+  # A fake, correctly-shaped `claude setup-token` value.
+  FAKE_SETUP_TOKEN='sk-ant-oat01-FAKEUNITTEST-00000000000000000000'
+
+  # Portable inode / permission-bit readers. Named cred_* rather than file_*
+  # so they don't collide with the assemble-dockerfile block's own,
+  # Describe-scoped file_inode() above. The inode reader follows that block's
+  # `ls -i` idiom (portable across BSD and GNU); the mode reader has no
+  # portable non-stat form, so it tries BSD stat first and falls back to GNU.
+  #
+  # Prints the inode number of a single, already-known file path (not a glob),
+  # so SC2012's "use find instead of ls" concern does not apply here.
+  # shellcheck disable=SC2012 # single known path, not a directory listing
+  cred_file_inode() {
+    ls -i "$1" | awk '{print $1}'
+  }
+  cred_file_mode() {
+    stat -f '%Lp' "$1" 2>/dev/null || stat -c '%a' "$1"
+  }
+
+  Describe 'claude_credentials_artifact_path()'
+    setup() {
+      CRED_ORIG_XDG="${XDG_CACHE_HOME:-}"
+      CRED_ORIG_NAME="${SANDBOX_NAME:-}"
+    }
+    cleanup() {
+      XDG_CACHE_HOME="${CRED_ORIG_XDG}"
+      SANDBOX_NAME="${CRED_ORIG_NAME}"
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'derives the path from XDG_CACHE_HOME and SANDBOX_NAME alone'
+      XDG_CACHE_HOME='/tmp/xdg'
+      SANDBOX_NAME='myinstance'
+      When call claude_credentials_artifact_path
+      The output should eq '/tmp/xdg/ai-sandbox/myinstance/claude-credentials.json'
+      The status should be success
+    End
+
+    It 'falls back to the HOME-relative .cache directory when XDG_CACHE_HOME is unset'
+      unset XDG_CACHE_HOME
+      HOME='/tmp/fakehome'
+      SANDBOX_NAME='myinstance'
+      When call claude_credentials_artifact_path
+      The output should eq '/tmp/fakehome/.cache/ai-sandbox/myinstance/claude-credentials.json'
+      The status should be success
+    End
+
+    It 'lands in the same per-instance directory src/index.sh uses for the generated compose file'
+      # Guards the coupling requirement 5 states: tasks 002/003 recompute this
+      # path from SANDBOX_NAME alone, and it must be the directory
+      # docker-compose.generated.yaml already lives in -- including for the
+      # anonymous instance, where SANDBOX_NAME is empty and the existing
+      # expression yields a doubled separator.
+      XDG_CACHE_HOME='/tmp/xdg'
+      SANDBOX_NAME=''
+      generated_dir() {
+        dirname "${XDG_CACHE_HOME:-$HOME/.cache}/ai-sandbox/${SANDBOX_NAME}/docker-compose.generated.yaml"
+      }
+      compare_dirs() {
+        [ "$(dirname "$(claude_credentials_artifact_path)")" = "$(generated_dir)" ] \
+          && echo same || echo different
+      }
+      When call compare_dirs
+      The output should eq 'same'
+    End
+  End
+
+  Describe 'validate_claude_token_file()'
+    setup() {
+      TOKV_DIR="$(mktemp -d)"
+    }
+    cleanup() {
+      rm -rf "${TOKV_DIR}"
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'accepts a single-line setup-token value'
+      printf '%s\n' "${FAKE_SETUP_TOKEN}" > "${TOKV_DIR}/tok"
+      When call validate_claude_token_file "${TOKV_DIR}/tok"
+      The status should be success
+      The output should eq ''
+    End
+
+    It 'accepts a value with no trailing newline'
+      printf '%s' "${FAKE_SETUP_TOKEN}" > "${TOKV_DIR}/tok"
+      When call validate_claude_token_file "${TOKV_DIR}/tok"
+      The status should be success
+    End
+
+    It 'accepts surrounding whitespace and extra blank lines'
+      printf '  %s  \n\n' "${FAKE_SETUP_TOKEN}" > "${TOKV_DIR}/tok"
+      When call validate_claude_token_file "${TOKV_DIR}/tok"
+      The status should be success
+    End
+
+    It 'rejects a path that does not exist'
+      When call validate_claude_token_file "${TOKV_DIR}/nope"
+      The status should be failure
+      The output should eq 'missing'
+    End
+
+    It 'rejects a directory'
+      When call validate_claude_token_file "${TOKV_DIR}"
+      The status should be failure
+      The output should eq 'not-a-file'
+    End
+
+    It 'rejects an unreadable file'
+      printf '%s\n' "${FAKE_SETUP_TOKEN}" > "${TOKV_DIR}/tok"
+      chmod 000 "${TOKV_DIR}/tok"
+      When call validate_claude_token_file "${TOKV_DIR}/tok"
+      The status should be failure
+      The output should eq 'unreadable'
+    End
+
+    It 'rejects an empty file'
+      : > "${TOKV_DIR}/tok"
+      When call validate_claude_token_file "${TOKV_DIR}/tok"
+      The status should be failure
+      The output should eq 'empty'
+    End
+
+    It 'rejects a whitespace-only file'
+      printf '   \n\t\n' > "${TOKV_DIR}/tok"
+      When call validate_claude_token_file "${TOKV_DIR}/tok"
+      The status should be failure
+      The output should eq 'empty'
+    End
+
+    It 'rejects more than one non-blank line'
+      printf '%s\n%s\n' "${FAKE_SETUP_TOKEN}" "${FAKE_SETUP_TOKEN}" > "${TOKV_DIR}/tok"
+      When call validate_claude_token_file "${TOKV_DIR}/tok"
+      The status should be failure
+      The output should eq 'multiline'
+    End
+
+    It 'rejects a value too short to be a token'
+      printf 'sk-ant-x\n' > "${TOKV_DIR}/tok"
+      When call validate_claude_token_file "${TOKV_DIR}/tok"
+      The status should be failure
+      The output should eq 'too-short'
+    End
+
+    It 'rejects an implausibly long value'
+      # 5000 'a's behind the prefix -- e.g. a whole file handed in by mistake.
+      { printf 'sk-ant-'; awk 'BEGIN{ for (i=0;i<5000;i++) printf "a" }'; printf '\n'; } \
+        > "${TOKV_DIR}/tok"
+      When call validate_claude_token_file "${TOKV_DIR}/tok"
+      The status should be failure
+      The output should eq 'too-long'
+    End
+
+    It 'rejects a value that is not token-shaped'
+      printf 'this-is-definitely-not-a-token\n' > "${TOKV_DIR}/tok"
+      When call validate_claude_token_file "${TOKV_DIR}/tok"
+      The status should be failure
+      The output should eq 'bad-shape'
+    End
+
+    It 'rejects a full claudeAiOauth object (requirement 3: no refreshToken can ever be carried in)'
+      printf '%s\n' '{"claudeAiOauth":{"accessToken":"sk-ant-oat01-x","refreshToken":"FAKE-REFRESH-TOKEN"}}' \
+        > "${TOKV_DIR}/tok"
+      When call validate_claude_token_file "${TOKV_DIR}/tok"
+      The status should be failure
+      The output should eq 'bad-shape'
+    End
+  End
+
+  Describe 'ensure_mirror_mode_credentials()'
+    qecho() { :; }
+
+    setup() {
+      CRED_WORK_DIR="$(mktemp -d)"
+      CRED_ORIG_XDG="${XDG_CACHE_HOME:-}"
+      CRED_ORIG_NAME="${SANDBOX_NAME:-}"
+      export XDG_CACHE_HOME="${CRED_WORK_DIR}/cache"
+      export SANDBOX_NAME='credtest'
+      CRED_TOKEN_FILE="${CRED_WORK_DIR}/token"
+      ( umask 077; printf '%s\n' "${FAKE_SETUP_TOKEN}" > "${CRED_TOKEN_FILE}" )
+      unset AI_SANDBOX_CLAUDE_TOKEN_FILE
+      unset AI_SANDBOX_CLAUDE_CREDENTIALS_FILE
+    }
+    cleanup() {
+      rm -rf "${CRED_WORK_DIR}"
+      XDG_CACHE_HOME="${CRED_ORIG_XDG}"
+      SANDBOX_NAME="${CRED_ORIG_NAME}"
+      unset AI_SANDBOX_CLAUDE_TOKEN_FILE
+      unset AI_SANDBOX_CLAUDE_CREDENTIALS_FILE
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    Describe 'with no input at all (the overwhelmingly common existing-user case)'
+      It 'succeeds silently, writes nothing, and exports nothing'
+        no_input_result() {
+          ensure_mirror_mode_credentials || return 1
+          printf 'artifact=%s cachedir=%s exported=%s\n' \
+            "$([ -e "$(claude_credentials_artifact_path)" ] && echo yes || echo no)" \
+            "$([ -d "${XDG_CACHE_HOME}" ] && echo yes || echo no)" \
+            "${AI_SANDBOX_CLAUDE_CREDENTIALS_FILE:-none}"
+        }
+        When call no_input_result
+        The status should be success
+        The output should eq 'artifact=no cachedir=no exported=none'
+        The stderr should eq ''
+      End
+    End
+
+    Describe 'with a usable token file'
+      It 'writes the artifact and exports its path'
+        export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CRED_TOKEN_FILE}"
+        When call ensure_mirror_mode_credentials
+        The status should be success
+        The stderr should eq ''
+        The variable AI_SANDBOX_CLAUDE_CREDENTIALS_FILE should be present
+      End
+
+      It 'creates the artifact at mode 0600'
+        export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CRED_TOKEN_FILE}"
+        artifact_mode() {
+          ensure_mirror_mode_credentials || return 1
+          cred_file_mode "$(claude_credentials_artifact_path)"
+        }
+        When call artifact_mode
+        The output should eq '600'
+        The status should be success
+      End
+
+      It 'emits a claudeAiOauth wrapper carrying the token and the user:inference scope'
+        export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CRED_TOKEN_FILE}"
+        artifact_summary() {
+          ensure_mirror_mode_credentials || return 1
+          jq -r '[.claudeAiOauth.accessToken, (.claudeAiOauth.scopes | join(","))] | join(" ")' \
+            "$(claude_credentials_artifact_path)"
+        }
+        When call artifact_summary
+        The output should eq "${FAKE_SETUP_TOKEN} user:inference"
+        The status should be success
+      End
+
+      It 'never emits a refreshToken (requirement 3), and uses null rather than the empty string'
+        # `""` is not equivalent to null here: Claude Code's own Q0()/Z0()
+        # treat refreshToken === "" as "this credential is logged out", while
+        # null is what the proven CLAUDE_CODE_OAUTH_TOKEN route produces.
+        export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CRED_TOKEN_FILE}"
+        artifact_refresh_token() {
+          ensure_mirror_mode_credentials || return 1
+          jq -r '.claudeAiOauth.refreshToken | type' "$(claude_credentials_artifact_path)"
+        }
+        When call artifact_refresh_token
+        The output should eq 'null'
+        The status should be success
+      End
+
+      It 'sets expiresAt in the future so no proactive refresh fires'
+        export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CRED_TOKEN_FILE}"
+        artifact_expiry_is_future() {
+          ensure_mirror_mode_credentials || return 1
+          jq --argjson now "$(( $(date +%s) * 1000 ))" \
+            -r 'if .claudeAiOauth.expiresAt > $now then "future" else "past" end' \
+            "$(claude_credentials_artifact_path)"
+        }
+        When call artifact_expiry_is_future
+        The output should eq 'future'
+        The status should be success
+      End
+
+      It 'trims surrounding whitespace from the token value'
+        printf '  %s  \n' "${FAKE_SETUP_TOKEN}" > "${CRED_TOKEN_FILE}"
+        export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CRED_TOKEN_FILE}"
+        artifact_token() {
+          ensure_mirror_mode_credentials || return 1
+          jq -r '.claudeAiOauth.accessToken' "$(claude_credentials_artifact_path)"
+        }
+        When call artifact_token
+        The output should eq "${FAKE_SETUP_TOKEN}"
+        The status should be success
+      End
+
+      It 'rewrites the artifact IN PLACE: a second write leaves the inode unchanged'
+        # The load-bearing transport constraint. A host-side rename-replace of
+        # this file while a container holds it as a nested bind source leaves
+        # the container path permanently ENOENT, so this must never become
+        # mktemp + mv.
+        export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CRED_TOKEN_FILE}"
+        inode_stable_across_writes() {
+          ensure_mirror_mode_credentials || return 1
+          _first_inode="$(cred_file_inode "$(claude_credentials_artifact_path)")"
+          printf '%s\n' 'sk-ant-oat01-FAKESECONDWRITE-000000000000' > "${CRED_TOKEN_FILE}"
+          ensure_mirror_mode_credentials || return 1
+          _second_inode="$(cred_file_inode "$(claude_credentials_artifact_path)")"
+          if [ "${_first_inode}" = "${_second_inode}" ]; then
+            printf 'inode-stable content=%s\n' \
+              "$(jq -r '.claudeAiOauth.accessToken' "$(claude_credentials_artifact_path)")"
+          else
+            printf 'inode-changed %s -> %s\n' "${_first_inode}" "${_second_inode}"
+          fi
+        }
+        When call inode_stable_across_writes
+        The output should eq 'inode-stable content=sk-ant-oat01-FAKESECONDWRITE-000000000000'
+        The status should be success
+      End
+
+      It 'keeps mode 0600 across the in-place rewrite'
+        export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CRED_TOKEN_FILE}"
+        mode_after_two_writes() {
+          ensure_mirror_mode_credentials || return 1
+          ensure_mirror_mode_credentials || return 1
+          cred_file_mode "$(claude_credentials_artifact_path)"
+        }
+        When call mode_after_two_writes
+        The output should eq '600'
+        The status should be success
+      End
+    End
+
+    Describe 'with an input present but unusable (fail closed)'
+      It 'fails with a non-zero status and names the variable and the fault'
+        : > "${CRED_WORK_DIR}/empty-token"
+        export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CRED_WORK_DIR}/empty-token"
+        When call ensure_mirror_mode_credentials
+        The status should be failure
+        The stderr should include 'AI_SANDBOX_CLAUDE_TOKEN_FILE'
+        The stderr should include 'is unusable'
+        The stderr should include 'file is empty'
+      End
+
+      It 'states that it will not fall back to another credential source'
+        printf 'not-a-token\n' > "${CRED_WORK_DIR}/bad-token"
+        export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CRED_WORK_DIR}/bad-token"
+        When call ensure_mirror_mode_credentials
+        The status should be failure
+        The stderr should include 'will not fall back'
+      End
+
+      It 'writes no artifact when the input is rejected'
+        printf 'not-a-token\n' > "${CRED_WORK_DIR}/bad-token"
+        export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CRED_WORK_DIR}/bad-token"
+        rejected_leaves_nothing() {
+          ensure_mirror_mode_credentials 2>/dev/null && return 1
+          printf 'artifact=%s exported=%s\n' \
+            "$([ -e "$(claude_credentials_artifact_path)" ] && echo yes || echo no)" \
+            "${AI_SANDBOX_CLAUDE_CREDENTIALS_FILE:-none}"
+        }
+        When call rejected_leaves_nothing
+        The output should eq 'artifact=no exported=none'
+        The status should be success
+      End
+
+      It 'fails when the token file path does not exist'
+        export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CRED_WORK_DIR}/does-not-exist"
+        When call ensure_mirror_mode_credentials
+        The status should be failure
+        The stderr should include 'no such file'
+      End
+    End
+  End
+
+  Describe 'warn_claude_token_ignored_under_clean_slate()'
+    setup() {
+      unset AI_SANDBOX_CLAUDE_TOKEN_FILE
+    }
+    cleanup() {
+      unset AI_SANDBOX_CLAUDE_TOKEN_FILE
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'warns, without failing, when a token was supplied alongside --clean'
+      export AI_SANDBOX_CLAUDE_TOKEN_FILE='/tmp/some-token-file'
+      When call warn_claude_token_ignored_under_clean_slate
+      The status should be success
+      The stderr should include 'warn:'
+      The stderr should include 'IGNORED'
+      The stderr should include 'clean-slate'
+    End
+
+    It 'is silent when no token was supplied (the normal --clean case)'
+      When call warn_claude_token_ignored_under_clean_slate
+      The status should be success
+      The stderr should eq ''
+      The output should eq ''
+    End
+  End
+
+  Describe 'command dispatch: a token supplied alongside --clean is warned about, not silently dropped'
+    # End-to-end coverage of the src/index.sh intake call site's CLEAN_SLATE
+    # arm: the gate itself is inline top-level script logic, not a function,
+    # so -- same rationale as the other end-to-end Describe blocks in this
+    # file -- this runs the real built bin/ai-sandbox.sh via `When run script`.
+    #
+    # Mirrors the fix-ssh clean-slate block above (same docker/security mocks,
+    # same persisted clean_slate=true config, same SSH listener) because
+    # fix-ssh is the cheapest of the five intake commands to drive end to end.
+    # What this adds on top: AI_SANDBOX_CLAUDE_TOKEN_FILE is set, so the run
+    # must warn, must NOT write a per-instance credential artifact, and must
+    # still assemble clean-slate's own credential overlay exactly as before.
+    setup() {
+      CLEANTOK_WORK_DIR="$(mktemp -d)"
+      export XDG_CACHE_HOME="${CLEANTOK_WORK_DIR}/cache"
+      CLEANTOK_MOCK_BIN="${CLEANTOK_WORK_DIR}/mockbin"
+      mkdir -p "${CLEANTOK_MOCK_BIN}"
+      CLEANTOK_DOCKER_LOG="${CLEANTOK_WORK_DIR}/docker_calls.log"
+      : > "${CLEANTOK_DOCKER_LOG}"
+      export DISPATCH_DOCKER_LOG="${CLEANTOK_DOCKER_LOG}"
+      config_json='{"version":1,"profiles":[],"mode":"","no_isolate_config":false,"clean_slate":true,"marketplaces":[],"plugins":[],"enable_all_plugins":false}'
+      export DISPATCH_CONFIG_B64="$(printf '%s' "${config_json}" | base64 | tr -d '\n')"
+      cat > "${CLEANTOK_MOCK_BIN}/docker" <<'MOCK_DOCKER'
+#!/bin/bash
+printf '%s\n' "$*" >> "${DISPATCH_DOCKER_LOG}"
+case "$1" in
+  info) exit 0 ;;
+  ps) echo "ai-sandbox-cleantoktest"; exit 0 ;;
+  inspect)
+    if [[ "$*" == *"ai.sandbox.config"* ]]; then
+      echo "${DISPATCH_CONFIG_B64}"
+    fi
+    exit 0
+    ;;
+  *) exit 0 ;;
+esac
+MOCK_DOCKER
+      chmod +x "${CLEANTOK_MOCK_BIN}/docker"
+      # Shadow `security` so the test never reads the real host Keychain.
+      cat > "${CLEANTOK_MOCK_BIN}/security" <<'MOCK_SECURITY'
+#!/bin/bash
+exit 1
+MOCK_SECURITY
+      chmod +x "${CLEANTOK_MOCK_BIN}/security"
+      export PATH="${CLEANTOK_MOCK_BIN}:${PATH}"
+      export AI_SANDBOX_SKIP_PLUGIN_CHECK=1
+
+      CLEANTOK_FAKE_HOME="${CLEANTOK_WORK_DIR}/home"
+      mkdir -p "${CLEANTOK_FAKE_HOME}/.claude"
+      printf '%s' '{"claudeAiOauth":{"accessToken":"file-tok","refreshToken":"file-ref","expiresAt":9999999999000}}' \
+        > "${CLEANTOK_FAKE_HOME}/.claude/.credentials.json"
+      export HOME="${CLEANTOK_FAKE_HOME}"
+
+      CLEANTOK_TOKEN_FILE="${CLEANTOK_WORK_DIR}/token"
+      ( umask 077; printf '%s\n' 'sk-ant-oat01-FAKECLEANSLATE-0000000000000' > "${CLEANTOK_TOKEN_FILE}" )
+      export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CLEANTOK_TOKEN_FILE}"
+
+      CLEANTOK_SSH_SOCK="${CLEANTOK_WORK_DIR}/agent.sock"
+      python3 -c "
+import socket, time
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.bind('${CLEANTOK_SSH_SOCK}')
+s.listen(1)
+time.sleep(30)
+" &
+      CLEANTOK_SSH_LISTENER_PID=$!
+      sleep 0.3
+      export SSH_AUTH_SOCK="${CLEANTOK_SSH_SOCK}"
+    }
+    cleanup() {
+      kill "${CLEANTOK_SSH_LISTENER_PID}" 2>/dev/null || true
+      rm -rf "${CLEANTOK_WORK_DIR}"
+      unset AI_SANDBOX_CLAUDE_TOKEN_FILE
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    # Deliberately asserts only on stderr, the recorded docker argv, and host
+    # filesystem state -- never on the script's stdout. The per-instance
+    # informational lines all go through qecho(), which is silenced by the
+    # QUIET=1 default that src/utils.sh exports unconditionally, so a stdout
+    # assertion here would be testing the logging default rather than the
+    # behavior under test. (The pre-existing dispatch blocks above do assert
+    # on qecho output and currently fail for exactly that reason; that is a
+    # separate, pre-existing issue.)
+    It 'warns that the token is ignored, writes no artifact, and leaves clean-slate mode unchanged'
+      When run script "$PWD/bin/ai-sandbox.sh" cleantoktest fix-ssh
+      The status should be success
+      The stderr should include 'AI_SANDBOX_CLAUDE_TOKEN_FILE is set'
+      The stderr should include 'IGNORED'
+      # Clean-slate's own credential overlay is still assembled, unchanged.
+      The contents of file "${CLEANTOK_DOCKER_LOG}" should include 'docker-compose.claude-auth.yaml'
+      # ...and no mirror-mode credential artifact was staged.
+      The path "${XDG_CACHE_HOME}/ai-sandbox/cleantoktest/claude-credentials.json" should not be exist
+    End
+  End
 End
