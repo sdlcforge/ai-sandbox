@@ -648,14 +648,24 @@ Describe 'ai-sandbox.sh'
     End
 
     Describe 'exec_shim_label_state()'
-      It 'returns 0 when the image carries the shim label'
-        docker() { if [ "$1" = "inspect" ]; then echo "1"; return 0; fi; }
+      It 'returns 0 when the image carries the current shim protocol version'
+        docker() { if [ "$1" = "inspect" ]; then echo "2"; return 0; fi; }
         When call exec_shim_label_state
         The status should eq 0
       End
 
       It 'returns 1 for a pre-shim image (label absent from an existing container)'
         docker() { if [ "$1" = "inspect" ]; then echo "<no value>"; return 0; fi; }
+        When call exec_shim_label_state
+        The status should eq 1
+      End
+
+      It 'returns 1 for an image carrying the older, unhardened shim protocol'
+        # A "1" image writes a bare pid, which the verifying delivery helper
+        # refuses. Treating it as un-shimmed routes it through the documented
+        # rebuild-and-degrade path instead of turning every forwarded signal
+        # into a tampering warning the user cannot act on.
+        docker() { if [ "$1" = "inspect" ]; then echo "1"; return 0; fi; }
         When call exec_shim_label_state
         The status should eq 1
       End
@@ -696,6 +706,31 @@ Describe 'ai-sandbox.sh'
         The contents of file "${EXEC_LOG}" should include '/run/ai-sandbox/exec-pids/1234-1700000000-4242 INT 100'
       End
 
+      It 'sends the helper a record-verifying body, not a bare pid read'
+        # The delivery helper runs as root against a file in a 1777
+        # directory, so the pid file is untrusted input: it must be a plain
+        # regular file, carrying `<pid> <start-time>` for a still-running
+        # process instance owned by the pid file's own owner. Asserted on the
+        # literal text because the verification happens inside the container,
+        # where no unit test can observe it.
+        _exec_child=4242
+        docker() { printf '%s\n' "$*" >> "${EXEC_LOG}"; }
+        When call forward_exec_signal INT
+        The status should be success
+        # shellcheck disable=SC2016 # asserting the literal helper text, which the in-container /bin/sh expands -- not this shell
+        The contents of file "${EXEC_LOG}" should include 'if [ -L "$f" ]; then exit 6; fi'
+        # shellcheck disable=SC2016 # ditto
+        The contents of file "${EXEC_LOG}" should include 'read -r p t < "$f"'
+        # `kill -<sig> -1` means "every process I can signal": a forged pid
+        # of 1 would turn one forwarded Ctrl-C into a container-wide kill.
+        # shellcheck disable=SC2016 # ditto
+        The contents of file "${EXEC_LOG}" should include '[ "$p" -gt 1 ] || exit 3'
+        # shellcheck disable=SC2016 # ditto
+        The contents of file "${EXEC_LOG}" should include '[ "${20}" = "$t" ] || exit 3'
+        # shellcheck disable=SC2016 # ditto
+        The contents of file "${EXEC_LOG}" should include '[ "$u" = "$o" ] || exit 3'
+      End
+
       It 'warns when the in-container process never recorded a pid in time (helper exit 5)'
         _exec_child=4242
         docker() { return 5; }
@@ -704,7 +739,34 @@ Describe 'ai-sandbox.sh'
         The stderr should include 'TERM could not be delivered'
       End
 
+      It 'warns distinctly when the pid file failed verification (helper exit 3)'
+        # Exit 3 is the symptom of an overwritten or otherwise unverifiable
+        # record -- exactly what tampering looks like. Silently treating it
+        # like the benign "not written yet" race is what made a defeated
+        # signal indistinguishable from a delivered one.
+        _exec_child=4242
+        docker() { return 3; }
+        When call forward_exec_signal TERM
+        The status should be success
+        The stderr should include 'TERM was not delivered'
+        The stderr should include 'failed verification'
+        The stderr should include 'tampering'
+        The stderr should not include 'did not record a pid in time'
+      End
+
+      It 'warns distinctly when the pid-file path is not a regular file (helper exit 6)'
+        _exec_child=4242
+        docker() { return 6; }
+        When call forward_exec_signal TERM
+        The status should be success
+        The stderr should include 'TERM was not delivered'
+        The stderr should include 'not a regular file'
+        The stderr should include '/run/ai-sandbox/exec-pids/1234-1700000000-4242'
+      End
+
       It 'stays silent when there was simply nothing alive left to signal (helper exit 4)'
+        # A legitimate "the process already exited" outcome, not a failure --
+        # the one non-zero code that must NOT produce a warning.
         _exec_child=4242
         docker() { return 4; }
         When call forward_exec_signal TERM
@@ -783,7 +845,7 @@ Describe 'ai-sandbox.sh'
       It 'runs the command through the shim and propagates its exit status'
         docker() {
           case "$1" in
-            inspect) echo 1 ;;
+            inspect) echo 2 ;;
             compose) printf '%s\n' "$*" >> "${EXEC_LOG}"; return 7 ;;
           esac
         }
@@ -795,15 +857,17 @@ Describe 'ai-sandbox.sh'
 
       It 'falls back to a direct exec when a 126/127 came from a shim the container does not have'
         # The OCI runtime fails the exec before the shim runs, so no pid file
-        # exists and re-running is safe -- the command never started.
+        # exists and re-running is safe -- the command never started. The
+        # backstop asks with a [ -L ]-guarded probe script rather than a bare
+        # `test -e`, which as root would follow a planted symlink.
         docker() {
           case "$1" in
-            inspect) echo 1 ;;
+            inspect) echo 2 ;;
             compose)
               printf '%s\n' "$*" >> "${EXEC_LOG}"
               case "$*" in
                 *sandbox-exec-shim*) return 127 ;;
-                *" test -e "*) return 1 ;;
+                *'[ ! -e '*) return 1 ;;
               esac
               return 0
               ;;
@@ -821,12 +885,12 @@ Describe 'ai-sandbox.sh'
         # left one behind.
         docker() {
           case "$1" in
-            inspect) echo 1 ;;
+            inspect) echo 2 ;;
             compose)
               printf '%s\n' "$*" >> "${EXEC_LOG}"
               case "$*" in
                 *sandbox-exec-shim*) return 127 ;;
-                *" test -e "*) return 0 ;;
+                *'[ ! -e '*) return 0 ;;
               esac
               return 0
               ;;
@@ -836,6 +900,33 @@ Describe 'ai-sandbox.sh'
         The status should eq 127
         The stderr should eq ''
         The contents of file "${EXEC_LOG}" should not include 'ai-sandbox no-such-command'
+      End
+
+      It 'refuses to re-run the command when the pid-file path is not a regular file'
+        # Probe exit 2. A symlink planted at the path would make a bare
+        # `test -e` answer about some other file entirely -- reporting
+        # "absent" for a command that DID run, and silently executing it a
+        # second time. "Not a regular file" is its own answer, and the safe
+        # response is to say so and re-run nothing.
+        docker() {
+          case "$1" in
+            inspect) echo 2 ;;
+            compose)
+              printf '%s\n' "$*" >> "${EXEC_LOG}"
+              case "$*" in
+                *sandbox-exec-shim*) return 127 ;;
+                *'[ ! -e '*) return 2 ;;
+              esac
+              return 0
+              ;;
+          esac
+        }
+        When run forward_exec testuser echo hi
+        The status should eq 127
+        The stderr should include 'not a regular file'
+        The stderr should include 'the command was not re-run'
+        The stderr should not include 'image built before the exec signal shim'
+        The contents of file "${EXEC_LOG}" should not include 'exec -u testuser ai-sandbox echo hi'
       End
 
       It 'skips the shim, the pid token, and the traps entirely for a pre-shim image'
@@ -4659,9 +4750,10 @@ Describe 'ai-sandbox.sh'
 printf '%s\n' "$*" >> "${DISPATCH_DOCKER_LOG}"
 case "$1" in
   info) exit 0 ;;
-  # container_has_exec_shim() (src/utils.sh) reads the image's
-  # ai.sandbox.exec-shim label to decide whether the exec signal shim can be
-  # relied on. Report it from DISPATCH_EXEC_SHIM_LABEL so the default here is
+  # exec_shim_label_state() (src/utils.sh) reads the image's
+  # ai.sandbox.exec-shim label -- whose value is the shim's protocol version
+  # -- to decide whether the exec signal shim can be relied on. Report it
+  # from DISPATCH_EXEC_SHIM_LABEL so the default here is
   # the normal (shim-capable) path, and the stale-container example below can
   # blank it to exercise the pre-shim-image fallback. Every other inspect
   # keeps the original "no such container" answer.
@@ -4690,7 +4782,7 @@ MOCK_DOCKER
       chmod +x "${DISPATCH_MOCK_BIN}/docker"
       export PATH="${DISPATCH_MOCK_BIN}:${PATH}"
       export AI_SANDBOX_SKIP_PLUGIN_CHECK=1
-      export DISPATCH_EXEC_SHIM_LABEL=1
+      export DISPATCH_EXEC_SHIM_LABEL=2
       export DISPATCH_SHIM_EXEC_STATUS=0
       # Exported-but-empty, not `unset`: bash 3.2 (the shebang the dispatched
       # script actually execs under) defaults an absent $TERM to "dumb" at

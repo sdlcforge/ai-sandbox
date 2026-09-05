@@ -770,6 +770,21 @@ covers the host half that drives it.
   file, then `exec "$@"`s — it never forks, so the recorded pid *is* the
   final process for the command's whole lifetime, with no wrapper-process
   indirection to account for and no change to the caller's argv.
+- **The record is `<pid> <start-time>`, and the write is symlink-safe.** The
+  pid directory is world-writable (below), so a bare pid would be only a
+  *plausible number*: any co-resident same-uid process could overwrite it and
+  redirect the host's root-privileged `kill` at a process of its choosing.
+  The start time (`/proc/<pid>/stat` field 22) is assigned by the kernel at
+  fork and survives `execve`, so pairing it with the pid names one specific
+  process *instance*, which the delivery helper re-checks before signalling
+  anything. The write itself runs under `set -C` (noclobber, i.e. `O_EXCL`)
+  and is skipped outright if anything already occupies the path: the host
+  mints a fresh path per invocation, so an occupied one is never legitimate,
+  and under `root-exec` the shim runs as root — following a planted symlink
+  there would be a root-privileged create-or-truncate of an attacker-chosen
+  file. That case is the shim's one loud failure; every other recording
+  failure (missing token, unwritable directory, unreadable `/proc`) stays
+  silent and still runs the caller's command.
 - The pid-file path is passed via the `AI_SANDBOX_EXEC_PID_FILE`
   environment variable (`docker compose exec -e`), not an argv position —
   that keeps `"$@"` exactly the caller's argv, preserving the opacity
@@ -785,17 +800,24 @@ covers the host half that drives it.
   `plan/notes/exec-signal-forwarding-design.md` for the full lifecycle and
   the sticky-bit rationale (a `user-exec` shim can't prune a `root-exec`
   leftover and vice versa).
-- `docker/Dockerfile.base` also carries `LABEL ai.sandbox.exec-shim="1"`.
+- `docker/Dockerfile.base` also carries `LABEL ai.sandbox.exec-shim="2"`.
   The host reads this with a single `docker inspect` (~15ms) to detect a
   container still running a pre-shim image before relying on the shim,
   which is far cheaper than a full `docker compose exec` pre-probe (~70ms)
-  on every call. This label is deliberately inert to `running_config_matches()`
-  (`src/utils.sh:821`), which checks an explicit list of `ai.sandbox.*`
-  labels that does not include it — so upgrading the image never forces an
-  unwanted recreate prompt on a running container. A container whose image
-  predates the label (or whose exec genuinely fails with `126`/`127` and
-  leaves no pid file behind) falls back to running the command without the
-  shim, with a one-time warning.
+  on every call. The value is the shim's *protocol* version, not a boolean,
+  and moves in lockstep with `AI_SANDBOX_EXEC_SHIM_LABEL_VALUE`
+  (`src/utils.sh`) whenever the pid-file record format changes: `"2"` is the
+  `<pid> <start-time>` record, `"1"` was the bare pid that the current
+  verifying delivery helper refuses. That makes a container still running a
+  `"1"` image degrade down the same documented path as a genuinely pre-shim
+  one, rather than failing verification on every forwarded signal. This label
+  is deliberately inert to `running_config_matches()` (`src/utils.sh`), which
+  checks an explicit list of `ai.sandbox.*` labels that does not include it —
+  so upgrading the image never forces an unwanted recreate prompt on a
+  running container. A container whose image predates the current value (or
+  whose exec genuinely fails with `126`/`127` and leaves no pid file behind)
+  falls back to running the command without the shim, with a one-time
+  warning.
 
 ### Host-side exec signal forwarding
 
@@ -835,6 +857,29 @@ piece is shaped the way it is:
   `</dev/null` on the delivery exec is mandatory, not defensive: without it
   the forwarding exec attaches the caller's stdin and eats bytes destined for
   the real command.
+- **The delivery helper treats the pid file as untrusted input.** It runs as
+  root for every session — `user-exec` included — against a file in a
+  world-writable directory, so before it signals anything it requires: a
+  plain regular file (never a symlink, which as root would otherwise be an
+  arbitrary-file read); a `<pid> <start-time>` record with both fields
+  numeric and `pid > 1` (`kill -<sig> -1` means "every process I can
+  signal", so a forged `1` would escalate one Ctrl-C into a container-wide
+  kill); a `/proc/<pid>` start time still equal to the recorded one; and a
+  target process owned by the *same uid as the pid file itself*. That last
+  check is what re-imposes the privilege bound the always-root delivery
+  otherwise removes — a `${HOST_USER}`-owned pid file can only ever get a
+  `${HOST_USER}`-owned process group signalled, which that user could have
+  done directly. A same-uid process can still point its own pid file at
+  another of its own process groups; that is a signal it was already
+  entitled to send.
+- **A refused delivery says so.** The helper's exit codes are `0` delivered,
+  `3` the record failed verification, `4` nothing alive left to signal, `5`
+  the pid file never appeared within the bound, `6` the path is not a
+  regular file. Only `4` is silent — a process that finished first is a
+  normal race, not a failure. `3` and `6` are the tampering-shaped outcomes
+  and each gets its own warning, distinct from `5`'s benign "did not record
+  a pid in time", so a signal that was correctly refused never looks like a
+  signal that was delivered.
 - **The host waits for the in-container process, and re-waits across trap
   interruptions.** A trap-interrupted `wait` returns `128+sig` *without*
   reaping the child, so a second `wait` on the same pid is what recovers the
@@ -858,7 +903,13 @@ piece is shaped the way it is:
   label-lies case: exit `126`/`127` **and** no pid file means the OCI runtime
   failed before the shim ran, so the command never started and re-running it
   unshimmed is safe. A command that genuinely exits `126`/`127` always leaves a
-  pid file behind, which is what makes that discriminator exact.
+  pid file behind, which is what makes that discriminator exact. The backstop
+  asks with a `[ -L ]`-guarded probe script rather than a bare `test -e`,
+  because its answer decides whether the command runs a *second* time: run as
+  root, `test -e` follows a planted symlink and would answer about some other
+  file entirely — reporting "absent" for a command that did run. "Not a
+  regular file" is therefore its own answer, and the response to it is a
+  warning and no re-run.
 
 One limitation is inherent to the caller's shell and cannot be fixed here:
 bash sets SIGINT and SIGQUIT to `SIG_IGN` for an asynchronous list when job
