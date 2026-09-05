@@ -70,6 +70,7 @@ phases:
     - number: 6
       slug: exec-transport-fidelity
       title: 'Exec Transport Fidelity: Signal And TERM Forwarding'
+      diff_base: 6d8ab3012afa560defbd35bae7d555ff7a4bf7a8
       tasks:
         - number: 1
           slug: signal-forwarding-design-spike
