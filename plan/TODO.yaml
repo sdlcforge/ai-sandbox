@@ -51,7 +51,8 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/flow-claude-ai-sandbox-05-004
-            commit: []
+            commit:
+                - 551ba5f
             merge: null
         - number: 5
           slug: document-argv-contract
