@@ -105,7 +105,7 @@ phases:
             branch: plan/flow-claude-ai-sandbox-06-003
             commit:
                 - 23e35e3
-            merge: null
+            merge: 5f23c9ac532c4e9087951f5a13afc92d601186f9
         - number: 4
           slug: host-signal-trap-forwarding
           title: Trap And Forward Signals In The Host Exec Path
