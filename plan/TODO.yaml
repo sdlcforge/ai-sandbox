@@ -275,7 +275,7 @@ phases:
           slug: metacopy-overlay-ownership
           title: Metacopy Overlay Ownership
           path: phase-09-config-overlay-ownership/001-metacopy-overlay-ownership.md
-          done: false
+          done: true
           tier: sonnet-high
           digest: 'Implemented the three-arm mount ladder (metacopy=on -> chown -Rh; fallback plain mount -> warn, no chown; both fail -> existing warn-and-continue) in docker/rootfs/etc/cont-init.d/02-overlay-config, per the task doc''s reference procedure. Verified live against a real built image: metacopy=on mounts, presents host uid/gid, keeps the upper at zero bytes, preserves read-through and write isolation, and the fallback arm correctly skips the chown with no copy-up at all. make test.integration''s two named at-risk checks (sandbox-volumes clean-status and container_boot_spec.sh) both passed; the suite''s other 16 failures are pre-existing environmental gaps unrelated to this one-file change. make lint clean.'
           git:
