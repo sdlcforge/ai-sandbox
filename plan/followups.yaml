@@ -560,3 +560,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: The 7 pre-existing make test.unit failures (teardown/dropped-profile/fix-ssh describe blocks, followup Trit) remain unchanged and unrelated to this task's scope.
+    - title: The 7 pre-existing make test.unit failures ar
+      id: mkvT
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-transport-fidelity
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: The 7 pre-existing make test.unit failures are unreachable qecho output under src/utils.sh's export QUIET=1 (followup Trit) - unchanged from base commit, unrelated to this task.
