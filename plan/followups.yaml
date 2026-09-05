@@ -440,3 +440,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: The 7 pre-existing make test.unit failures (followup Trit) remain unchanged from the task 001 baseline.
+    - title: The 7 pre-existing make test.unit failures (f
+      id: Ibgb
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-argv-passthrough
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: The 7 pre-existing make test.unit failures (followup Trit) remain present and unrelated to this task's scope.
