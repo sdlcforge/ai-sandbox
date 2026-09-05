@@ -172,7 +172,7 @@ phases:
             branch: plan/flow-claude-ai-sandbox-07-002
             commit:
                 - 7a6fd88
-            merge: null
+            merge: c6914dea23935f3973b443354add3dc1b36e417f
         - number: 3
           slug: emit-declared-mounts-in-compose-override
           title: Emit Declared Mounts In The Generated Compose Override
