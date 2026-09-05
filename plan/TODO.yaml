@@ -5,7 +5,17 @@ phases:
     - number: 5
       slug: exec-argv-passthrough
       title: Opaque Argv Passthrough For Forwarding Verbs
-      tasks: []
+      tasks:
+        - number: 1
+          slug: centralize-forwarding-verb-table
+          title: Centralize The Forwarding-Verb Table
+          path: phase-05-exec-argv-passthrough/001-centralize-forwarding-verb-table.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 6
       slug: exec-transport-fidelity
       title: 'Exec Transport Fidelity: Signal And TERM Forwarding'
