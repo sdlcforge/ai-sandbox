@@ -30,7 +30,7 @@ phases:
             branch: plan/flow-claude-ai-sandbox-05-002
             commit:
                 - c677435
-            merge: null
+            merge: 03e663536069852fa5fa361e610c02ab47a7aa98
         - number: 3
           slug: unit-coverage-argv-boundary
           title: Unit Coverage For The Argv Passthrough Boundary
