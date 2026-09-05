@@ -74,6 +74,7 @@ const KNOWN_KEYS = new Set([
   'skills',
   'hooks',
   'agents',
+  'mounts',
   'required_env',
   'optional_env',
   'network',
@@ -81,7 +82,33 @@ const KNOWN_KEYS = new Set([
 
 const STRING_LIST_FIELDS = ['packages', 'plugins', 'marketplaces', 'capabilities', 'required_env', 'optional_env'];
 const OBJECT_LIST_FIELDS = ['skills', 'hooks', 'agents'];
+// mounts is a distinct field class from OBJECT_LIST_FIELDS: entries have an
+// optional dst (defaulting to the resolved src), a read_only flag, an
+// optional flag, and their own existence rule (missing src is a hard error
+// unless optional: true) — see docs/ai-sandbox-profiles-spec.md's "mounts
+// (list of objects)" section. Keeping it out of OBJECT_LIST_FIELDS is also
+// what keeps it out of validateAndDetectLocal()'s local-detection loop below,
+// per the spec's "mounts does not participate in local detection" decision.
+const MOUNT_LIST_FIELDS = ['mounts'];
+const MOUNT_ENTRY_KEYS = ['src', 'dst', 'read_only', 'optional'];
 const SCALAR_FIELDS = ['mode', 'setup_script'];
+
+// Destinations ai-sandbox's own plumbing owns (SSH-agent socket / exec-pid
+// tmpfs, overlay lower/upper/work storage, firewall handshake volume). A
+// declared mount claiming one of these, or a strict subpath of one, would
+// silently replace container-internal machinery because ${GENERATED_COMPOSE}
+// is appended to COMPOSE_FILES after every base/overlay file (see
+// docs/ai-sandbox-profiles-spec.md's "Reserved and skipped destinations").
+const RESERVED_MOUNT_PREFIXES = [
+  '/run/ai-sandbox',
+  '/mnt/ai-sandbox',
+  '/var/lib/ai-sandbox-rw',
+  '/var/lib/ai-sandbox-overlay',
+  '/var/lib/ai-sandbox-firewall',
+];
+// The two host-identity mounts are reserved only as exact destinations —
+// a strict subpath (e.g. ${HOME}/.claude/plugins/x) nests normally and is a
+// legitimate thing to want, per the same spec section.
 
 function die(message) {
   process.stderr.write(`profile-installer: ${message}\n`);
@@ -271,10 +298,133 @@ function validateSchema(name, file, doc) {
       die(`profile "${name}" (${file}): field "network.allow" must be a list of strings`);
     }
   }
+  for (const field of MOUNT_LIST_FIELDS) {
+    if (doc[field] === undefined) continue;
+    if (!Array.isArray(doc[field])) {
+      die(`profile "${name}" (${file}): field "${field}" must be a list`);
+    }
+    for (const entry of doc[field]) {
+      if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+        die(`profile "${name}" (${file}): each "${field}" entry must be a mapping`);
+      }
+      if (typeof entry.src !== 'string') {
+        die(`profile "${name}" (${file}): each "${field}" entry must have a string "src" field`);
+      }
+      if (entry.dst !== undefined && typeof entry.dst !== 'string') {
+        die(`profile "${name}" (${file}): "${field}" entry (src="${entry.src}") field "dst" must be a string`);
+      }
+      if (entry.read_only !== undefined && typeof entry.read_only !== 'boolean') {
+        die(`profile "${name}" (${file}): "${field}" entry (src="${entry.src}") field "read_only" must be a boolean`);
+      }
+      if (entry.optional !== undefined && typeof entry.optional !== 'boolean') {
+        die(`profile "${name}" (${file}): "${field}" entry (src="${entry.src}") field "optional" must be a boolean`);
+      }
+      for (const key of Object.keys(entry)) {
+        if (!MOUNT_ENTRY_KEYS.includes(key)) {
+          warn(`profile "${name}" (${file}): unknown key "${key}" in "${field}" entry (src="${entry.src}") — ignoring`);
+        }
+      }
+    }
+  }
 }
 
 function isStringList(value) {
   return Array.isArray(value) && value.every((v) => typeof v === 'string');
+}
+
+// ---------------------------------------------------------------------------
+// mounts: expansion, resolution, and per-entry validation.
+//
+// Bounded expansion ONLY — no eval, no other variable, no command
+// substitution, no glob. A profile is a shareable artifact (unlike
+// ~/.config/ai-sandbox/volume-maps, which is machine-local and user-owned),
+// so inheriting volume-override.sh's eval-based parsing would be a
+// code-execution hazard. See docs/ai-sandbox-profiles-spec.md's "src and dst
+// resolution" section.
+// ---------------------------------------------------------------------------
+function expandHomeTokens(value) {
+  const home = os.homedir();
+  let result = value;
+  if (result === '~') return home;
+  if (result.startsWith('~/')) {
+    result = home + result.slice(1);
+  }
+  result = result.split('${HOME}').join(home);
+  result = result.replace(/\$HOME(?![A-Za-z0-9_])/g, home);
+  return result;
+}
+
+// dst is always a container (Linux) path, regardless of the host OS the
+// installer runs on, so it is normalized with POSIX semantics explicitly
+// rather than via the host-path-flavored `path` import used for `src`.
+function normalizeContainerPath(p) {
+  let normalized = path.posix.normalize(p);
+  if (normalized.length > 1 && normalized.endsWith('/')) {
+    normalized = normalized.slice(0, -1);
+  }
+  return normalized;
+}
+
+// ':' is the separator in Docker's short bind syntax and in the
+// AI_SANDBOX_MOUNTS per-entry encoding; '|' is that same variable's entry
+// separator; 0x00-0x1F (which includes the 0x1F running_config_matches()
+// uses as its own field separator) are ASCII control characters. Rejecting
+// them here keeps every downstream parser a plain, unambiguous split.
+function validateMountToken(value, fieldLabel, name, file) {
+  if (/[:|\x00-\x1F]/.test(value)) {
+    die(
+      `profile "${name}" (${file}): mounts entry's "${fieldLabel}" resolves to "${value}", which contains ` +
+        `a forbidden character (':', '|', or an ASCII control character)`
+    );
+  }
+}
+
+function isReservedMountDestination(dst) {
+  const home = os.homedir();
+  if (dst === `${home}/.claude` || dst === `${home}/.config`) return true;
+  return RESERVED_MOUNT_PREFIXES.some((prefix) => dst === prefix || dst.startsWith(`${prefix}/`));
+}
+
+// Resolves one mount entry to its fully-expanded, fully-defaulted, validated
+// form. Dies on invalid input (bad characters, non-absolute dst, reserved
+// dst). Does NOT check src existence — that happens later, in validateMounts,
+// on the post-composition winners only (see the dst-keyed dedup in compose()
+// below for why: a losing duplicate's src is never validated for existence,
+// mirroring the "leftmost wins" rule's intent that a dropped entry has no
+// further effect).
+function resolveMountEntry(entry, name, file, dir) {
+  const resolvedSrc = path.resolve(dir, expandHomeTokens(entry.src));
+  validateMountToken(resolvedSrc, 'src', name, file);
+
+  let dst;
+  if (entry.dst !== undefined) {
+    dst = expandHomeTokens(entry.dst);
+    if (!dst.startsWith('/')) {
+      die(
+        `profile "${name}" (${file}): mounts entry (src="${entry.src}") has a relative "dst" ` +
+          `("${entry.dst}") — dst must be absolute after expansion`
+      );
+    }
+  } else {
+    dst = resolvedSrc;
+  }
+  dst = normalizeContainerPath(dst);
+  validateMountToken(dst, 'dst', name, file);
+
+  if (isReservedMountDestination(dst)) {
+    die(
+      `profile "${name}" (${file}): mounts entry (src="${entry.src}") targets reserved destination ` +
+        `"${dst}", which is managed internally by ai-sandbox and cannot be claimed by a declared mount`
+    );
+  }
+
+  return {
+    src: resolvedSrc,
+    dst,
+    read_only: entry.read_only === true,
+    optional: entry.optional === true,
+    profile: name,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -296,6 +446,7 @@ function compose(profiles) {
     skills: [],
     hooks: [],
     agents: [],
+    mounts: [],
     local: false,
   };
 
@@ -303,7 +454,7 @@ function compose(profiles) {
   const scalarOwner = {}; // field -> { profile, value }
 
   for (const p of profiles) {
-    const { doc, name, dir } = p;
+    const { doc, name, dir, file } = p;
 
     // Scalars.
     for (const field of SCALAR_FIELDS) {
@@ -346,6 +497,37 @@ function compose(profiles) {
         // Dedup identical {resolvedSrc, dst}.
         const exists = merged[field].some((e) => e.src === pair.src && e.dst === pair.dst);
         if (!exists) merged[field].push(pair);
+      }
+    }
+
+    // mounts — a destination-keyed list, not a {src, dst}-pair-keyed one like
+    // the object-list fields above: union, deduplicated on normalized dst,
+    // leftmost profile wins. An identical duplicate (same src, read_only, and
+    // optional) is dropped silently; one that differs in any of them is
+    // dropped with a warning naming both profiles and which entry won. See
+    // docs/ai-sandbox-profiles-spec.md's "Merge rules by field type" table.
+    for (const field of MOUNT_LIST_FIELDS) {
+      if (doc[field] === undefined) continue;
+      for (const rawEntry of doc[field]) {
+        const resolved = resolveMountEntry(rawEntry, name, file, dir);
+        const existing = merged[field].find((e) => e.dst === resolved.dst);
+        if (!existing) {
+          merged[field].push(resolved);
+          continue;
+        }
+        const identical =
+          existing.src === resolved.src &&
+          existing.read_only === resolved.read_only &&
+          existing.optional === resolved.optional;
+        if (!identical) {
+          warn(
+            `profile "${resolved.profile}": mounts entry for dst "${resolved.dst}" conflicts with ` +
+              `profile "${existing.profile}"'s entry for the same destination; keeping "${existing.profile}"'s ` +
+              `entry (src="${existing.src}", read_only=${existing.read_only}) and dropping ` +
+              `"${resolved.profile}"'s (src="${resolved.src}", read_only=${resolved.read_only}).`
+          );
+        }
+        // Leftmost profile's entry always wins (dropped silently above when identical).
       }
     }
   }
@@ -421,6 +603,28 @@ function validateAndDetectLocal(merged) {
 function isInside(child, parent) {
   const rel = path.relative(parent, child);
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+// A missing mounts src is a hard nonzero exit naming the path and the
+// declaring profile — the same rule skills/hooks/agents already apply —
+// unless the entry set optional: true, in which case it warns and the entry
+// is dropped. Runs on the post-composition, already-deduplicated winners
+// only: a losing duplicate from the dst-keyed merge in compose() never
+// reaches here, so its src is never existence-checked (see resolveMountEntry's
+// comment for why that is the intended behavior, not an oversight).
+function validateMounts(merged) {
+  const survivors = [];
+  for (const entry of merged.mounts) {
+    if (!fs.existsSync(entry.src)) {
+      if (entry.optional) {
+        warn(`profile "${entry.profile}": mounts src not found (optional, skipping): ${entry.src}`);
+        continue;
+      }
+      die(`profile "${entry.profile}": mounts src not found: ${entry.src}`);
+    }
+    survivors.push(entry);
+  }
+  merged.mounts = survivors;
 }
 
 function validateCapabilities(merged) {
@@ -512,6 +716,12 @@ function renderJsonBlob(merged) {
     network_allow: merged.network_allow,
     required_env: merged.required_env,
     optional_env: merged.optional_env,
+    // Fully resolved and fully defaulted: src/dst are absolute, read_only is
+    // always present. `optional` is deliberately NOT emitted — it is
+    // consumed entirely host-side (an optional entry whose src is missing
+    // has already been dropped by validateMounts, so a surviving entry is
+    // indistinguishable from a required one here).
+    mounts: merged.mounts.map((m) => ({ src: m.src, dst: m.dst, read_only: m.read_only })),
   });
 }
 
@@ -544,6 +754,7 @@ function main() {
   validateAndDetectLocal(merged);
   validateCapabilities(merged);
   validateRequiredEnv(merged);
+  validateMounts(merged);
 
   // Resolve the absolute setup_script path for the env block.
   if (merged.setup_script && merged.setup_script_profile) {

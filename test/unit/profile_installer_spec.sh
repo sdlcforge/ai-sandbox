@@ -306,4 +306,200 @@ Describe 'bin/profile-installer.js'
       The output should equal 'false'
     End
   End
+
+  Describe 'mounts field'
+    # Run installer from test/fixtures so fixture profiles are found via
+    # ./profiles/, and mounts-declaring fixture profiles resolve their
+    # relative `src` against test/fixtures/profiles/mnt-data/seed.txt (a
+    # small, always-present fixture file).
+    fixtures="${SHELLSPEC_PROJECT_ROOT}/test/fixtures"
+
+    It 'emits an identity mount (no dst) at the resolved absolute src, read_only false'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-identity \
+          | node -e "
+            const d = JSON.parse(require('fs').readFileSync(0,'utf8'));
+            const m = d.mounts[0];
+            process.stdout.write(String(d.mounts.length === 1 && m.src === m.dst && m.read_only === false));
+          "
+      }
+      When call run_from_fixtures
+      The status should be success
+      The output should equal 'true'
+    End
+
+    It 'honors an explicit dst and read_only: true'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-dst-ro
+      }
+      When call run_from_fixtures
+      The status should be success
+      The output should include '"dst":"/opt/seed-data"'
+      The output should include '"read_only":true'
+    End
+
+    It 'exits nonzero naming the missing src and the declaring profile when src does not exist'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-missing
+      }
+      When run run_from_fixtures
+      The status should be failure
+      The stderr should include 'mnt-missing'
+      The stderr should include 'mounts src not found'
+    End
+
+    It 'warns and drops an optional: true entry whose src does not exist, and still succeeds'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-optional-missing
+      }
+      When run run_from_fixtures
+      The status should be success
+      The stderr should include 'optional, skipping'
+      The output should include '"mounts":[]'
+    End
+
+    It 'unions mounts declared by two composed profiles, one entry per profile'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-two-a mnt-two-b \
+          | node -e "
+            const d = JSON.parse(require('fs').readFileSync(0,'utf8'));
+            process.stdout.write(String(d.mounts.length));
+          "
+      }
+      When call run_from_fixtures
+      The status should be success
+      The output should equal '2'
+    End
+
+    It 'preserves first-occurrence (composition) order across composed profiles'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-two-a mnt-two-b \
+          | node -e "
+            const d = JSON.parse(require('fs').readFileSync(0,'utf8'));
+            process.stdout.write(d.mounts.map((m) => m.dst).join(','));
+          "
+      }
+      When call run_from_fixtures
+      The status should be success
+      The output should equal '/opt/mnt-a,/opt/mnt-b'
+    End
+
+    It 'deduplicates an identical mounts entry (same src, dst, read_only) declared by two profiles, silently'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-dup-a mnt-dup-b \
+          | node -e "
+            const d = JSON.parse(require('fs').readFileSync(0,'utf8'));
+            process.stdout.write(String(d.mounts.length));
+          "
+      }
+      When run run_from_fixtures
+      The status should be success
+      The output should equal '1'
+      The stderr should equal ''
+    End
+
+    It 'keeps the leftmost profile entry and warns when two profiles claim the same dst with differing read_only'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-conflict-a mnt-conflict-b
+      }
+      When run run_from_fixtures
+      The status should be success
+      The stderr should include 'mnt-conflict-a'
+      The stderr should include 'mnt-conflict-b'
+      The output should include '"read_only":false'
+    End
+
+    It 'expands a leading ~/ in src against the host home directory'
+      expand_home() {
+        cd "$fixtures" && HOME="${fixtures}/mnt-home" node "$installer" --output json mnt-home-expansion
+      }
+      When call expand_home
+      The status should be success
+      The output should include 'mnt-home/existing-mount-target.txt'
+      The output should include '"dst":"/opt/from-home"'
+    End
+
+    It 'does not set PROFILE_LOCAL=true for a mounts src outside the profile directory and outside XDG_CONFIG_HOME/ai-sandbox'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output env mnt-outside-local
+      }
+      When call run_from_fixtures
+      The status should be success
+      The output should include 'PROFILE_LOCAL=false'
+    End
+
+    It 'rejects a dst under a reserved ai-sandbox-internal prefix'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-reserved-prefix
+      }
+      When run run_from_fixtures
+      The status should be failure
+      The stderr should include 'reserved destination'
+      The stderr should include '/run/ai-sandbox/x'
+    End
+
+    It 'rejects a dst that is exactly HOME/.claude (after HOME expansion)'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-reserved-home-claude
+      }
+      When run run_from_fixtures
+      The status should be failure
+      The stderr should include 'reserved destination'
+    End
+
+    It 'allows a strict subpath of HOME/.claude (only the exact destination is reserved)'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-reserved-subpath-ok
+      }
+      When run run_from_fixtures
+      The status should be success
+      The output should include '.claude/plugins/x'
+    End
+
+    It 'rejects a dst containing a colon'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-bad-char-dst
+      }
+      When run run_from_fixtures
+      The status should be failure
+      The stderr should include 'forbidden character'
+    End
+
+    It 'rejects a src containing a pipe'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-bad-char-src
+      }
+      When run run_from_fixtures
+      The status should be failure
+      The stderr should include 'forbidden character'
+    End
+
+    It 'rejects a relative dst'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-relative-dst
+      }
+      When run run_from_fixtures
+      The status should be failure
+      The stderr should include 'dst must be absolute'
+    End
+
+    It 'rejects a mounts entry with no src field'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-missing-src-field
+      }
+      When run run_from_fixtures
+      The status should be failure
+      The stderr should include 'string "src" field'
+    End
+
+    It 'warns (but does not fail) on an unknown key inside a mounts entry'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-unknown-key
+      }
+      When run run_from_fixtures
+      The status should be success
+      The stderr should include 'unknown key "bogus"'
+      The output should include '"mounts"'
+    End
+  End
 End
