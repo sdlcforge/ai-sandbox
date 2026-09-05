@@ -80,6 +80,16 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 3
+          slug: container-exec-signal-shim
+          title: Add In-Container Exec Signal Shim
+          path: phase-06-exec-transport-fidelity/003-container-exec-signal-shim.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 7
       slug: profile-declared-mounts
       title: Profile-Declared Mounts
