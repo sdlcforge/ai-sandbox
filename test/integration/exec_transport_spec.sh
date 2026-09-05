@@ -107,7 +107,7 @@ Describe 'exec transport fidelity (phase-06-exec-transport-fidelity)' integratio
       # Zero live *or* <defunct> processes left in the in-container process
       # group. This is the orphan assertion; the probe polls for it with a
       # bounded timeout rather than sleeping a fixed interval.
-      The output should include 'SURVIVORS=0'
+      The output should include 'POST_SURVIVORS=0'
     End
   End
 

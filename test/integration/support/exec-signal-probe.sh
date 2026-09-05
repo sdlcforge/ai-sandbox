@@ -47,8 +47,12 @@
 #   PRE_FORKED_CHILD=yes|no        PRE_SURVIVORS >= 2 (the orphan precondition)
 #   SIGNAL_SENT=yes|no
 #   WRAPPER_EXIT=<n>|timeout-...   status the host wrapper propagated
-#   SURVIVORS=<n>                  live/zombie processes in that group after
-#   SURVIVOR_DETAIL=<ps lines>     only when SURVIVORS is non-zero
+#   POST_SURVIVORS=<n>             live/zombie processes in that group after
+#   POST_SURVIVOR_DETAIL=<ps lines>  only when POST_SURVIVORS is non-zero
+#
+# PRE_/POST_ prefixes on both census keys, rather than a bare `SURVIVORS=`,
+# so a caller's substring assertion (ShellSpec's `The output should include`)
+# cannot match the wrong line.
 #
 # --- Harness constraints (plan/notes/exec-signal-forwarding-design.md,
 #     "Constraints tasks 003, 004, and 005 must honor") ------------------
@@ -307,9 +311,9 @@ while [ "${_i}" -lt "${_survivor_timeout_tenths}" ]; do
   sleep 0.1
   _i=$((_i + 1))
 done
-echo "SURVIVORS=${_survivors}"
+echo "POST_SURVIVORS=${_survivors}"
 if [ "${_survivors}" != "0" ]; then
-  echo "SURVIVOR_DETAIL=$(container_group_census | tr '\n' '|')"
+  echo "POST_SURVIVOR_DETAIL=$(container_group_census | tr '\n' '|')"
 fi
 
 exit 0
