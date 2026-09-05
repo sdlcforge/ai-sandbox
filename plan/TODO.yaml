@@ -100,6 +100,16 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 5
+          slug: exec-transport-integration-tests
+          title: Integration Coverage For Exec Transport Fidelity
+          path: phase-06-exec-transport-fidelity/005-exec-transport-integration-tests.md
+          done: false
+          tier: opus-med
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 7
       slug: profile-declared-mounts
       title: Profile-Declared Mounts
