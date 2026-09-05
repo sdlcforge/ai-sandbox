@@ -63,7 +63,17 @@ phases:
     - number: 7
       slug: profile-declared-mounts
       title: Profile-Declared Mounts
-      tasks: []
+      tasks:
+        - number: 1
+          slug: specify-mounts-field
+          title: Specify The Profile Mounts Field
+          path: phase-07-profile-declared-mounts/001-specify-mounts-field.md
+          done: false
+          tier: opus-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 8
       slug: mirror-mode-credentials
       title: Mirror-Mode Container Credentials
