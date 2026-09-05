@@ -57,6 +57,33 @@ a clearly commented block in `src/index.sh` and only runs when it applies:
    gone: `--no-chromium`, `--no-docker`/`-D`, and `--docker` now hard-error at
    parse time, redirecting the caller to the [profile system](#profile-system)
    below (`--profile chromium` / `--profile docker`).
+
+   Internally, `parse_options()` scans left to right in phases. **Phase 1** is
+   a bounded prescan that stops at the first token that is not one of its own
+   recognized flags (`--force`, `--yes`/`-y`, `--quiet`/`-q`, `--help`/`-h`,
+   or `--`) — for a per-instance invocation, that is `<name>`. Phase 2 (verb
+   resolution and `cmd_defaulted` promotion) is unaffected by this boundary.
+   **Phase 3** is the post-command flat scan; it accepts the same four
+   relocated flags so every *non-forwarding* verb keeps its full flag surface
+   (`mybox stop --profile x`, `mybox delete --force`, ...), but the very
+   first thing it checks, ahead of any flag match, is whether `CMD` has
+   resolved to a **forwarding verb** — `user-exec`, `root-exec`, or an
+   unrecognized verb falling through to `docker compose <word>`. Once it has,
+   every remaining token is copied byte-for-byte into `ARGS` and Phase 3
+   never flag-scans it again, however it is spelled (`--help`, `-q`, `--json`,
+   `--profile x`, a bare command word, ...) — that byte-for-byte guarantee is
+   the fix for the defect this restructuring targeted (flags meant for a
+   forwarded command no longer collide with `ai-sandbox`'s own flag names). A
+   literal `--` is a second, universal boundary honored in both Phase 1 and
+   Phase 3: `ai-sandbox` consumes it and treats everything after it as opaque
+   the same way. A flag-looking token where `ai-sandbox` expects a sandbox
+   name or command word is now a loud, named parse error rather than a
+   silently misread name. This is a breaking change with no deprecation
+   period; the README's
+   [passthrough boundary and the end-of-options marker](../README.md#passthrough-boundary-and-the-end-of-options-marker)
+   section carries the full contract, the before/after example, and the one
+   deliberate narrowing (the four relocated flags no longer work inside the
+   two-word `instances`/`profiles` grammar).
 2. **Short-circuits** — a name that resolves to a profile short-circuits
    immediately to `detail`/`delete` (the only profile-appropriate verbs, gated
    by the per-name resolve-then-verb-gate mechanism described in step 10
