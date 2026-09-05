@@ -84,6 +84,16 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 3
+          slug: emit-declared-mounts-in-compose-override
+          title: Emit Declared Mounts In The Generated Compose Override
+          path: phase-07-profile-declared-mounts/003-emit-declared-mounts-in-compose-override.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 8
       slug: mirror-mode-credentials
       title: Mirror-Mode Container Credentials
