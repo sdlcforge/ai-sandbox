@@ -119,7 +119,7 @@ phases:
             branch: plan/flow-claude-ai-sandbox-06-004
             commit:
                 - ec99202
-            merge: null
+            merge: 5953c5f70b791908331c91abcf6971c59d249173
         - number: 5
           slug: exec-transport-integration-tests
           title: Integration Coverage For Exec Transport Fidelity
