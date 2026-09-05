@@ -470,3 +470,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: '[fix-unrecognized-verb-cmd-forwarding, ad-hoc simple-task fix] The dispatched agent used `git stash`/`git stash pop` inside its task worktree (worktrees/task/fix-unrecognized-verb-cmd-forw) to establish a pre-change baseline for make test.unit, directly contradicting this repo''s own CLAUDE.md instruction: "Never use git stash inside a task worktree" (shared .git directory across concurrent Flow worktrees means a stash can leak into or be clobbered by a different concurrently-running worktree''s uncommitted WIP). The agent self-reported this deviation. Verified post-hoc by the manager: stash list is empty, the task worktree is clean and committed at fc17527, the plan worktree and main checkout are both clean at their expected tips — no corruption occurred this time, but the risk pattern remains and this project has already suffered at least one real data-loss incident from a similar concurrent-git-worktree race during this same plan''s decomposition phase. Consider reinforcing this instruction more prominently in the implement-task/dispatch-simple-task procedures (e.g. an explicit reminder in the dispatch prompt) so task agents don''t reach for git stash when establishing a baseline comparison.'
+    - title: Two docs orphaned from README link chain
+      id: TfdZ
+      date: "2026-09-05"
+      tags:
+        - plan/phase:phase-05-exec-argv-passthrough
+        - plan/slug:flow-claude-ai-sandbox
+        - type:documentation
+        - priority:unspecified
+        - effort:unspecified
+      text: '[phase-review, phase-05-exec-argv-passthrough, link-chain structural check] Two project docs are not reachable from README.md''s link chain: root-level `next-steps.md` (appears to be an older, possibly-superseded duplicate of `docs/next-steps.md` — last touched by pre-2026 commits like "reorganize code and prep for release") and `profiles/README.md` (already has a separate content-gap followup tracked, but is also structurally unlinked from the main README). Neither predates or was touched by phase 5''s diff. Needs a decision: link them from README.md (if still current/relevant), or remove the stale root `next-steps.md` if it has been fully superseded by `docs/next-steps.md`. Not fixed immediately since it requires an editorial call on which of these files is still authoritative.'
