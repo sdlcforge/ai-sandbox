@@ -520,3 +520,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: A materially simpler alternative (discovering pid via /proc/*/environ with an env marker, needing no shim/tmpfs/pid-file/rebuild) was measured (~48ms) but not adopted because it requires the discovery exec to run as the same user as the target (no CAP_SYS_PTRACE by default) - documented in the note's appendix as a scope option, not an open question; the shim remains the normative contract.
+    - title: 'Incidental: this host''s cached ai-sandbox ima'
+      id: Kvl8
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-transport-fidelity
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Incidental: this host''s cached ai-sandbox images (profile-*-homed268276c, 5 variants, built ~1h before this task) carry HOST_HOME pointed at the integration suite''s staged test home rather than the operator''s normal HOME - harmless for this spike, informational only.'
