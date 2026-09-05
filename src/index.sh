@@ -695,5 +695,5 @@ elif [ "${CMD}" == "clean" ]; then
     docker rm -f "$(sandbox_container_name)" 2>/dev/null || true
     do_clean_images
 else
-    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} "${ARGS[@]+"${ARGS[@]}"}"
+    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} "${CMD}" "${ARGS[@]+"${ARGS[@]}"}"
 fi
