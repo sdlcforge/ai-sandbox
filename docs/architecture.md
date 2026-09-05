@@ -759,8 +759,9 @@ the host-side `ai-sandbox` process (Ctrl-C, a supervisor's `SIGTERM`, etc.)
 can be forwarded to the actual in-container process rather than being
 swallowed by `docker exec`, which has no `--sig-proxy` equivalent. This
 section covers the image-side half of that mechanism (the shim, its pid
-directory, and the stale-container label); the host-side trap/forwarding
-logic is documented separately alongside `src/utils.sh`.
+directory, and the stale-container label);
+[Host-side exec signal forwarding](#host-side-exec-signal-forwarding) below
+covers the host half that drives it.
 
 - The shim (`#!/bin/sh`, mode `0755` so it's executable by the unprivileged
   `${HOST_USER}`, not just root) is added to the `chmod +x` list in
@@ -795,6 +796,83 @@ logic is documented separately alongside `src/utils.sh`.
   predates the label (or whose exec genuinely fails with `126`/`127` and
   leaves no pid file behind) falls back to running the command without the
   shim, with a one-time warning.
+
+### Host-side exec signal forwarding
+
+`forward_exec()` (`src/utils.sh`) owns the whole `user-exec`/`root-exec`
+transport: it is what `src/index.sh`'s forwarding-verb dispatch arm calls
+instead of a bare `docker compose exec`. Its contract, and the reason each
+piece is shaped the way it is:
+
+- **Backgrounded, but with stdin explicitly preserved.** The compose exec runs
+  as `exec 3<&0` followed by `docker compose exec ... <&3 &`, so the host shell
+  keeps running its own traps while the client is in flight. The `3<&0`
+  indirection is not optional: with job control off, bash redirects an
+  asynchronous list's stdin from `/dev/null`, which makes an interactive exec
+  fail outright (`cannot attach stdin to a TTY-enabled container`) and silently
+  empties piped stdin. `set -m` is not an alternative — it would move the
+  client into its own process group and break the terminal-ownership
+  relationship the Ctrl-C behavior below depends on.
+- **`INT`, `TERM`, `HUP`, and `QUIT` are trapped and forwarded
+  unconditionally.** There is no TTY gate, and no risk of double-delivering a
+  typed Ctrl-C: the docker CLI puts the host terminal into raw mode (`-isig`)
+  for the exec's duration, so `0x03` is passed through to the *container's*
+  line discipline and never becomes a host-side SIGINT at all. The host trap
+  therefore only ever fires for an out-of-band signal — a supervisor's `kill`
+  — which is exactly the case that must be forwarded. The handler also never
+  checks whether the compose client still looks alive before forwarding: a
+  process-group signal can kill the client before the handler runs, and
+  skipping delivery in that case is precisely what orphans the in-container
+  process.
+- **Delivery is one `docker compose exec -T -u root` round trip per signal,
+  targeting the process *group*.** The recorded pid is always a session and
+  process-group leader, and the forwarded command routinely forks (a
+  `zsh -c '...; sleep ...'` shape does), so `kill -<sig> -<pid>` — with a
+  bare-pid fallback — is what actually stops the whole job instead of leaving
+  children reparented to pid 1. The bounded wait for a pid file that has not
+  been written yet (~2s, 100 × 20ms) runs *inside* that same exec rather than
+  as a host-side poll, which would cost a ~72ms round trip per iteration.
+  `</dev/null` on the delivery exec is mandatory, not defensive: without it
+  the forwarding exec attaches the caller's stdin and eats bytes destined for
+  the real command.
+- **The host waits for the in-container process, and re-waits across trap
+  interruptions.** A trap-interrupted `wait` returns `128+sig` *without*
+  reaping the child, so a second `wait` on the same pid is what recovers the
+  command's real exit status. That re-wait is guarded by `kill -0` on the
+  client, because re-waiting an already-reaped pid makes bash report `not a
+  child of this shell` and return `127`, corrupting the status.
+- **The pid file is removed only when a signal channel was actually opened.**
+  Cleaning up unconditionally would add a full compose-exec round trip (~17% of
+  the ~420ms end-to-end call) to every `user-exec` to delete four bytes; the
+  shim's own opportunistic prune and the per-container tmpfs lifetime bound the
+  leftovers instead.
+- **A pre-shim container degrades to today's direct exec.** `user-exec` does
+  not recreate containers, so an instance still running an older image is the
+  expected upgrade path. The image label is checked first (one `docker
+  inspect`, ~15ms); when it is missing, the command runs unshimmed with a
+  warning naming `ai-sandbox <name> build` (suppressed when the inspect failed
+  outright — almost always "no such container", where the warning would only
+  talk over the real error), and the traps are *not* installed —
+  a trap that cannot deliver would swallow the SIGTERM that currently aborts
+  the wrapper, turning a clean abort into a hang. A backstop covers the
+  label-lies case: exit `126`/`127` **and** no pid file means the OCI runtime
+  failed before the shim ran, so the command never started and re-running it
+  unshimmed is safe. A command that genuinely exits `126`/`127` always leaves a
+  pid file behind, which is what makes that discriminator exact.
+
+One limitation is inherent to the caller's shell and cannot be fixed here:
+bash sets SIGINT and SIGQUIT to `SIG_IGN` for an asynchronous list when job
+control is off, and a signal ignored on entry to a shell cannot be trapped. A
+supervisor that launches `ai-sandbox <name> user-exec ... &` from an ordinary
+non-interactive script therefore hands `ai-sandbox` a process in which
+`trap ... INT` silently does nothing. SIGTERM is the reliable out-of-band abort
+for that launch shape; SIGHUP and the PTY case are unaffected. This is
+documented rather than warned about, because a warning would fire on every
+backgrounded invocation regardless of whether anyone ever sends SIGINT.
+
+`plan/notes/exec-signal-forwarding-design.md` carries the probe-by-probe
+empirical basis for every decision above, including the measured cost (+9ms on
+the happy path) and the alternatives that were rejected.
 
 ### SSH agent forwarding is decoupled from the host path
 

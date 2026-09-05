@@ -116,12 +116,21 @@ Describe 'exec argv passthrough (phase-05-exec-argv-passthrough)' integration
       When call claude_help_direct
       The output should not include 'run isolated, containerized AI dev environments'
       The output should not include 'Global commands:'
-      # Proof this reached docker's own exec layer with "claude" as the
-      # target (not intercepted earlier by ai-sandbox) — see this file's
-      # header comment for why resolving the real binary needs zsh, which is
-      # deliberately not exercised in this example.
-      The output should include 'claude'
-      The output should include 'executable file not found'
+      # Proof this reached the container with "claude" as the target (not
+      # intercepted earlier by ai-sandbox) — see this file's header comment
+      # for why resolving the real binary needs zsh, which is deliberately
+      # not exercised in this example.
+      #
+      # The diagnostic's wording and stream both moved with phase-06 task
+      # 004: `user-exec` now execs /usr/local/bin/sandbox-exec-shim, so the
+      # OCI runtime resolves the *shim* (which exists) and the "not found"
+      # for `claude` comes from the container's own /bin/sh `exec`, on
+      # stderr — not from docker's "executable file not found in $PATH". The
+      # exit status is 127 either way, and the point of the assertion (the
+      # token `claude` was handed through as the command to run) is
+      # unchanged, so this matches the command name rather than any one
+      # runtime's phrasing.
+      The stderr should include 'claude'
       The status should equal 127
     End
 

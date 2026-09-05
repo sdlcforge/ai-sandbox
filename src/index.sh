@@ -652,9 +652,12 @@ elif is_forwarding_verb "${CMD}"; then
     else
         _forward_exec_user="root"
     fi
-    term_forward_args
-    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} exec -u "${_forward_exec_user}" \
-        "${TERM_FORWARD_ARGS[@]+"${TERM_FORWARD_ARGS[@]}"}" ai-sandbox "${ARGS[@]+"${ARGS[@]}"}"
+    # forward_exec() (src/utils.sh) owns the whole exec transport for these two
+    # verbs: TERM forwarding, the pid-recording shim, the INT/TERM/HUP/QUIT
+    # traps that deliver a host-side signal into the container, the wait loop
+    # that propagates the forwarded command's real exit status, and the
+    # pre-shim-image fallback to a plain `docker compose exec`.
+    forward_exec "${_forward_exec_user}" "${ARGS[@]+"${ARGS[@]}"}"
 elif [ "${CMD}" == "detail" ]; then
     do_status || exit $?
 elif [ "${CMD}" == "stop" ]; then

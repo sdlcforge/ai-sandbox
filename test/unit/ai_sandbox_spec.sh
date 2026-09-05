@@ -602,6 +602,278 @@ Describe 'ai-sandbox.sh'
     End
   End
 
+  Describe 'exec signal forwarding (host side, phase-06 task 004)'
+    # Host half of the user-exec/root-exec signal transport: the pid-file
+    # token, the in-container delivery exec, the pid-file cleanup, the
+    # re-wait loop that recovers the child's real exit status across a
+    # trap-interrupted `wait`, and the pre-shim-image fallback. The
+    # end-to-end command-line shape is asserted separately, against the real
+    # built script, in the "command dispatch: exec/passthrough branches"
+    # Describe below. See plan/notes/exec-signal-forwarding-design.md for the
+    # empirical basis of each mechanic.
+    setup() {
+      EXEC_WORK_DIR="$(mktemp -d)"
+      EXEC_LOG="${EXEC_WORK_DIR}/docker_calls.log"
+      : > "${EXEC_LOG}"
+      COMPOSE_FILES="-f docker-compose.yaml"
+      COMPOSE_PROJECT="ai-sandbox-flow-rook"
+      SANDBOX_NAME="flow-rook"
+      HOST_USER="testuser"
+      # Pinned so assertions can name the exact token; the real one comes
+      # from new_exec_pid_file(), covered on its own below.
+      _exec_pid_file="/run/ai-sandbox/exec-pids/1234-1700000000-4242"
+      _exec_child=''
+      _exec_sig_fired=0
+      _exec_pending_sig=''
+      _exec_channel_used=0
+      # No ambient -e TERM= flag between `exec -u <user>` and the pid-file
+      # flag, so the ordering assertions below stay deterministic.
+      unset TERM
+    }
+    cleanup() {
+      rm -rf "${EXEC_WORK_DIR}"
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    Describe 'new_exec_pid_file()'
+      It 'emits a per-invocation token on the shim tmpfs, in a quoting-safe charset'
+        # <host-pid>-<epoch>-<RANDOM>: all digits, so the whole path stays a
+        # single space-free argv word for the in-container signal helper and
+        # the shim's prune loop.
+        When call new_exec_pid_file
+        The output should match pattern '/run/ai-sandbox/exec-pids/[0-9]*-[0-9]*-[0-9]*'
+        The output should not include ' '
+      End
+    End
+
+    Describe 'exec_shim_label_state()'
+      It 'returns 0 when the image carries the shim label'
+        docker() { if [ "$1" = "inspect" ]; then echo "1"; return 0; fi; }
+        When call exec_shim_label_state
+        The status should eq 0
+      End
+
+      It 'returns 1 for a pre-shim image (label absent from an existing container)'
+        docker() { if [ "$1" = "inspect" ]; then echo "<no value>"; return 0; fi; }
+        When call exec_shim_label_state
+        The status should eq 1
+      End
+
+      It 'returns 2 when the inspect itself fails (no such container)'
+        docker() { return 1; }
+        When call exec_shim_label_state
+        The status should eq 2
+      End
+    End
+
+    Describe 'forward_exec_signal()'
+      It 'defers a signal that lands before the child exists instead of swallowing it'
+        # The window between trap installation and the backgrounded launch;
+        # launch_exec() replays _exec_pending_sig as soon as it has a pid.
+        docker() { printf '%s\n' "$*" >> "${EXEC_LOG}"; }
+        When call forward_exec_signal TERM
+        The status should be success
+        The variable _exec_pending_sig should eq 'TERM'
+        The variable _exec_channel_used should eq 0
+        The contents of file "${EXEC_LOG}" should eq ''
+      End
+
+      It 'delivers the signal to the recorded process group over one root compose exec'
+        _exec_child=4242
+        docker() { printf '%s\n' "$*" >> "${EXEC_LOG}"; }
+        When call forward_exec_signal INT
+        The status should be success
+        The variable _exec_sig_fired should eq 1
+        The variable _exec_channel_used should eq 1
+        The contents of file "${EXEC_LOG}" should include 'compose -p ai-sandbox-flow-rook -f docker-compose.yaml exec -T -u root ai-sandbox sh -c'
+        # Process-group delivery (kill -<sig> -<pid>) with a bare-pid
+        # fallback: signalling only the recorded shell would leave its forked
+        # children running, reparented to pid 1 -- the orphan this exists to
+        # eliminate.
+        # shellcheck disable=SC2016 # asserting the literal helper text, which the in-container /bin/sh expands -- not this shell
+        The contents of file "${EXEC_LOG}" should include 'kill -"$sig" "-$p"'
+        The contents of file "${EXEC_LOG}" should include '/run/ai-sandbox/exec-pids/1234-1700000000-4242 INT 100'
+      End
+
+      It 'warns when the in-container process never recorded a pid in time (helper exit 5)'
+        _exec_child=4242
+        docker() { return 5; }
+        When call forward_exec_signal TERM
+        The status should be success
+        The stderr should include 'TERM could not be delivered'
+      End
+
+      It 'stays silent when there was simply nothing alive left to signal (helper exit 4)'
+        _exec_child=4242
+        docker() { return 4; }
+        When call forward_exec_signal TERM
+        The status should be success
+        The stderr should eq ''
+      End
+    End
+
+    Describe 'cleanup_exec_pid_file()'
+      It 'skips the round trip entirely when no signal channel was ever opened'
+        # An unconditional cleanup exec would tax every user-exec ~72ms to
+        # delete four bytes; the shim's own prune and the per-container tmpfs
+        # bound the leftovers instead.
+        docker() { printf '%s\n' "$*" >> "${EXEC_LOG}"; }
+        When call cleanup_exec_pid_file
+        The status should be success
+        The contents of file "${EXEC_LOG}" should eq ''
+      End
+
+      It 'removes the pid file as root once a signal was actually forwarded'
+        _exec_channel_used=1
+        docker() { printf '%s\n' "$*" >> "${EXEC_LOG}"; }
+        When call cleanup_exec_pid_file
+        The status should be success
+        The contents of file "${EXEC_LOG}" should include 'exec -T -u root ai-sandbox rm -f /run/ai-sandbox/exec-pids/1234-1700000000-4242'
+      End
+    End
+
+    Describe 'supervise_exec()'
+      # `wait` and `kill` are shadowed by shell functions here to make the
+      # trap-interruption sequence deterministic: the real behavior (a
+      # trap-interrupted wait returns 128+sig WITHOUT reaping the child, so a
+      # second wait on the same pid yields its real status) is timing-
+      # dependent and was verified empirically against a live container in
+      # plan/notes/exec-signal-forwarding-design.md.
+      It 'returns the client status directly when no trap interrupted the wait'
+        _exec_child=4242
+        WAIT_CALLS=0
+        wait() { WAIT_CALLS=$((WAIT_CALLS + 1)); return 7; }
+        When call supervise_exec
+        The status should eq 7
+        The variable WAIT_CALLS should eq 1
+      End
+
+      It 're-waits after a trap-interrupted wait so the real status, not 128+sig, propagates'
+        _exec_child=4242
+        WAIT_CALLS=0
+        wait() {
+          WAIT_CALLS=$((WAIT_CALLS + 1))
+          if [ "${WAIT_CALLS}" -eq 1 ]; then
+            _exec_sig_fired=1
+            return 130
+          fi
+          return 42
+        }
+        kill() { return 0; }
+        When call supervise_exec
+        The status should eq 42
+        The variable WAIT_CALLS should eq 2
+      End
+
+      It 'stops re-waiting once the client is gone, so a reaped-pid wait cannot corrupt the status'
+        # Re-waiting an already-reaped pid makes bash print "not a child of
+        # this shell" and return 127, silently overwriting the real code.
+        _exec_child=4242
+        WAIT_CALLS=0
+        wait() { WAIT_CALLS=$((WAIT_CALLS + 1)); _exec_sig_fired=1; return 143; }
+        kill() { return 1; }
+        When call supervise_exec
+        The status should eq 143
+        The variable WAIT_CALLS should eq 1
+      End
+    End
+
+    Describe 'forward_exec()'
+      It 'runs the command through the shim and propagates its exit status'
+        docker() {
+          case "$1" in
+            inspect) echo 1 ;;
+            compose) printf '%s\n' "$*" >> "${EXEC_LOG}"; return 7 ;;
+          esac
+        }
+        When run forward_exec testuser echo hi
+        The status should eq 7
+        The stderr should eq ''
+        The contents of file "${EXEC_LOG}" should include 'ai-sandbox /usr/local/bin/sandbox-exec-shim echo hi'
+      End
+
+      It 'falls back to a direct exec when a 126/127 came from a shim the container does not have'
+        # The OCI runtime fails the exec before the shim runs, so no pid file
+        # exists and re-running is safe -- the command never started.
+        docker() {
+          case "$1" in
+            inspect) echo 1 ;;
+            compose)
+              printf '%s\n' "$*" >> "${EXEC_LOG}"
+              case "$*" in
+                *sandbox-exec-shim*) return 127 ;;
+                *" test -e "*) return 1 ;;
+              esac
+              return 0
+              ;;
+          esac
+        }
+        When run forward_exec testuser echo hi
+        The status should be success
+        The stderr should include 'image built before the exec signal shim'
+        The contents of file "${EXEC_LOG}" should include 'exec -u testuser ai-sandbox echo hi'
+      End
+
+      It 'does not mistake a genuine 127 from the forwarded command for a missing shim'
+        # 127 is a legitimate user outcome in the exit-status matrix. The
+        # discriminator is the pid file: a command that really ran always
+        # left one behind.
+        docker() {
+          case "$1" in
+            inspect) echo 1 ;;
+            compose)
+              printf '%s\n' "$*" >> "${EXEC_LOG}"
+              case "$*" in
+                *sandbox-exec-shim*) return 127 ;;
+                *" test -e "*) return 0 ;;
+              esac
+              return 0
+              ;;
+          esac
+        }
+        When run forward_exec testuser no-such-command
+        The status should eq 127
+        The stderr should eq ''
+        The contents of file "${EXEC_LOG}" should not include 'ai-sandbox no-such-command'
+      End
+
+      It 'skips the shim, the pid token, and the traps entirely for a pre-shim image'
+        # Installing traps that cannot deliver would be worse than doing
+        # nothing: they would swallow the SIGTERM that currently aborts the
+        # wrapper, turning a clean abort into a hang.
+        docker() {
+          case "$1" in
+            inspect) echo "<no value>" ;;
+            compose) printf '%s\n' "$*" >> "${EXEC_LOG}" ;;
+          esac
+        }
+        When run forward_exec testuser echo hi
+        The status should be success
+        The stderr should include 'image built before the exec signal shim'
+        The contents of file "${EXEC_LOG}" should include 'exec -u testuser ai-sandbox echo hi'
+        The contents of file "${EXEC_LOG}" should not include 'sandbox-exec-shim'
+        The contents of file "${EXEC_LOG}" should not include 'AI_SANDBOX_EXEC_PID_FILE'
+      End
+
+      It 'runs unshimmed but stays quiet when the container itself is missing'
+        # A rebuild-the-image warning here would only talk over the real
+        # "service is not running" error the exec is about to report.
+        docker() {
+          case "$1" in
+            inspect) return 1 ;;
+            compose) printf '%s\n' "$*" >> "${EXEC_LOG}" ;;
+          esac
+        }
+        When run forward_exec testuser echo hi
+        The status should be success
+        The stderr should eq ''
+        The contents of file "${EXEC_LOG}" should include 'exec -u testuser ai-sandbox echo hi'
+        The contents of file "${EXEC_LOG}" should not include 'sandbox-exec-shim'
+      End
+    End
+  End
+
   Describe 'start_shell()'
     It 'scopes the exec to the current compose project (regression: missing -p flag)'
       # Without -p "${COMPOSE_PROJECT}", exec resolves against the wrong
@@ -4387,19 +4659,39 @@ Describe 'ai-sandbox.sh'
 printf '%s\n' "$*" >> "${DISPATCH_DOCKER_LOG}"
 case "$1" in
   info) exit 0 ;;
-  inspect) exit 1 ;;
+  # container_has_exec_shim() (src/utils.sh) reads the image's
+  # ai.sandbox.exec-shim label to decide whether the exec signal shim can be
+  # relied on. Report it from DISPATCH_EXEC_SHIM_LABEL so the default here is
+  # the normal (shim-capable) path, and the stale-container example below can
+  # blank it to exercise the pre-shim-image fallback. Every other inspect
+  # keeps the original "no such container" answer.
+  inspect)
+    if [[ "$*" == *"ai.sandbox.exec-shim"* ]]; then
+      printf '%s\n' "${DISPATCH_EXEC_SHIM_LABEL}"
+      exit 0
+    fi
+    exit 1
+    ;;
   # resolve_name_kind()'s instance_exists() check queries `docker ps -a
   # --filter name=^ai-sandbox-<name>$ --format {{.Names}}`; echo the
   # matching container name so "dispatchtest" resolves as SANDBOX_NAME_KIND=
   # instance and Phase 3.5's verb-gating doesn't reject it (see
   # plan/followups.yaml entry rUS7).
   ps) echo "ai-sandbox-dispatchtest"; exit 0 ;;
+  # The shimmed exec's own exit status, so the end-to-end status-propagation
+  # example below can pin a non-zero code through index.sh's `set -e`.
+  compose)
+    if [[ "$*" == *"sandbox-exec-shim"* ]]; then exit "${DISPATCH_SHIM_EXEC_STATUS:-0}"; fi
+    exit 0
+    ;;
   *) exit 0 ;;
 esac
 MOCK_DOCKER
       chmod +x "${DISPATCH_MOCK_BIN}/docker"
       export PATH="${DISPATCH_MOCK_BIN}:${PATH}"
       export AI_SANDBOX_SKIP_PLUGIN_CHECK=1
+      export DISPATCH_EXEC_SHIM_LABEL=1
+      export DISPATCH_SHIM_EXEC_STATUS=0
       # Exported-but-empty, not `unset`: bash 3.2 (the shebang the dispatched
       # script actually execs under) defaults an absent $TERM to "dumb" at
       # shell start-up (verified empirically against /bin/bash), so a
@@ -4438,22 +4730,63 @@ MOCK_DOCKER
       The status should be success
       The output should eq ''
       The stderr should not include 'unbound variable'
-      The contents of file "${DISPATCH_DOCKER_LOG}" should include 'exec -u root ai-sandbox'
+      The contents of file "${DISPATCH_DOCKER_LOG}" should match pattern "*exec -u root -e AI_SANDBOX_EXEC_PID_FILE=* ai-sandbox /usr/local/bin/sandbox-exec-shim*"
     End
 
-    It 'still forwards trailing ARGS to user-exec unchanged (regression: the empty-array guard must not break the non-empty case)'
+    # The two examples below still prove the original property -- the caller's
+    # trailing ARGS reach the exec'd command line byte-for-byte, with nothing
+    # consumed or reordered by ai-sandbox -- but now assert it *after* the
+    # signal shim token, which phase-06 task 004 interposes between the
+    # `ai-sandbox` service name and the caller's argv. The pid-file token
+    # rides `-e` rather than an argv slot precisely so this stays true.
+    It 'still forwards trailing ARGS to user-exec unchanged, immediately after the shim token (regression: the empty-array guard must not break the non-empty case)'
       When run script "$PWD/bin/ai-sandbox.sh" dispatchtest user-exec echo hi
       The status should be success
       The output should eq ''
       The contents of file "${DISPATCH_DOCKER_LOG}" should include 'exec -u'
-      The contents of file "${DISPATCH_DOCKER_LOG}" should include 'ai-sandbox echo hi'
+      The contents of file "${DISPATCH_DOCKER_LOG}" should include 'ai-sandbox /usr/local/bin/sandbox-exec-shim echo hi'
     End
 
-    It 'still forwards trailing ARGS to root-exec unchanged (regression: the empty-array guard must not break the non-empty case)'
+    It 'still forwards trailing ARGS to root-exec unchanged, immediately after the shim token (regression: the empty-array guard must not break the non-empty case)'
       When run script "$PWD/bin/ai-sandbox.sh" dispatchtest root-exec echo hi
       The status should be success
       The output should eq ''
-      The contents of file "${DISPATCH_DOCKER_LOG}" should include 'exec -u root ai-sandbox echo hi'
+      The contents of file "${DISPATCH_DOCKER_LOG}" should match pattern "*exec -u root -e AI_SANDBOX_EXEC_PID_FILE=* ai-sandbox /usr/local/bin/sandbox-exec-shim echo hi*"
+    End
+
+    It 'passes the per-invocation pid-file token as an -e flag ahead of the service name (phase-06 task 004)'
+      # The token must land on the tmpfs the shim writes into
+      # (/run/ai-sandbox/exec-pids, docker/docker-compose.yaml) and must
+      # precede `ai-sandbox`, exactly like the -e TERM flag task 002 added.
+      When run script "$PWD/bin/ai-sandbox.sh" dispatchtest user-exec echo hi
+      The status should be success
+      The contents of file "${DISPATCH_DOCKER_LOG}" should match pattern "*exec -u * -e AI_SANDBOX_EXEC_PID_FILE=/run/ai-sandbox/exec-pids/* ai-sandbox *"
+    End
+
+    It 'propagates the forwarded commands exit status out of the wrapper (phase-06 task 004)'
+      # End-to-end guard on the `set -e` interaction: forward_exec() now sits
+      # between index.sh and the compose exec, waits on a backgrounded client,
+      # and returns its status -- the wrapper must exit with that code, not 0
+      # and not 128+sig.
+      export DISPATCH_SHIM_EXEC_STATUS=7
+      When run script "$PWD/bin/ai-sandbox.sh" dispatchtest user-exec some-command
+      The status should eq 7
+      The stderr should not include 'unbound variable'
+    End
+
+    It 'falls back to a direct exec with a warning when the container predates the exec shim (phase-06 task 004)'
+      # A pre-shim image carries no ai.sandbox.exec-shim label. Forwarding is
+      # impossible there, so the command must still run -- unshimmed, and
+      # without the signal traps, which could not deliver anything and would
+      # instead swallow the SIGTERM that currently aborts the wrapper.
+      export DISPATCH_EXEC_SHIM_LABEL=
+      When run script "$PWD/bin/ai-sandbox.sh" dispatchtest user-exec echo hi
+      The status should be success
+      The stderr should include 'image built before the exec signal shim'
+      The stderr should include "Run 'ai-sandbox dispatchtest build'"
+      The contents of file "${DISPATCH_DOCKER_LOG}" should include 'ai-sandbox echo hi'
+      The contents of file "${DISPATCH_DOCKER_LOG}" should not include 'sandbox-exec-shim'
+      The contents of file "${DISPATCH_DOCKER_LOG}" should not include 'AI_SANDBOX_EXEC_PID_FILE'
     End
 
     It 'forwards the callers TERM into user-exec when set (regression: TERM forwarding, phase-06 task 002)'
@@ -4461,7 +4794,7 @@ MOCK_DOCKER
       When run script "$PWD/bin/ai-sandbox.sh" dispatchtest user-exec
       The status should be success
       The contents of file "${DISPATCH_DOCKER_LOG}" should include 'exec -u'
-      The contents of file "${DISPATCH_DOCKER_LOG}" should include '-e TERM=xterm-256color ai-sandbox'
+      The contents of file "${DISPATCH_DOCKER_LOG}" should match pattern "*-e TERM=xterm-256color -e AI_SANDBOX_EXEC_PID_FILE=* ai-sandbox *"
     End
 
     It 'omits -e TERM from user-exec when the caller has no TERM (regression: TERM forwarding, phase-06 task 002)'
@@ -4482,7 +4815,7 @@ MOCK_DOCKER
       export TERM=xterm-256color
       When run script "$PWD/bin/ai-sandbox.sh" dispatchtest root-exec
       The status should be success
-      The contents of file "${DISPATCH_DOCKER_LOG}" should include 'exec -u root -e TERM=xterm-256color ai-sandbox'
+      The contents of file "${DISPATCH_DOCKER_LOG}" should match pattern "*exec -u root -e TERM=xterm-256color -e AI_SANDBOX_EXEC_PID_FILE=* ai-sandbox *"
     End
 
     It 'omits -e TERM from root-exec when the caller has no TERM (regression: TERM forwarding, phase-06 task 002)'
@@ -4491,7 +4824,7 @@ MOCK_DOCKER
       export TERM=
       When run script "$PWD/bin/ai-sandbox.sh" dispatchtest root-exec
       The status should be success
-      The contents of file "${DISPATCH_DOCKER_LOG}" should include 'exec -u root ai-sandbox'
+      The contents of file "${DISPATCH_DOCKER_LOG}" should include 'exec -u root -e AI_SANDBOX_EXEC_PID_FILE='
       The contents of file "${DISPATCH_DOCKER_LOG}" should not include '-e TERM='
     End
   End

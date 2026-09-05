@@ -87,6 +87,264 @@ function term_forward_args() {
     fi
 }
 
+# --- Host-side exec signal forwarding ---------------------------------------
+#
+# `docker exec` has no `--sig-proxy`, so a signal delivered to the host-side
+# `ai-sandbox` process never reaches the process running inside the container:
+# SIGINT was silently swallowed and SIGTERM killed the wrapper while orphaning
+# the in-container process. forward_exec() below is the host half of the fix --
+# it runs the caller's command through /usr/local/bin/sandbox-exec-shim
+# (docker/rootfs/...), which records the in-container pid, then traps
+# INT/TERM/HUP/QUIT and delivers each one into the container over a separate
+# `docker compose exec -u root` round trip.
+#
+# Every mechanic here (the backgrounded-stdin idiom, the re-wait loop, the
+# unconditional-forwarding rule, process-group delivery, the stale-container
+# fallback) was settled empirically in
+# plan/notes/exec-signal-forwarding-design.md; see docs/architecture.md's
+# "Host-side exec signal forwarding" section for the contract summary.
+
+AI_SANDBOX_EXEC_SHIM='/usr/local/bin/sandbox-exec-shim'
+AI_SANDBOX_EXEC_PID_DIR='/run/ai-sandbox/exec-pids'
+AI_SANDBOX_EXEC_SHIM_LABEL='ai.sandbox.exec-shim'
+# 100 iterations x `sleep 0.02` ~= 2s. Bounds the in-container wait for a pid
+# file that has not been written yet (a signal can arrive before the shim gets
+# scheduled); measured worst case in practice is ~1 iteration.
+AI_SANDBOX_EXEC_SIGNAL_RETRIES=100
+
+# In-container signal delivery, in ONE `docker compose exec` round trip:
+# bounded wait for the shim's pid file, then deliver <sig> to the recorded
+# process GROUP, falling back to the bare pid. Group delivery is the point --
+# the forwarded command routinely forks (`zsh -c '...; sleep ...'`), and
+# signalling only the recorded shell leaves its children running, reparented
+# to pid 1, which is the orphan this whole mechanism exists to eliminate.
+#
+# The retry loop runs in-container rather than host-side because the pid file
+# lives in the container: a host-side poll would cost a ~72ms round trip per
+# iteration, this one polls at 20ms granularity for the price of one.
+#
+# Exit: 0 delivered / 3 malformed pid file / 4 nothing alive to signal /
+# 5 pid file never appeared within the bound.
+# shellcheck disable=SC2016 # this body is expanded by the in-container /bin/sh, not here
+AI_SANDBOX_EXEC_SIGNAL_HELPER='f=$1; sig=$2; lim=$3; i=0
+while [ "$i" -lt "$lim" ]; do
+  if [ -s "$f" ]; then
+    read -r p < "$f" || exit 3
+    case "$p" in "" | *[!0-9]*) exit 3 ;; esac
+    kill -"$sig" "-$p" 2>/dev/null || kill -"$sig" "$p" 2>/dev/null || exit 4
+    exit 0
+  fi
+  sleep 0.02
+  i=$((i + 1))
+done
+exit 5'
+
+# Per-invocation forwarding state. Globals rather than locals because the
+# trap handlers installed by forward_exec() run outside its call frame.
+_exec_pid_file=''
+_exec_child=''
+_exec_sig_fired=0
+_exec_pending_sig=''
+_exec_channel_used=0
+
+# Per-invocation pid-file path. Uniqueness is what keeps concurrent
+# user-execs independent (signalling one must not touch another). The charset
+# is restricted to [A-Za-z0-9._-] -- all three components are digits -- so the
+# path stays a single, space-free, quoting-safe argv word for both the shim's
+# prune loop and the in-container signal helper.
+function new_exec_pid_file() {
+    printf '%s/%s-%s-%s\n' "${AI_SANDBOX_EXEC_PID_DIR}" "$$" "$(date +%s)" "${RANDOM}"
+}
+
+# Whether /usr/local/bin/sandbox-exec-shim can be relied on for this
+# container: 0 the image carries the shim label, 1 the container exists but
+# its image predates the label (a pre-shim image), 2 the inspect itself
+# failed. One `docker inspect` (~15ms) against the container, rather than a
+# `docker compose exec ... test -x` pre-probe (~70ms) on every
+# user-exec/root-exec. Containers inherit their image's labels, so this
+# reports the image the container is actually running -- not the image a
+# rebuild would produce.
+#
+# The 1-vs-2 split matters for what the caller says out loud: 2 is almost
+# always "no such container", where a rebuild-the-image warning would only
+# talk over the real error the exec is about to report.
+function exec_shim_label_state() {
+    local label
+    label="$(docker inspect -f "{{index .Config.Labels \"${AI_SANDBOX_EXEC_SHIM_LABEL}\"}}" \
+        "$(sandbox_container_name)" 2>/dev/null)" || return 2
+    [ "${label}" = "1" ]
+}
+
+function warn_no_exec_shim() {
+    echo "warn: this instance is running an image built before the exec signal shim." >&2
+    echo "      Signals sent to ai-sandbox will not reach the in-container process." >&2
+    echo "      Run 'ai-sandbox ${SANDBOX_NAME} build' and restart the instance to restore forwarding." >&2
+}
+
+# Today's direct `docker compose exec` -- no shim, no traps, no backgrounding.
+# Used for a container running a pre-shim image, where forwarding is
+# impossible and installing traps would be actively worse than doing nothing:
+# a trap that cannot deliver would swallow the SIGTERM that currently kills
+# the wrapper, turning a clean abort into a hang.
+function exec_direct() {
+    local user="$1"
+    shift
+    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} exec -u "${user}" \
+        "${TERM_FORWARD_ARGS[@]+"${TERM_FORWARD_ARGS[@]}"}" ai-sandbox "$@"
+}
+
+# Trap handler for every forwarded signal. Deliberately unconditional: it
+# never checks whether the compose client still looks alive before forwarding.
+# An earlier draft did, and a process-group signal that killed the client
+# before the handler ran made the guard suppress delivery and orphan the
+# in-container process -- reproducing the exact defect this fixes. The risk it
+# trades against (signalling a container pid recycled in the microseconds
+# after the command finished) is not reachable in practice: in-container pids
+# increment monotonically from a pool of millions.
+#
+# There is also no TTY gate. Forwarding SIGINT unconditionally cannot
+# double-deliver, because the docker CLI puts the host terminal in raw mode
+# (-isig) for the exec's duration: a typed Ctrl-C is passed through as a byte
+# to the container's own line discipline and never becomes a host-side SIGINT
+# at all. The trap therefore only ever fires for an out-of-band signal (a
+# supervisor's `kill`), which is precisely the case that must be forwarded.
+function forward_exec_signal() {
+    local sig="$1" rc=0
+    if [ -z "${_exec_child}" ]; then
+        # Signalled between trap installation and launch: record it and let
+        # launch_exec() replay it, rather than swallowing it.
+        _exec_pending_sig="${sig}"
+        return 0
+    fi
+    _exec_sig_fired=1
+    _exec_channel_used=1
+    # </dev/null is mandatory, not defensive: without it this exec attaches
+    # the caller's stdin and swallows bytes destined for the real command.
+    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} exec -T -u root ai-sandbox \
+        sh -c "${AI_SANDBOX_EXEC_SIGNAL_HELPER}" sh \
+        "${_exec_pid_file}" "${sig}" "${AI_SANDBOX_EXEC_SIGNAL_RETRIES}" \
+        </dev/null >/dev/null 2>&1 || rc=$?
+    if [ "${rc}" -eq 5 ]; then
+        echo "warn: ${sig} could not be delivered; the in-container process did not record a pid in time." >&2
+    fi
+    return 0
+}
+
+# EXIT-trap cleanup. Only pays the ~72ms round trip when a signal channel was
+# actually opened during this invocation; making it unconditional would tax
+# every single user-exec (~17% of the ~420ms end-to-end call) to delete four
+# bytes. The shim cannot clean up after itself -- it `exec`s, so nothing of it
+# survives to run an exit hook -- and the shim's own opportunistic prune plus
+# the per-container tmpfs lifetime bound what is left behind.
+function cleanup_exec_pid_file() {
+    [ "${_exec_channel_used}" -eq 1 ] || return 0
+    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} exec -T -u root ai-sandbox \
+        rm -f "${_exec_pid_file}" </dev/null >/dev/null 2>&1 || true
+}
+
+# Background the compose exec with stdin explicitly preserved, and record the
+# client pid in _exec_child.
+#
+# `exec 3<&0` + `<&3 &` is required: bash redirects an asynchronous list's
+# stdin from /dev/null when job control is off, so a bare `&` breaks every
+# interactive exec outright ("cannot attach stdin to a TTY-enabled container")
+# and, without a TTY, silently empties piped stdin. `set -m` is not an
+# alternative -- it would move the client into its own process group and break
+# the terminal-ownership relationship the raw-mode/Ctrl-C behavior depends on.
+function launch_exec() {
+    local user="$1"
+    shift
+    # Both -e flags must precede the `ai-sandbox` service name, and the pid
+    # token rides `-e` rather than an argv slot precisely so "$@" reaching the
+    # shim stays byte-for-byte the caller's argv (no shift, no first-argument
+    # collision) -- that is what keeps the argv-passthrough opacity guarantee
+    # mechanical rather than careful.
+    exec 3<&0
+    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} exec -u "${user}" \
+        "${TERM_FORWARD_ARGS[@]+"${TERM_FORWARD_ARGS[@]}"}" \
+        -e "AI_SANDBOX_EXEC_PID_FILE=${_exec_pid_file}" \
+        ai-sandbox "${AI_SANDBOX_EXEC_SHIM}" "$@" <&3 &
+    _exec_child=$!
+    if [ -n "${_exec_pending_sig}" ]; then
+        local pending="${_exec_pending_sig}"
+        _exec_pending_sig=''
+        forward_exec_signal "${pending}"
+    fi
+}
+
+# Wait for the backgrounded client, re-waiting across trap interruptions so
+# the child's real status -- not 128+sig -- is what propagates.
+function supervise_exec() {
+    local status=0
+    while :; do
+        _exec_sig_fired=0
+        status=0
+        wait "${_exec_child}" || status=$?
+        [ "${_exec_sig_fired}" -eq 1 ] || break
+        # A trap-interrupted wait never reaps the child, so a second wait is
+        # both safe and required to get its real status. But if the client is
+        # already gone (e.g. a process-group signal hit it too) the status in
+        # hand IS the real one, and re-waiting a reaped pid makes bash print
+        # "not a child of this shell" and return 127, corrupting the exit
+        # code. Hence the liveness check here, after the trap-flag test --
+        # never inside the handler itself.
+        kill -0 "${_exec_child}" 2>/dev/null || break
+    done
+    return "${status}"
+}
+
+# Run one user-exec/root-exec through the signal-forwarding transport and
+# return the forwarded command's real exit status.
+function forward_exec() {
+    local user="$1"
+    shift
+    local status=0 shim_state=0
+
+    term_forward_args
+
+    # A container started from a pre-shim image cannot record a pid, so
+    # forwarding is impossible: run exactly today's direct exec rather than
+    # hard-failing, warning only when the shim is genuinely the thing that's
+    # missing (state 1) rather than the container itself (state 2).
+    exec_shim_label_state || shim_state=$?
+    if [ "${shim_state}" -ne 0 ]; then
+        if [ "${shim_state}" -eq 1 ]; then
+            warn_no_exec_shim
+        fi
+        exec_direct "${user}" "$@" || status=$?
+        return "${status}"
+    fi
+
+    _exec_pid_file="$(new_exec_pid_file)"
+
+    trap 'forward_exec_signal INT' INT
+    trap 'forward_exec_signal TERM' TERM
+    trap 'forward_exec_signal HUP' HUP
+    trap 'forward_exec_signal QUIT' QUIT
+    trap 'cleanup_exec_pid_file' EXIT
+
+    launch_exec "${user}" "$@"
+    supervise_exec || status=$?
+
+    # Backstop for a container whose image label claims a shim it does not
+    # actually have (or has non-executable): the OCI runtime fails the exec
+    # with 127/126 before the shim runs, so no pid file exists and re-running
+    # is safe because the command never started. A command that genuinely
+    # exits 126/127 -- both legitimate user outcomes -- always leaves a pid
+    # file behind, which is what makes the discriminator exact.
+    if [ "${status}" -eq 127 ] || [ "${status}" -eq 126 ]; then
+        if ! docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} exec -T -u root ai-sandbox \
+                test -e "${_exec_pid_file}" </dev/null >/dev/null 2>&1; then
+            warn_no_exec_shim
+            trap - INT TERM HUP QUIT
+            status=0
+            exec_direct "${user}" "$@" || status=$?
+        fi
+    fi
+
+    return "${status}"
+}
+
 function start_shell() {
     # Warn the user when they're entering a container with host-Docker access
     # enabled. DOCKER_HOST is only set inside the container when the proxy
