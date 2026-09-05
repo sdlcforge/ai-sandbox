@@ -620,3 +620,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: make test.integration does not pass as a whole on this host (16 failures + 14 warnings, all pre-existing/environmental - network-egress curl timeouts and clean_container credential-injection, confirmed unrelated via control run) - the same category of pre-existing environment gap already flagged by task 004 in phase 5. Not touched, per scope.
+    - title: Three ai-sandbox:profile-*-homeddb6abe4 image
+      id: oJjY
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-transport-fidelity
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: Three ai-sandbox:profile-*-homeddb6abe4 images present on this host at task start were gone by end of work; nothing this task ran can account for it (no integration spec removes images, no Untagged/Deleted log lines) - likely a concurrent worktree/agent or Docker Desktop builder GC on this shared host. Flagging in case a sibling task reports a surprise rebuild.
