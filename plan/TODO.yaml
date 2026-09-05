@@ -59,11 +59,13 @@ phases:
           slug: document-argv-contract
           title: Document The Argv Passthrough Contract And Breaking Change
           path: phase-05-exec-argv-passthrough/005-document-argv-contract.md
-          done: false
+          done: true
           tier: sonnet-high
+          digest: Documented the finalized argv-passthrough grammar contract (forwarding-verb set, byte-for-byte passthrough boundary, universal -- terminator, loud-failure diagnostic, and the deliberate noun-grammar narrowing) in a new README CLI-reference subsection and in docs/architecture.md's Command-flow item 1, with the required explicit breaking-change callout and before/after example; no CHANGELOG file exists so that requirement was a no-op. The docs/architecture.md edit was kept strictly to the Phase 1/Phase 3 parse_options() paragraph per this task's own scope note, verified against phase 10's task doc to avoid overlap.
           git:
-            branch: null
-            commit: []
+            branch: plan/flow-claude-ai-sandbox-05-005
+            commit:
+                - 8e65477
             merge: null
     - number: 6
       slug: exec-transport-fidelity
