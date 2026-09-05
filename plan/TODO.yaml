@@ -126,6 +126,7 @@ phases:
           path: phase-06-exec-transport-fidelity/005-exec-transport-integration-tests.md
           done: false
           tier: opus-med
+          digest: 'Added test/integration/exec_transport_spec.sh (20 examples) plus a standalone exec-signal-probe.sh harness, validating phase-06 tasks 002/003/004 together against a real, live container. All six signal scenarios ({PTY, no-PTY} x {INT->pid, TERM->pid, INT->pgrp}) deliver exactly once, propagate 130/143, and leave zero live or defunct processes in the in-container process group; the full 0/1/7/42/255/127/130/137 exit-status matrix propagates unchanged; TERM forwards through all four exec-shaped verbs and degrades silently when unset. Task 004''s re-expressed ''claude --help'' assertion (which it could not verify without a container) passes on the first real-container run, unchanged. make test.integration''s 16 pre-existing failures were proven unrelated by a same-tree control run with the new spec excluded, which reproduced them identically. 5 consecutive runs of the new spec: 20/20 passing, no flakiness. make lint clean.'
           git:
             branch: plan/flow-claude-ai-sandbox-06-005
             commit:
