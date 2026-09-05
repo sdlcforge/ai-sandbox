@@ -66,7 +66,7 @@ phases:
             branch: plan/flow-claude-ai-sandbox-05-005
             commit:
                 - 8e65477
-            merge: null
+            merge: 357378588ff7618c85fe0680d8d77bbe2d0aa638
     - number: 6
       slug: exec-transport-fidelity
       title: 'Exec Transport Fidelity: Signal And TERM Forwarding'
