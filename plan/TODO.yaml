@@ -114,6 +114,7 @@ phases:
           path: phase-06-exec-transport-fidelity/004-host-signal-trap-forwarding.md
           done: false
           tier: opus-high
+          digest: 'Implemented the host half of exec signal forwarding in src/utils.sh (forward_exec and friends) and rewired src/index.sh''s user-exec/root-exec arm to it, per task 001''s settled design note. Two deliberate, reasoned deviations: the task doc''s proposed SIGINT/TTY gate is omitted (task 001 disproved its premise), and a pre-shim container takes a genuinely trap-free foreground exec (exec_direct()) rather than the design note''s reference shape, since installing traps that cannot deliver would swallow the SIGTERM that today aborts the wrapper and turn a clean abort into a hang - a real defect found in the note''s own reference implementation. container_has_exec_shim became a 0/1/2 exec_shim_label_state so the rebuild warning doesn''t fire when the real problem is no container exists. make lint clean; make test.unit adds 21 examples with zero new failures (7 pre-existing unrelated failures unchanged from base commit). No ai-sandbox image existed on this host, so validated load-bearing mechanics (5 out-of-band signal cases, 126/127 backstop, pre-shim fallback, full exit-status matrix) end-to-end under real bash 3.2 with real signals against a scripted docker stand-in - every case delivered exactly once, no orphans, correct propagation. PTY/real-container confirmation remains task 005''s job.'
           git:
             branch: plan/flow-claude-ai-sandbox-06-004
             commit:
