@@ -540,3 +540,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: Validation's cleanup step (ai-sandbox <name> clean) deleted all pre-existing ai-sandbox:profile-* image tags on this host (5 of them), not just the validation instance's own - this is documented, pre-existing CLI behavior (clean removes all ai-sandbox:* images), not something this task changed, but a real side effect of running real-Docker validation on a shared daemon. No other ai-sandbox container was running at the time; BuildKit layer cache is intact so affected profiles should rebuild quickly, but worth noting for future tasks doing live-Docker validation on this shared host.
+    - title: Task 004's src/index.sh dispatch-arm diff sho
+      id: XXtR
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-transport-fidelity
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: Task 004's src/index.sh dispatch-arm diff should compose cleanly with this task's 3-line addition (term_forward_args call + one wrapped line splicing TERM_FORWARD_ARGS) directly adjacent to the existing docker compose exec line - noted for task 004's dispatch.
