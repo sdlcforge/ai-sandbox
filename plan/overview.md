@@ -28,9 +28,23 @@ constraint.
 
 ## Current status
 
-Planning is at the phase-decomposition stage, and **every blocking gap is now closed**. Six phases
-are registered with no tasks yet: the five implementation phases (5–9) plus a `doc-updates` phase
-(10). All phase summaries are current; each phase is ready for its task breakdown.
+Planning is complete and every phase is decomposed into tasks, ready for execution. Six phases are
+registered, 26 tasks total: phase 5 (5 tasks), phase 6 (5 tasks), phase 7 (6 tasks), phase 8
+(5 tasks), phase 9 (4 tasks), phase 10 (1 task).
+
+**Data-loss note, for the record.** The five phase-decomposition agents for phases 5–9 were
+dispatched concurrently into this shared plan worktree, per the framework's own default
+concurrency guidance. All five reported success, but a post-hoc audit found that the three
+earliest-finishing phases' task documents (phases 5, 6, 7 — 16 files) had been silently dropped
+from both disk and git history by a race between concurrent `git commit` invocations sharing one
+`.git` directory (phases 8, 9, and 10, committed later, were unaffected). This was caught before
+any task was dispatched for implementation. All 16 documents were reconstructed by the manager
+from the original agents' detailed structured reports (which fully specified every task's
+requirements, validation criteria, tier, and dependency shape) and re-committed
+(`436180f`, and the two commits following it). Content fidelity to the original agent output is
+high but this reconstruction was not independently re-verified against source the way the original
+agent runs were — worth an extra pass of scrutiny during phase 5/6/7's actual implementation and
+review, particularly for any exact line-number citations.
 
 Both research requests and all three user questions raised by the prior planning pass have landed,
 and two of them reshaped their phases materially rather than merely unblocking them:
