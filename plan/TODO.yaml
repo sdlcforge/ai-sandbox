@@ -27,7 +27,8 @@ phases:
           tier: opus-high
           git:
             branch: plan/flow-claude-ai-sandbox-05-002
-            commit: []
+            commit:
+                - c677435
             merge: null
         - number: 3
           slug: unit-coverage-argv-boundary
