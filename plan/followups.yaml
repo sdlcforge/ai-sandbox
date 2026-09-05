@@ -680,3 +680,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: A pre-existing make test.unit baseline of 7 failures (teardown/dropped-profile/fix-ssh describe blocks, same symptom class as followup Trit but this task could not confirm it's the identical tracked instance since Trit's own text describes an integration-suite baseline) - confirmed identical on base commit, not investigated, out of scope.
+    - title: Full make test.integration was not run; targe
+      id: eWd2
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-transport-fidelity
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: Full make test.integration was not run; targeted exec-transport and argv_passthrough_spec.sh subsets were run against a real live container per the task's own validation wording.
