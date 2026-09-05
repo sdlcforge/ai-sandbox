@@ -2476,6 +2476,34 @@ Describe 'ai-sandbox.sh'
         The value "${#PROFILES[@]}" should eq 0
       End
 
+      # task 002 proved the full flag/command-word set survives byte-for-byte
+      # through user-exec (above) but only spot-checked root-exec with a
+      # 4-token subset (--help --json --profile x). Requirement 1 of this
+      # task names root-exec explicitly alongside user-exec and the
+      # unrecognized-verb fall-through for the FULL token set (--help, -q,
+      # -y, --json, --clean, --profile x, --mode static, and a command
+      # word) -- close that parity gap here rather than trusting that
+      # root-exec's shared code path (same is_argv_passthrough_command()
+      # check) makes the smaller subset sufficient.
+      It 'forwards the full ai-sandbox flag/command-word set after root-exec as separate, unmodified ARGS tokens'
+        stub_name_as_instance
+        When call parse_options mybox root-exec claude --help -q -y --json --clean --profile x --mode static stop
+        The variable CMD should eq root-exec
+        The variable SANDBOX_NAME should eq mybox
+        The variable "ARGS[*]" should eq 'claude --help -q -y --json --clean --profile x --mode static stop'
+        The variable "ARGS[0]" should eq 'claude'
+        The variable "ARGS[1]" should eq '--help'
+        The variable "ARGS[6]" should eq '--profile'
+        The variable "ARGS[7]" should eq 'x'
+        The variable "ARGS[10]" should eq 'stop'
+        The variable CMD should not eq help
+        The variable STATUS_JSON should eq false
+        The variable CLEAN_SLATE should eq false
+        The variable AUTO_YES should eq false
+        The variable MODE_OVERRIDE should eq ''
+        The value "${#PROFILES[@]}" should eq 0
+      End
+
       It 'forwards the same tokens through the unrecognized-verb docker compose fall-through'
         stub_name_as_instance
         When call parse_options mybox logs -f --json --clean
@@ -2483,6 +2511,32 @@ Describe 'ai-sandbox.sh'
         The variable "ARGS[*]" should eq '-f --json --clean'
         The variable STATUS_JSON should eq false
         The variable CLEAN_SLATE should eq false
+      End
+
+      # Same parity gap as root-exec above, for the unrecognized-verb
+      # fall-through: task 002 only exercised a 3-token subset (-f --json
+      # --clean) here. This is the fall-through leg of
+      # is_argv_passthrough_command() (case (b): word not a
+      # PER_INSTANCE_COMMANDS member at all) -- a structurally distinct
+      # code path from the FORWARDING_VERBS leg user-exec/root-exec use, so
+      # its own full-token-set proof matters independently.
+      It 'forwards the full ai-sandbox flag/command-word set through the unrecognized-verb docker compose fall-through too'
+        stub_name_as_instance
+        When call parse_options mybox logs claude --help -q -y --json --clean --profile x --mode static stop
+        The variable CMD should eq logs
+        The variable SANDBOX_NAME should eq mybox
+        The variable "ARGS[*]" should eq 'claude --help -q -y --json --clean --profile x --mode static stop'
+        The variable "ARGS[0]" should eq 'claude'
+        The variable "ARGS[1]" should eq '--help'
+        The variable "ARGS[6]" should eq '--profile'
+        The variable "ARGS[7]" should eq 'x'
+        The variable "ARGS[10]" should eq 'stop'
+        The variable CMD should not eq help
+        The variable STATUS_JSON should eq false
+        The variable CLEAN_SLATE should eq false
+        The variable AUTO_YES should eq false
+        The variable MODE_OVERRIDE should eq ''
+        The value "${#PROFILES[@]}" should eq 0
       End
 
       It 'preserves a payload token containing spaces byte-for-byte'
@@ -2529,6 +2583,27 @@ Describe 'ai-sandbox.sh'
         When call parse_options mybox user-exec myprog --force
         The variable AI_SANDBOX_SKIP_PLUGIN_CHECK should eq ''
         The variable "ARGS[*]" should eq 'myprog --force'
+      End
+
+      # The comprehensive full-token forwarding tests above prove -q/-y
+      # survive as unmangled ARGS tokens, but (mirroring the dedicated
+      # --force non-consumption example just above) don't separately assert
+      # that AI_SANDBOX's own QUIET/AUTO_YES globals are left untouched --
+      # only that AUTO_YES stays false, which a flag genuinely defaulting to
+      # false could also satisfy. Pre-seed QUIET with a non-empty sentinel
+      # (0) rather than leaving it empty: parse_options' own Phase 5 default
+      # ("QUIET defaults to 1 for every CMD other than detail") only fires
+      # when QUIET is empty, so an empty starting value can't distinguish
+      # "-q was never evaluated" from "-q was silently consumed, then
+      # Phase 5 defaulted it to 1 anyway" -- both would show QUIET=1 at the
+      # end. A non-empty sentinel that Phase 5 leaves alone closes that gap.
+      It 'does not consume -q/-y after a forwarding verb (they belong to the inner command, not ai-sandbox)'
+        stub_name_as_instance
+        QUIET=0
+        When call parse_options mybox user-exec myprog -q -y
+        The variable QUIET should eq 0
+        The variable AUTO_YES should eq false
+        The variable "ARGS[*]" should eq 'myprog -q -y'
       End
 
       It 'treats a literal -- after a forwarding verb as opaque payload, not as ai-sandbox''s terminator'
@@ -2654,9 +2729,33 @@ Describe 'ai-sandbox.sh'
         The variable QUIET should eq 1
       End
 
+      # The It title above promises "-q" coverage but only ever exercised
+      # "--quiet" -- the bare short form was never actually invoked across
+      # this 10-verb matrix (only the single "detail" case elsewhere in this
+      # file called "-q" post-verb). Close that gap explicitly, mirroring
+      # the dedicated "-y" example above.
+      It "accepts -q after the non-forwarding verb $1"
+        stub_name_as_instance
+        QUIET=
+        When call parse_options mybox "$1" -q
+        The variable CMD should eq "$1"
+        The variable QUIET should eq 1
+      End
+
       It "accepts -h and --help after the non-forwarding verb $1"
         stub_name_as_instance
         When call parse_options mybox "$1" --help
+        The variable CMD should eq help
+        The variable SANDBOX_NAME should eq ''
+      End
+
+      # Same gap as -q above: the bare "-h" short form is not exercised
+      # anywhere else in this spec file (grep confirms zero other
+      # invocations), even though "-h/--help" is one of the four relocated
+      # flags this task's Requirement 4 names explicitly by both spellings.
+      It "accepts -h after the non-forwarding verb $1"
+        stub_name_as_instance
+        When call parse_options mybox "$1" -h
         The variable CMD should eq help
         The variable SANDBOX_NAME should eq ''
       End
@@ -2687,6 +2786,15 @@ Describe 'ai-sandbox.sh'
         The variable SANDBOX_NAME should eq ''
       End
 
+      # "-h" (the short spelling) is never exercised before the name
+      # anywhere else in this spec file -- only "--help" is. Same case arm
+      # (`--help|-h`), but Requirement 4 names both spellings explicitly.
+      It 'still honors -h before the name'
+        When call parse_options -h
+        The variable CMD should eq help
+        The variable SANDBOX_NAME should eq ''
+      End
+
       It 'still honors -q between the name and the verb, promoting the verb as before'
         stub_name_as_instance
         QUIET=
@@ -2699,6 +2807,13 @@ Describe 'ai-sandbox.sh'
       It 'still honors "<name> --help" as ai-sandbox help, exactly as before'
         stub_name_as_instance
         When call parse_options mybox --help
+        The variable CMD should eq help
+        The variable SANDBOX_NAME should eq ''
+      End
+
+      It 'still honors "<name> -h" as ai-sandbox help, exactly as before'
+        stub_name_as_instance
+        When call parse_options mybox -h
         The variable CMD should eq help
         The variable SANDBOX_NAME should eq ''
       End
