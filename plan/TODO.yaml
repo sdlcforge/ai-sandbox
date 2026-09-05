@@ -169,7 +169,8 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/flow-claude-ai-sandbox-07-002
-            commit: []
+            commit:
+                - 7a6fd88
             merge: null
         - number: 3
           slug: emit-declared-mounts-in-compose-override
