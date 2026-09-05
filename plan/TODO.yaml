@@ -147,6 +147,7 @@ phases:
     - number: 7
       slug: profile-declared-mounts
       title: Profile-Declared Mounts
+      diff_base: d8920b7af5de637f6308db4e7a701bbd7b84ffb4
       tasks:
         - number: 1
           slug: specify-mounts-field
