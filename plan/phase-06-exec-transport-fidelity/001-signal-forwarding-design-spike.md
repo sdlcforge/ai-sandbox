@@ -61,6 +61,44 @@ Resolve each of the following empirically, against a real container, not by infe
 - [Phase summary](../phases/exec-transport-fidelity.md)
 - [Source survey of the six gaps](../notes/source-survey-of-the-six-gaps.md) ("Gap 2")
 
+## Status
+
+**succeeded** — 2026-09-05. Design note written to
+[`plan/notes/exec-signal-forwarding-design.md`](../notes/exec-signal-forwarding-design.md); no source
+changes (this is a design spike).
+
+All six requirements resolved empirically against a live container (a real `ai-sandbox` image under a
+purpose-built compose project, with the host-side mechanics exercised under macOS system bash 3.2 and
+`set -euo pipefail`, and interactive cases under a real `pty.fork()` PTY). Every conclusion in the
+note carries the command and verbatim output that produced it.
+
+Validation summary:
+
+- Every conclusion is backed by a recorded probe — **passed**. 16 probe groups, including a final
+  end-to-end validation of the complete reference implementation against an image carrying the shim,
+  the `chmod +x`, the `1777` directory, the label, and the base-compose `tmpfs`.
+- The note settles an unambiguous contract for tasks 003 and 004 — **passed**. Shim path/name,
+  interpreter, mode, pid-token mechanism, tmpfs mount point/mode/placement, token shape, pid-file
+  lifecycle, retry policy, delivery form, trapped signal set, and stale-container detection are all
+  fixed, with shellcheck-clean reference implementations of both halves.
+
+Three findings materially change what tasks 003–005 must do, beyond confirming the task's own
+hypotheses (`mode=1777` is indeed required; `exec 3<&0` / `<&3 &` is indeed required):
+
+1. **Requirement 3's premise is false, and the proposed TTY gate must not be implemented.** The docker
+   CLI puts the host terminal into raw mode (`-isig`) for the exec's duration, so a terminal Ctrl-C
+   never reaches the host launcher at all — the host trap does not fire, and the container receives
+   exactly one SIGINT via the in-band PTY path. Gating out-of-band SIGINT on `[ -t 0 ]` would buy
+   nothing and would break the supervisor case Flow needs. There is no tradeoff to state.
+2. **A new image label `ai.sandbox.exec-shim="1"` is the stale-container detector** (one ~15 ms
+   `docker inspect`, versus ~70 ms for a pre-probe exec on every call). This adds one line to task
+   003's Dockerfile scope. The `126`/`127`-plus-no-pid-file discriminator remains as a mandatory
+   backstop, and `126` matters as well as `127` (a non-executable shim yields 126).
+3. **Task 005 has three hard harness constraints** that will otherwise produce false failures — most
+   importantly, `ai-sandbox … &` from a non-interactive shell inherits SIGINT as `SIG_IGN`, so the
+   trap cannot be installed at all and no SIGINT test launched that way can pass, for reasons outside
+   `ai-sandbox`'s control.
+
 ## Metadata
 
 architectural_impact: true
