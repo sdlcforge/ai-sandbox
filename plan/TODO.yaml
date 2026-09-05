@@ -181,7 +181,17 @@ phases:
     - number: 9
       slug: config-overlay-ownership
       title: Copy-On-Write Overlay Ownership
-      tasks: []
+      tasks:
+        - number: 1
+          slug: metacopy-overlay-ownership
+          title: Metacopy Overlay Ownership
+          path: phase-09-config-overlay-ownership/001-metacopy-overlay-ownership.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 10
       slug: doc-updates
       title: Documentation Updates
