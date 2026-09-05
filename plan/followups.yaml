@@ -730,3 +730,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Deliberate, documented limitation: ai.sandbox.mounts carries only the declared mounts: set, so drift from the other three sources (a new ~/.<plugin> dir, a hand-edited volume-maps, a changed file:// path) stays outside container identity - unchanged from today''s behavior, now explicitly scoped. Candidate followup if broader identity coverage is wanted later; not required by this phase.'
+    - title: Hand-off input for task 006 / the flow-side p
+      id: IK8y
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:profile-declared-mounts
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Hand-off input for task 006 / the flow-side plan (design-level, task 006 owns the verbatim deliverable): a Flow profile should declare mounts: [{src: /Users/zane/.local/share/sdlcforge-flow-source}] - read-write by default, identity destination, no read_only key - which the existing :ro marketplace auto-mount cannot express, since 11-flow-tools-provision builds flow-mcp into that checkout.'
