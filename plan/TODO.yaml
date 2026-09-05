@@ -83,7 +83,7 @@ phases:
             branch: plan/flow-claude-ai-sandbox-06-001
             commit:
                 - 7e3d115
-            merge: null
+            merge: 1d98bedb15321e03d9eca07d28e915604ff2cc21
         - number: 2
           slug: term-forwarding
           title: Forward Caller TERM On All Exec-Shaped Verbs
