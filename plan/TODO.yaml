@@ -167,6 +167,7 @@ phases:
           path: phase-07-profile-declared-mounts/002-implement-mounts-in-profile-installer.md
           done: false
           tier: sonnet-high
+          digest: 'Implemented the mounts: field end-to-end in bin/profile-installer.js per task 001''s finalized spec - schema validation, bounded ~/${HOME} expansion (no eval), src/dst resolution, character restrictions, destination-keyed composition merge with leftmost-wins and warn-on-conflict, missing-src hard-error, local:-detection exclusion, and JSON-blob transport - plus the two manager-approved additions (optional: true skip and the reserved-destination rejection list, including the exact-vs-subpath carve-out for ${HOME}/.claude/${HOME}/.config). Added 18 new unit examples and 20 fixture profiles. make lint and the new/pre-existing profile_installer_spec.sh suite fully green (46 examples, 0 failures); make test.unit carries the same 7 pre-existing, already-tracked failures in an unrelated file, confirmed via A/B swap not caused by this change.'
           git:
             branch: plan/flow-claude-ai-sandbox-07-002
             commit:
