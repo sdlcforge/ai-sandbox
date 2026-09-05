@@ -480,3 +480,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: '[phase-review, phase-05-exec-argv-passthrough, link-chain structural check] Two project docs are not reachable from README.md''s link chain: root-level `next-steps.md` (appears to be an older, possibly-superseded duplicate of `docs/next-steps.md` — last touched by pre-2026 commits like "reorganize code and prep for release") and `profiles/README.md` (already has a separate content-gap followup tracked, but is also structurally unlinked from the main README). Neither predates or was touched by phase 5''s diff. Needs a decision: link them from README.md (if still current/relevant), or remove the stale root `next-steps.md` if it has been fully superseded by `docs/next-steps.md`. Not fixed immediately since it requires an editorial call on which of these files is still authoritative.'
+    - title: Requirement 3's premise in task 004 is empiri
+      id: x1LQ
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-transport-fidelity
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Requirement 3''s premise in task 004 is empirically false: docker CLI puts the host terminal in raw mode during an exec, so a terminal Ctrl-C never reaches the host launcher''s trap at all - gating out-of-band SIGINT on a TTY check would buy nothing and would break the case flow-claude needs (supervisor cancelling a sandboxed session). Task 004''s requirement bullet 4 needs re-reading against the design note before implementation - carrying this forward into task 004''s dispatch.'
