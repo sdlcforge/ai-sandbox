@@ -88,7 +88,7 @@ phases:
           slug: term-forwarding
           title: Forward Caller TERM On All Exec-Shaped Verbs
           path: phase-06-exec-transport-fidelity/002-term-forwarding.md
-          done: false
+          done: true
           tier: sonnet-med
           digest: Added a shared term_forward_args() helper in src/utils.sh and applied it at both call sites named in the task doc (src/index.sh's user-exec/root-exec dispatch arm, and start_shell(), which backs enter/attach/create), so all four exec-shaped verbs now forward the caller's real TERM when set and degrade silently when it isn't. Discovered and worked around a real bash quirk (an absent $TERM is auto-defaulted to 'dumb' by bash itself at process start, so a genuinely unset $TERM cannot survive an exec boundary) - tests use TERM= (empty) rather than unset for full-script dispatch. Placed enter/attach TERM tests in start_shell()'s existing describe block rather than the exec/passthrough full-script block, since driving enter/attach through the full script triggers real network I/O that block's design explicitly disallows. make test.unit (491 examples, same 7 pre-existing unrelated failures) and make lint both clean, zero regressions.
           git:
