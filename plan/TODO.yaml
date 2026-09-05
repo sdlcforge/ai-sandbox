@@ -104,6 +104,16 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 4
+          slug: add-mounts-to-container-identity
+          title: Add The Mount Set To Container Identity
+          path: phase-07-profile-declared-mounts/004-add-mounts-to-container-identity.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 8
       slug: mirror-mode-credentials
       title: Mirror-Mode Container Credentials
