@@ -206,13 +206,23 @@ Describe 'exec transport fidelity (phase-06-exec-transport-fidelity)' integratio
       # command still ran, cleanly, without the caller's value" rather than
       # against a specific container-side default (which belongs to the
       # image, not to ai-sandbox).
+      #
+      # Exported-but-empty (`env TERM=`), not `env -u TERM`: bin/ai-sandbox.sh
+      # execs under `#!/bin/bash`, and bash itself defaults an absent $TERM to
+      # the literal "dumb" at shell start-up (verified: `env -u TERM
+      # /bin/bash -c 'echo $TERM'` prints `dumb`), so a genuinely unset $TERM
+      # can never survive into term_forward_args() anyway -- `env -u TERM`
+      # here would only prove "TERM=dumb gets forwarded", not "no TERM
+      # forwards nothing". Same idiom task 002's unit tests use for this
+      # reason -- see test/unit/ai_sandbox_spec.sh's exec/passthrough
+      # dispatch TERM examples.
       unset_term_user_exec() {
-        env -u TERM ./bin/ai-sandbox.sh --quiet "${instance_name}" \
+        env TERM= ./bin/ai-sandbox.sh --quiet "${instance_name}" \
           user-exec bash -c 'echo "TERMPROBE=[${TERM:-UNSET}]"' </dev/null
       }
       unset_term_attach() {
         printf '%s\n' 'echo "TERMPROBE=[${TERM:-UNSET}]"' \
-          | env -u TERM ./bin/ai-sandbox.sh --quiet "${instance_name}" attach
+          | env TERM= ./bin/ai-sandbox.sh --quiet "${instance_name}" attach
       }
 
       It 'runs user-exec cleanly with no TERM to forward'

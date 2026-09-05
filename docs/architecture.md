@@ -847,7 +847,11 @@ piece is shaped the way it is:
   skipping delivery in that case is precisely what orphans the in-container
   process.
 - **Delivery is one `docker compose exec -T -u root` round trip per signal,
-  targeting the process *group*.** The recorded pid is always a session and
+  targeting the process *group*.** `-u root` is used uniformly for both
+  `user-exec` and `root-exec`, not matched to the launching user: `root-exec`'s
+  root-owned targets require root to signal at all, and a single code path was
+  preferred over branching per verb. The pid-file cleanup exec below is
+  `-u root` for the same reason. The recorded pid is always a session and
   process-group leader, and the forwarded command routinely forks (a
   `zsh -c '...; sleep ...'` shape does), so `kill -<sig> -<pid>` — with a
   bare-pid fallback — is what actually stops the whole job instead of leaving
