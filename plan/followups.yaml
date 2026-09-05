@@ -760,3 +760,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Design judgment call worth a ruling: when a destination-keyed merge across composed profiles has a losing duplicate, and the winning (leftmost) entry is later dropped as an optional:true missing-src, the dst is simply absent from output rather than re-opened to the next profile''s competing declaration. Not explicitly addressed by task 001''s spec merge-rule table; documented in this task''s Status section. Worth a one-line ruling in a future spec revision or task 003 if the manager wants the alternative (re-opening to the next profile''s declaration).'
+    - title: The 7 pre-existing make test.unit failures (a
+      id: RZuM
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:profile-declared-mounts
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: The 7 pre-existing make test.unit failures (already tracked in followups.yaml) continue to block a clean make test.unit exit for every task's own Validation checklist item in this environment - re-confirming the followup's own recommendation that how validation passes should be interpreted needs settling once rather than re-verified per task.
