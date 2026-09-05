@@ -116,7 +116,8 @@ phases:
           tier: opus-high
           git:
             branch: plan/flow-claude-ai-sandbox-06-004
-            commit: []
+            commit:
+                - ec99202
             merge: null
         - number: 5
           slug: exec-transport-integration-tests
