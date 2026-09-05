@@ -14,3 +14,7 @@ phases:
       slug: profile-declared-mounts
       title: Profile-Declared Mounts
       tasks: []
+    - number: 8
+      slug: mirror-mode-credentials
+      title: Mirror-Mode Container Credentials
+      tasks: []
