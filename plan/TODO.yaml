@@ -136,11 +136,13 @@ phases:
           slug: harden-pid-file-rendezvous
           title: Harden The Exec Signal Pid-File Rendezvous
           path: phase-06-exec-transport-fidelity/006-harden-pid-file-rendezvous.md
-          done: false
+          done: true
           tier: opus-med
+          digest: 'Hardened the phase-06 exec pid-file rendezvous on both sides, closing both major security findings. The shim now records ''<pid> <start-time>'' under set -C (noclobber/O_EXCL) and refuses an already-occupied path; the always-root delivery helper treats the pid file as untrusted input, requiring a plain regular file, a numeric <pid> <start-time> with pid > 1, a matching /proc start time, AND a process owned by the pid file''s own owner (a uid-equality check added beyond the task''s recommended approach, since start-time alone is forgeable from world-readable /proc - the uid check re-imposes in software the privilege bound that always-root delivery removes). Also guards against pid=1 (kill -sig -1 signals everything). Helper exits 3 (tampered) and 6 (symlink/non-regular) now warn distinctly; the 126/127 backstop''s bare root test -e was replaced with a symlink-guarded probe. Image label bumped to a protocol version (''2'') so pre-hardening containers degrade down the existing pre-shim path rather than failing on every signal. Verified empirically against live containers: 28 exec-transport integration examples (0 failures) including a live A/B proving the pre-hardening helper really did deliver a root SIGTERM to a root-owned process named by a user-owned pid file, and that the hardened code refuses this while still delivering untampered records. make build/lint/test.unit clean, same 7 pre-existing unrelated failures as base.'
           git:
-            branch: null
-            commit: []
+            branch: plan/flow-claude-ai-sandbox-06-006
+            commit:
+                - a242229
             merge: null
     - number: 7
       slug: profile-declared-mounts
