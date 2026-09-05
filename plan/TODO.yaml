@@ -192,6 +192,16 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 2
+          slug: sandbox-volumes-reown-verb
+          title: Sandbox Volumes Reown Verb
+          path: phase-09-config-overlay-ownership/002-sandbox-volumes-reown-verb.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 10
       slug: doc-updates
       title: Documentation Updates
