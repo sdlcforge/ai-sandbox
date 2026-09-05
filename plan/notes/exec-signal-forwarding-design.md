@@ -527,7 +527,7 @@ Exit code alone is ambiguous — `127` is in the regression matrix as a legitima
    `docker inspect -f '{{index .Config.Labels "ai.sandbox.exec-shim"}}' "$(sandbox_container_name)"`
    at **14.5 ms** — no container round trip, no OCI error text in the user's stderr, and no wasted
    failed exec. When the label is absent, skip the shim entirely, warn once, and run today's path.
-   This label is inert to `running_config_matches()` (`src/utils.sh:821`), which compares an explicit
+   This label is inert to `running_config_matches()` (`src/utils.sh`), which compares an explicit
    list of `ai.sandbox.*` labels not including this one — so adding it does **not** trigger a
    recreate prompt.
 2. **Mandatory backstop.** If the exec returns `126` or `127` **and** the pid file does not exist,
