@@ -28,13 +28,28 @@ constraint.
 
 ## Current status
 
-Planning is at the phase-decomposition stage. Five phases (5–9) are registered with no tasks yet.
-Two of them carry open questions that must be answered before their task breakdown can be written:
-phase 8 (mirror-mode credentials) needs facts about Claude Code's own credential resolution that
-cannot be read out of `ai-sandbox`'s sources, and a user decision about at-rest secrets; phase 9
-(config-overlay ownership) has a verified candidate mechanism but two narrow confirmations
-outstanding. Phases 5, 6, and 7 have no blocking gaps and are decomposable as soon as the plan
-is re-invoked.
+Planning is at the phase-decomposition stage, and **every blocking gap is now closed**. Six phases
+are registered with no tasks yet: the five implementation phases (5–9) plus a `doc-updates` phase
+(10). All phase summaries are current; each phase is ready for its task breakdown.
+
+Both research requests and all three user questions raised by the prior planning pass have landed,
+and two of them reshaped their phases materially rather than merely unblocking them:
+
+- **Phase 8 shrank.** The
+  [credential-resolution research](./notes/claude-code-credential-resolution.md) surfaced a
+  refresh-token rotation hazard in which a duplicated credential can silently log the *host* out,
+  so [the credential-source decision](./notes/credential-source-decision.md) rules that sandbox
+  mode draws its token from `flow-claude`'s own isolated account store and never touches the host
+  Keychain session. Phase 8 is now "accept and correctly place a token the caller already holds,"
+  not "extract a credential" — no new Keychain machinery is built.
+- **Phase 9's root cause was corrected**, twice over, by
+  [the overlay ownership fix verification](./notes/overlay-ownership-fix-verification.md), which
+  also narrowed the phase's surface: `~/.claude` and the default `~/playground` bind turn out to
+  need no fix.
+  [The scope decision](./notes/overlay-fix-scope-decision.md) keeps `--static-playground` out,
+  tracked as `ai-sandbox` followup `XZgW`.
+- **Phase 5 is confirmed a hard break**, with no deprecation shim, per
+  [the CLI-grammar decision](./notes/cli-grammar-breaking-change-decision.md).
 
 Work begins at phase 5, which is also the phase the `flow` side is most directly blocked on — its
 resulting argv contract determines whether `flow-claude` marshals its inner command as a single
@@ -42,20 +57,28 @@ resulting argv contract determines whether `flow-claude` marshals its inner comm
 
 ## Overview
 
-Six gaps were identified by name. They resolve into five phases; the sixth item (`TERM`
-forwarding) is folded into phase 6 with signal forwarding because both are defects in the same
-`docker compose exec` invocation and fixing them apart would touch the same lines twice.
+Six gaps were identified by name. They resolve into five implementation phases (5–9), followed by a
+closing documentation phase (10); the sixth item (`TERM` forwarding) is folded into phase 6 with
+signal forwarding because both are defects in the same `docker compose exec` invocation and fixing
+them apart would touch the same lines twice.
 
 Two findings from the pre-decomposition investigation change the shape of the work relative to the
-incoming brief, and are recorded in
-[source survey of the six gaps](./notes/source-survey-of-the-six-gaps.md) and
-[config overlay uid root cause](./notes/config-overlay-uid-root-cause.md):
+incoming brief. They are recorded in
+[source survey of the six gaps](./notes/source-survey-of-the-six-gaps.md) and — for the ownership
+defect, whose mechanism took three passes to pin down — authoritatively in
+[the overlay ownership fix verification](./notes/overlay-ownership-fix-verification.md), which
+supersedes [config overlay uid root cause](./notes/config-overlay-uid-root-cause.md) on cause:
 
 - The stated cause of the `~/.config` ownership defect (read-only bind mounts) is **disproved**.
-  The real mechanism is that Docker Desktop's virtiofs presents bind contents with the
-  *container-created* uid — root, which `ai-sandbox` requires for s6-overlay — and that overlayfs
-  enforces that presented ownership where virtiofs itself does not. The obvious one-line fix does
-  not work; a verified, zero-data-copy fix does.
+  So, subsequently, was this plan's own first replacement for it. Per
+  [the overlay ownership fix verification](./notes/overlay-ownership-fix-verification.md) — run
+  against a real `ai-sandbox` instance rather than an ad-hoc probe — Docker Desktop's virtiofs
+  presents a host-owned file as owned by the uid/gid of **the process making the request**, and the
+  overlay is the only thing that breaks because overlayfs resolves its lower layer under the
+  credentials of the process that *mounted* it, which is root. Neither `:ro` nor `Config.User` is
+  the discriminator. Two consequences: `~/.claude` and the default read-write `~/playground` bind
+  need no fix at all (they already present the host uid to the host user's own process), and the
+  fix is scoped to the overlay, where it is verified, zero-data-copy, and cheap (~1.6–1.9 s).
 - A profile can **already** cause a bind mount today, indirectly, via a `file://` entry in
   `marketplaces:`, which `src/volume-override.sh` turns into a read-only bind at the identical
   path. That does not remove the need for a first-class `mounts:` field (the auto-mount is
@@ -101,31 +124,51 @@ See [`plan/phases/profile-declared-mounts.md`](./phases/profile-declared-mounts.
 ### Phase 8 — mirror-mode container credentials
 
 Gives mirror mode a working Claude Code authentication path that does not require `--clean`. The
-Keychain extraction, the env-var transport, and the container-side writer all already exist and
-work; they are gated on `CLEAN_SLATE` and their write target is, in mirror mode, a host path. The
-phase's real content is choosing where the credential lands so the container is authenticated
-without newly persisting a plaintext token on a host that deliberately keeps its credentials in
-the Keychain. Carries an open research question and a user decision.
+phase **accepts and correctly places a token `flow-claude` already holds** in its own isolated
+account store; it does not source one. `src/credentials.sh`'s Keychain extraction stays untouched
+and `--clean`-scoped, because copying the host's live session into a container risks a
+refresh-token collision that silently logs the host out. What remains is placement and its
+constraints: an ephemeral per-instance `0600` file nested-bind-mounted over
+`${HOST_HOME}/.claude/.credentials.json` (verified to work, including through Claude Code's own
+refresh write), host-side writes that must be in place rather than rename-replace, a mount point
+that must be pre-created to avoid leaving stray host state, teardown, and a fail-closed error when
+no token is supplied. `CLAUDE_CODE_OAUTH_TOKEN` is the proven alternative transport.
 
 See [`plan/phases/mirror-mode-credentials.md`](./phases/mirror-mode-credentials.md).
 
 ### Phase 9 — copy-on-write overlay ownership
 
 Makes the copy-on-write `~/.config` overlay present the invoking host user's uid/gid, so a `0600`
-host file is both readable inside the container and passes an owning-uid check. The candidate
-mechanism — mount the overlay with `metacopy=on` and `chown -R` the host uid/gid through it at
-container init — is empirically verified as correct, zero-data-copy, and non-destructive to both
-host read-through and container-write isolation. Two narrow confirmations and one scope decision
-(whether the identically-affected `~/playground` overlay is in scope) remain.
+host file is both readable inside the container and passes an owning-uid check. The mechanism —
+mount with `metacopy=on` and `chown -Rh "${HOST_USER}:${HOST_USER}"` through it at container init —
+is verified on the real image: ~1.6–1.9 s cold, a zero-byte upper, and non-destructive to both host
+read-through and container-write isolation. `metacopy=on` is load-bearing for read-through and not
+only for RAM, so the required retry-without-`metacopy` fallback must degrade to today's behavior
+rather than chown a full-copy-up overlay. Two behaviors are documented as non-regressions rather
+than fixed: a host file created after the pass reads `uid=0` until the next one, and a host atomic
+rename-replace makes a file vanish inside the container (pre-existing overlayfs behavior, present
+without any of this phase's changes). `--static-playground` is out of scope — followup `XZgW`.
 
 See [`plan/phases/config-overlay-ownership.md`](./phases/config-overlay-ownership.md).
+
+### Phase 10 — documentation updates
+
+Reconciles `docs/architecture.md` and `docs/ai-sandbox-profiles-spec.md` with what phases 5–9
+actually shipped. Registered because the plan trips every item on the architectural-implications
+checklist: phase 5 changes a public CLI contract, phase 7 changes spec-defined profile behavior and
+adds tracked container-identity state, phase 6 adds a new in-image component, and phase 8 adds a
+cross-cutting credential layer with a new per-instance artifact. Runs last, after 5–9 have merged.
+
+See [`plan/phase-10-doc-updates/001-update-architecture-docs.md`](./phase-10-doc-updates/001-update-architecture-docs.md).
 
 ### Sequencing and parallelism
 
 Phases 5 and 6 both touch the `user-exec` code path and are sequenced 5 → 6 to avoid two agents
 rewriting the same dispatch arm; phase 5 is also the one with an external consumer waiting on its
 contract. Phases 7, 8, and 9 are independent of 5, 6, and of each other — they touch
-`bin/profile-installer.js` + `src/volume-override.sh`, `src/credentials.sh` + `src/index.sh`'s
-compose assembly, and `docker/rootfs/etc/cont-init.d/` respectively, with `src/index.sh` as the
-only shared file and disjoint regions within it. Once decomposed, 7 / 8 / 9 are parallel-eligible
-with each other and with the 5 → 6 chain.
+`bin/profile-installer.js` + `src/volume-override.sh`, `src/index.sh`'s compose assembly plus a new
+per-instance credential artifact, and `docker/rootfs/etc/cont-init.d/02-overlay-config`
+respectively, with `src/index.sh` as the only shared file and disjoint regions within it. Phase 8's
+narrowed scope leaves `src/credentials.sh` untouched, which makes that independence cleaner than it
+was. Once decomposed, 7 / 8 / 9 are parallel-eligible with each other and with the 5 → 6 chain.
+Phase 10 depends on all of 5–9 and runs alone at the end.

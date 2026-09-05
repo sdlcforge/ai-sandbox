@@ -35,6 +35,17 @@ Make the following true of `ai-sandbox`'s option parsing:
   silent swallowing (`--json`, `--mode static`) is the specific failure mode this phase exists to
   remove.
 
+**This is a deliberate hard break, and no deprecation shim is in scope.** Per
+[the CLI-grammar breaking-change decision](../notes/cli-grammar-breaking-change-decision.md), the
+corrected grammar ships outright with no deprecation or warning period. `ai-sandbox <name>
+user-exec <cmd> --profile x` today applies `--profile` to `ai-sandbox`; after this phase it belongs
+to `<cmd>`, and that reassignment is simply correct. The old flat flag-scanning past a forwarding
+verb is a defect that already swallows or misinterprets tokens meant for the inner command, not a
+behavior any caller intentionally depends on, and `ai-sandbox` is pre-1.0 and co-developed
+alongside `flow`. So the phase must not spend effort on a transitional warning path, a compatibility
+flag, or a grace period — but it does own announcing the change clearly in the documentation it
+writes below.
+
 The phase also owns writing the resulting grammar down as a stable, documented contract that an
 automation caller can rely on, in `README.md` and `docs/architecture.md`'s command-flow section,
 since the whole point is for an external consumer to depend on it.
