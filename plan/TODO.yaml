@@ -11,11 +11,13 @@ phases:
           slug: centralize-forwarding-verb-table
           title: Centralize The Forwarding-Verb Table
           path: phase-05-exec-argv-passthrough/001-centralize-forwarding-verb-table.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: Centralized the forwarding-verb set (user-exec, root-exec, plus the unrecognized-verb fall-through) into a new FORWARDING_VERBS table and is_forwarding_verb() predicate in src/options.sh, and refactored src/index.sh's dispatch to consult it, collapsing two separate elif arms into one. Verified zero behavior change via make build/make lint (both clean) and a targeted A/B git worktree comparison against unmodified HEAD for make test.unit, which showed the 7 failing examples are pre-existing and already tracked by followup Trit (a qecho/QUIET output-gating bug unrelated to CMD dispatch routing) - the exec/passthrough dispatch tests this task's change directly touches are all green.
           git:
-            branch: null
-            commit: []
+            branch: plan/flow-claude-ai-sandbox-05-001
+            commit:
+                - 95d1226
             merge: null
         - number: 2
           slug: restructure-argv-grammar-boundary
