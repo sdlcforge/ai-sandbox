@@ -48,7 +48,9 @@ ai-sandbox mybox logs -f
 | `<name> delete` | Delete `<name>` — works for both instances (removes the container) and profiles (removes the profile file). There is no separate `profiles delete <name>` form; deletion is always addressed by name. |
 | `fix-ssh` | Recreate the container with the host's current `SSH_AUTH_SOCK` bind-mounted. Run this after a host logout / ssh-agent restart if `git push` inside the container fails — see [SSH agent forwarding](#ssh-agent-forwarding). |
 | `detail` | Show container/image state, blocking-process conflicts, and (when present) the persisted configuration. |
-| `<any>` | Passed through to `docker compose` |
+| `<name> user-exec <cmd> [args...]` | Exec `<cmd>` inside the running container as the mirrored host user. A **forwarding verb**: every token after `user-exec` is opaque passthrough to `<cmd>`, never interpreted as an `ai-sandbox` flag — see [Passthrough boundary and the end-of-options marker](#passthrough-boundary-and-the-end-of-options-marker) below. |
+| `<name> root-exec <cmd> [args...]` | Same as `user-exec`, but execs as `root`. Also a forwarding verb. |
+| *(any other word)* | An unrecognized verb, forwarded unconditionally to `docker compose <word>` — the third forwarding path, with the same opaque-passthrough rule for everything after it. A misspelled verb (e.g. `stpo` for `stop`) now fails inside `docker compose`, not at the `ai-sandbox` boundary. |
 
 The image is rebuilt automatically when any file under `docker/` (Dockerfile, compose configs, entrypoint scripts, etc.) or any active profile YAML is newer than the image's build timestamp — you do not need to run `ai-sandbox build` or delete the image manually after pulling changes.
 
@@ -61,6 +63,40 @@ The image is rebuilt automatically when any file under `docker/` (Dockerfile, co
 | `--force` | Bypass the host plugin-conflict pre-flight check (same as `AI_SANDBOX_SKIP_PLUGIN_CHECK=1`) |
 | `--no-isolate-config` | Share `~/.config` read-write with the host (opt out of the default copy-on-write overlay). See [Config isolation](#config-isolation). |
 | `--static-playground` | Give `~/playground` a copy-on-write overlay: writes stay container-local and the host copy is never modified. Opt-in (default off). Unrelated to `--mode static` despite the shared word — see [Playground isolation](#playground-isolation). |
+
+### Passthrough boundary and the end-of-options marker
+
+**Breaking change, no deprecation period:** `ai-sandbox`'s own option scanning now stops for
+good the moment a **forwarding verb** — `user-exec`, `root-exec`, or any unrecognized verb that
+falls through to `docker compose <word>` — is resolved as the invocation's command. Every token
+after that point is copied byte-for-byte into the inner command's argv and is never matched
+against `ai-sandbox`'s own flag names, however it's spelled (`--help`, `-q`, `-y`, `--json`,
+`--profile x`, `--mode static`, a bare command word, ...). Concretely:
+
+```bash
+ai-sandbox <name> user-exec <cmd> --profile x
+```
+
+used to apply `--profile x` to `ai-sandbox` itself; it now belongs to `<cmd>`. There is no
+compatibility flag and no warning path — this is a one-time grammar correction, not a phased
+rollout.
+
+A literal `--` is a second, universal end-of-`ai-sandbox`-options terminator, honored both
+before and after the command word. `ai-sandbox` consumes the first `--` it sees; everything
+after it is opaque in the same way as after a forwarding verb — e.g. `ai-sandbox mybox --
+--clean` still resolves to the default `enter` command with `--clean` passed through unopened,
+and a second `--` is itself passed through as ordinary payload.
+
+The four flags handled before the command word — `--force`, `--yes`/`-y` (skip confirmation
+prompts), `--quiet`/`-q` (suppress informational output), and `--help`/`-h` — also keep working
+after any *non-forwarding* verb (e.g. `mybox delete --force`, `mybox stop -q`) and between the
+name and its verb (`mybox --force stop`), same as before this change. They are **not** accepted
+inside the two-word `instances`/`profiles` grammar (e.g. `ai-sandbox instances --force ls` now
+errors, where it silently worked before) — use `ai-sandbox --force instances ls` or
+`ai-sandbox instances create foo --force` instead.
+
+Any flag-looking token where `ai-sandbox` expects a sandbox name or command word is now a loud,
+named parse error instead of being silently misread as an invalid name or dropped.
 
 ## Profiles
 
