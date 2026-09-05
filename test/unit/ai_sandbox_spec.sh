@@ -576,11 +576,44 @@ Describe 'ai-sandbox.sh'
     End
   End
 
+  Describe 'term_forward_args()'
+    # Backs the `-e TERM=...` forwarding shared by all four exec-shaped verbs:
+    # user-exec/root-exec (src/index.sh's dispatch arm) and enter/attach (via
+    # start_shell() below).
+    It 'sets TERM_FORWARD_ARGS to -e TERM=<value> when TERM is set'
+      export TERM=xterm-256color
+      When call term_forward_args
+      The status should be success
+      The variable "TERM_FORWARD_ARGS[*]" should eq '-e TERM=xterm-256color'
+    End
+
+    It 'leaves TERM_FORWARD_ARGS empty when TERM is unset (degrades silently to the Docker default)'
+      unset TERM
+      When call term_forward_args
+      The status should be success
+      The value "${#TERM_FORWARD_ARGS[@]}" should eq 0
+    End
+
+    It 'leaves TERM_FORWARD_ARGS empty when TERM is set but empty'
+      TERM=
+      When call term_forward_args
+      The status should be success
+      The value "${#TERM_FORWARD_ARGS[@]}" should eq 0
+    End
+  End
+
   Describe 'start_shell()'
     It 'scopes the exec to the current compose project (regression: missing -p flag)'
       # Without -p "${COMPOSE_PROJECT}", exec resolves against the wrong
       # default compose project scope for named instances and fails with
       # `service "ai-sandbox" is not running`.
+      #
+      # unset TERM: this assertion is about -p scoping, not TERM forwarding,
+      # so it must not depend on whatever TERM the invoking shell happens to
+      # have -- otherwise an ambient TERM (e.g. from an interactive terminal
+      # running the suite) would insert an unexpected `-e TERM=...` between
+      # `exec -u testuser` and `ai-sandbox`, breaking this substring match.
+      unset TERM
       COMPOSE_FILES="-f docker-compose.yaml"
       COMPOSE_PROJECT="ai-sandbox-flow-rook"
       HOST_USER="testuser"
@@ -588,6 +621,29 @@ Describe 'ai-sandbox.sh'
       docker() { printf '%s\n' "$*"; }
       When call start_shell
       The output should include 'compose -p ai-sandbox-flow-rook -f docker-compose.yaml exec -u testuser ai-sandbox'
+    End
+
+    It 'forwards the callers TERM when set (regression: TERM forwarding, phase-06 task 002 -- backs enter/attach)'
+      COMPOSE_FILES="-f docker-compose.yaml"
+      COMPOSE_PROJECT="ai-sandbox-flow-rook"
+      HOST_USER="testuser"
+      START_DIR="/nonexistent"
+      export TERM=xterm-256color
+      docker() { printf '%s\n' "$*"; }
+      When call start_shell
+      The output should include 'exec -u testuser -e TERM=xterm-256color ai-sandbox'
+    End
+
+    It 'omits -e TERM when the caller has no TERM set (regression: TERM forwarding, phase-06 task 002 -- backs enter/attach)'
+      COMPOSE_FILES="-f docker-compose.yaml"
+      COMPOSE_PROJECT="ai-sandbox-flow-rook"
+      HOST_USER="testuser"
+      START_DIR="/nonexistent"
+      unset TERM
+      docker() { printf '%s\n' "$*"; }
+      When call start_shell
+      The output should include 'exec -u testuser ai-sandbox'
+      The output should not include '-e TERM='
     End
   End
 
@@ -4344,6 +4400,16 @@ MOCK_DOCKER
       chmod +x "${DISPATCH_MOCK_BIN}/docker"
       export PATH="${DISPATCH_MOCK_BIN}:${PATH}"
       export AI_SANDBOX_SKIP_PLUGIN_CHECK=1
+      # Exported-but-empty, not `unset`: bash 3.2 (the shebang the dispatched
+      # script actually execs under) defaults an absent $TERM to "dumb" at
+      # shell start-up (verified empirically against /bin/bash), so a
+      # genuinely absent $TERM can never survive the exec boundary into the
+      # dispatched script anyway. Pinning it here keeps every example in this
+      # Describe deterministic regardless of the invoking shell's own TERM
+      # (e.g. an ambient `-e TERM=...` would otherwise land between `exec -u
+      # ...` and `ai-sandbox` and break substring assertions that don't
+      # expect it); the TERM-forwarding examples below override it per-case.
+      export TERM=
     }
     cleanup() {
       rm -rf "${DISPATCH_WORK_DIR}"
@@ -4388,6 +4454,45 @@ MOCK_DOCKER
       The status should be success
       The output should eq ''
       The contents of file "${DISPATCH_DOCKER_LOG}" should include 'exec -u root ai-sandbox echo hi'
+    End
+
+    It 'forwards the callers TERM into user-exec when set (regression: TERM forwarding, phase-06 task 002)'
+      export TERM=xterm-256color
+      When run script "$PWD/bin/ai-sandbox.sh" dispatchtest user-exec
+      The status should be success
+      The contents of file "${DISPATCH_DOCKER_LOG}" should include 'exec -u'
+      The contents of file "${DISPATCH_DOCKER_LOG}" should include '-e TERM=xterm-256color ai-sandbox'
+    End
+
+    It 'omits -e TERM from user-exec when the caller has no TERM (regression: TERM forwarding, phase-06 task 002)'
+      # Exported-but-empty, not `unset` -- bash 3.2 (the shebang this script
+      # actually execs under) defaults an absent $TERM to "dumb" at shell
+      # start-up (verified empirically against /bin/bash), so a genuinely
+      # absent $TERM can never survive the exec boundary into the dispatched
+      # script; empty-string $TERM is the reachable "no TERM" case the
+      # term_forward_args() helper actually degrades for.
+      export TERM=
+      When run script "$PWD/bin/ai-sandbox.sh" dispatchtest user-exec
+      The status should be success
+      The contents of file "${DISPATCH_DOCKER_LOG}" should include 'exec -u'
+      The contents of file "${DISPATCH_DOCKER_LOG}" should not include '-e TERM='
+    End
+
+    It 'forwards the callers TERM into root-exec when set (regression: TERM forwarding, phase-06 task 002)'
+      export TERM=xterm-256color
+      When run script "$PWD/bin/ai-sandbox.sh" dispatchtest root-exec
+      The status should be success
+      The contents of file "${DISPATCH_DOCKER_LOG}" should include 'exec -u root -e TERM=xterm-256color ai-sandbox'
+    End
+
+    It 'omits -e TERM from root-exec when the caller has no TERM (regression: TERM forwarding, phase-06 task 002)'
+      # See the user-exec TERM-unset example above for why this uses an
+      # exported-but-empty $TERM rather than `unset`.
+      export TERM=
+      When run script "$PWD/bin/ai-sandbox.sh" dispatchtest root-exec
+      The status should be success
+      The contents of file "${DISPATCH_DOCKER_LOG}" should include 'exec -u root ai-sandbox'
+      The contents of file "${DISPATCH_DOCKER_LOG}" should not include '-e TERM='
     End
   End
 

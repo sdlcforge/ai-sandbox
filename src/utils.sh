@@ -67,6 +67,26 @@ function download_tool() {
     fi
 }
 
+# Emits the docker-compose-exec flag(s) needed to forward the caller's real
+# TERM into the container, so every exec-shaped verb (user-exec, root-exec,
+# enter, attach) shows the caller's actual terminal capabilities instead of
+# Docker's default (`TERM=xterm`, 8-colour). Degrades silently -- never
+# errors -- when the caller has no TERM set: TERM_FORWARD_ARGS is left empty
+# and the container falls back to today's default.
+#
+# Sets the global TERM_FORWARD_ARGS array rather than returning a value:
+# bash 3.2 (macOS system bash, the minimum this codebase targets -- see the
+# "${ARGS[@]+"${ARGS[@]}"}" idiom throughout this codebase) has no nameref
+# support, so a function can't hand back an array any other way. Callers
+# splice it with that same "${TERM_FORWARD_ARGS[@]+"${TERM_FORWARD_ARGS[@]}"}"
+# idiom to stay `set -u`-safe when it's empty.
+function term_forward_args() {
+    TERM_FORWARD_ARGS=()
+    if [ -n "${TERM:-}" ]; then
+        TERM_FORWARD_ARGS=(-e "TERM=${TERM}")
+    fi
+}
+
 function start_shell() {
     # Warn the user when they're entering a container with host-Docker access
     # enabled. DOCKER_HOST is only set inside the container when the proxy
@@ -74,13 +94,15 @@ function start_shell() {
     # runtime detector.
     # shellcheck disable=SC2016 # ${DOCKER_HOST} must be expanded by the in-container shell, not the host
     local banner='if [ -n "${DOCKER_HOST:-}" ]; then printf "\033[1;33m%s\033[0m\n" "WARNING: This container is running with docker support activated. This gives the container access to docker on the host and it may be possible for the AI or another program to breakout of the container via this access." >&2; fi; '
+    term_forward_args
     # 'ai-sandbox' here is the compose service name, not the container name.
     # -p "${COMPOSE_PROJECT}" scopes the exec to this instance's compose
     # project, matching every other compose invocation in the codebase
     # (e.g. src/create.sh, src/index.sh) -- without it, exec resolves against
     # the wrong default project scope for named instances and fails with
     # "service \"ai-sandbox\" is not running".
-    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} exec -u ${HOST_USER} ai-sandbox bash -c \
+    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} exec -u ${HOST_USER} \
+        "${TERM_FORWARD_ARGS[@]+"${TERM_FORWARD_ARGS[@]}"}" ai-sandbox bash -c \
         "${banner}if [ -d \"${START_DIR}\" ]; then cd \"${START_DIR}\" && exec zsh; else exec zsh; fi"
 }
 
