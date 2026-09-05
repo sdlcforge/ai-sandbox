@@ -660,3 +660,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: Existing running instances lose signal forwarding until rebuilt (the image label bump from '1' to '2' means a pre-hardening container degrades to unshimmed direct-exec with the existing 'rebuild' warning) - this is the phase's own documented upgrade path but is a user-visible consequence worth mentioning in phase 10's doc-updates/release notes.
+    - title: Two of the eight new integration hardening te
+      id: VAEO
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-transport-fidelity
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: Two of the eight new integration hardening test cases (read-wrong-starttime, read-foreign-uid) do not discriminate against the base commit for an unrelated reason (base helper's single-variable read already treats the two-field record as malformed) - still meaningful as regression guards against a future implementation that records the binding but doesn't check it, but flagged for honesty since the task's Validation asked for tests that fail pre-hardening.
