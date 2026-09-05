@@ -132,6 +132,16 @@ phases:
             commit:
                 - 18f2e77
             merge: 5c8cef3fd7453c09e4b8eac7d69886767b468af8
+        - number: 6
+          slug: harden-pid-file-rendezvous
+          title: Harden The Exec Signal Pid-File Rendezvous
+          path: phase-06-exec-transport-fidelity/006-harden-pid-file-rendezvous.md
+          done: false
+          tier: opus-med
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 7
       slug: profile-declared-mounts
       title: Profile-Declared Mounts
