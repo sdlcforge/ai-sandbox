@@ -640,11 +640,19 @@ elif [ "${CMD}" == "fix-ssh" ]; then
     fix_ssh || exit 1
 elif [ "${CMD}" == "build" ]; then
     do_build
-elif [ "${CMD}" == "user-exec" ]; then
-    # Compose exec targets the service name (ai-sandbox), not the container name.
-    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} exec -u "${HOST_USER}" ai-sandbox "${ARGS[@]+"${ARGS[@]}"}"
-elif [ "${CMD}" == "root-exec" ]; then
-    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} exec -u root ai-sandbox "${ARGS[@]+"${ARGS[@]}"}"
+elif is_forwarding_verb "${CMD}"; then
+    # Compose exec targets the service name (ai-sandbox), not the container
+    # name. is_forwarding_verb()/FORWARDING_VERBS (src/options.sh) are the
+    # single source of truth for which CMD values land in this arm; user-exec
+    # execs as the mirrored host user, root-exec as root -- both consult the
+    # same table rather than re-testing the verb names as two separate `elif`
+    # conditions.
+    if [ "${CMD}" == "user-exec" ]; then
+        _forward_exec_user="${HOST_USER}"
+    else
+        _forward_exec_user="root"
+    fi
+    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} exec -u "${_forward_exec_user}" ai-sandbox "${ARGS[@]+"${ARGS[@]}"}"
 elif [ "${CMD}" == "detail" ]; then
     do_status || exit $?
 elif [ "${CMD}" == "stop" ]; then
@@ -695,5 +703,13 @@ elif [ "${CMD}" == "clean" ]; then
     docker rm -f "$(sandbox_container_name)" 2>/dev/null || true
     do_clean_images
 else
+    # Unrecognized verb -- forwards to `docker compose <word>` untouched.
+    # Not a FORWARDING_VERBS member itself (that table only names
+    # user-exec/root-exec, the two verbs needing the special exec handling
+    # above); this fall-through is the third leg of the forwarding-verb set
+    # this dispatch chain implements (see
+    # plan/phase-05-exec-argv-passthrough/001-centralize-forwarding-verb-table.md)
+    # -- it structurally covers every CMD value none of the arms above name,
+    # which is_forwarding_verb() has no fixed member list to enumerate.
     docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} "${ARGS[@]+"${ARGS[@]}"}"
 fi
