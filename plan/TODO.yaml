@@ -144,6 +144,16 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 6
+          slug: document-declared-mounts
+          title: Document Declared Mounts And Report The Flow Profile Shape
+          path: phase-07-profile-declared-mounts/006-document-declared-mounts.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 8
       slug: mirror-mode-credentials
       title: Mirror-Mode Container Credentials
