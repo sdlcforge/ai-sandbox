@@ -160,7 +160,7 @@ phases:
             branch: plan/flow-claude-ai-sandbox-07-001
             commit:
                 - 1bb498d
-            merge: null
+            merge: 82d346c31a4949991df9d6fff3906ce3bc80eaf0
         - number: 2
           slug: implement-mounts-in-profile-installer
           title: Implement Mounts In The Profile Installer
