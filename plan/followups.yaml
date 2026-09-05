@@ -710,3 +710,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Design additions beyond the Requirements'' enumerated decisions, approved by the manager for tasks 002/003 to implement: (a) an optional: true per-entry flag (warn-and-skip on missing src rather than hard error); (b) a reserved-destination rejection list in profile-installer.js (/run/ai-sandbox, /mnt/ai-sandbox, /var/lib/ai-sandbox-rw, /var/lib/ai-sandbox-overlay, /var/lib/ai-sandbox-firewall prefixes, plus exact ${HOME}/.claude and ${HOME}/.config) - needed because ${GENERATED_COMPOSE} is appended to COMPOSE_FILES after every base/overlay file, so an unguarded declared mount would silently replace the SSH-agent socket, firewall handshake volume, or ~/.claude/~/.config identity mounts; (c) single-quoted YAML emission in generate_volume_override(), which also fixes a latent pre-existing bug (an unquoted volume-maps/dot-dir/marketplace path containing '' #'' truncates and Compose reinterprets the remainder as an anonymous named volume).'
+    - title: Stale line references found in sibling task d
+      id: Vkzo
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:profile-declared-mounts
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Stale line references found in sibling task docs (not caused by this task, drift from phases 5/6): task 004 cites src/utils.sh:840-862 for running_config_matches() - now at 1195-1238; task 003 cites test/unit/ai_sandbox_spec.sh:3039+/~2987-3150 for generate_volume_override() describes - now at 3879-4010+ (plus a second block in test/unit/plugin_preflight_spec.sh:66+); task 006 cites README.md ''around line 110'' - now at 146. Will be corrected in each task''s dispatch context.'
