@@ -1,0 +1,1 @@
+fake-HOME fixture for mounts ~/${HOME} expansion tests — do not remove.

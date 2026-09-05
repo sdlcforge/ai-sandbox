@@ -1,0 +1,9 @@
+metadata:
+  name: mnt-reserved-subpath-ok
+  version: "1.0.0"
+mounts:
+  # A strict subpath of ${HOME}/.claude is NOT reserved -- only the exact
+  # destination is (see docs/ai-sandbox-profiles-spec.md's "Reserved and
+  # skipped destinations" section).
+  - src: mnt-data/seed.txt
+    dst: "${HOME}/.claude/plugins/x"

@@ -1,0 +1,6 @@
+metadata:
+  name: mnt-home-expansion
+  version: "1.0.0"
+mounts:
+  - src: ~/existing-mount-target.txt
+    dst: /opt/from-home

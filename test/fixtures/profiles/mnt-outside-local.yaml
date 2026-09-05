@@ -1,0 +1,9 @@
+metadata:
+  name: mnt-outside-local
+  version: "1.0.0"
+mounts:
+  # /etc/hosts is outside both this profile's directory and
+  # $XDG_CONFIG_HOME/ai-sandbox -- exactly the condition that would set
+  # local: true for a skills/hooks/agents src. mounts must NOT trigger it.
+  - src: /etc/hosts
+    dst: /opt/hosts-copy
