@@ -37,3 +37,44 @@ grammar change starts from de-duplicated ground rather than editing three call s
 
 - [Phase summary](../phases/exec-argv-passthrough.md)
 - [Source survey of the six gaps](../notes/source-survey-of-the-six-gaps.md)
+
+## Status
+
+Implementation outcome: **succeeded** (2026-09-05).
+
+- Added a file-scope `FORWARDING_VERBS="user-exec root-exec"` table and an `is_forwarding_verb()`
+  predicate to `src/options.sh`, placed immediately before `parse_options()` (declared at file
+  scope rather than `local` inside the function, since `src/index.sh`'s dispatch section consults
+  it after `parse_options()` has already returned).
+- Collapsed `src/index.sh`'s separate `user-exec`/`root-exec` `elif` arms into a single
+  `elif is_forwarding_verb "${CMD}"; then` arm that internally selects the exec user
+  (`${HOST_USER}` vs `root`); the trailing unrecognized-verb `else` fall-through is unchanged
+  behaviorally (it has no fixed member list to test against) but now carries a comment tying it to
+  the same forwarding-verb concept.
+- No behavior change: `docker compose ... exec -u <user> ai-sandbox "${ARGS[@]}"` and the
+  fall-through `docker compose ... "${ARGS[@]}"` invocations are byte-identical to before, for
+  every CMD value.
+
+Validation summary:
+- `make build`: passed.
+- `make lint`: passed (shellcheck clean).
+- `make test.unit`: 367/374 passed. The remaining 7 failures (`delete`/`stop`/`clean`/`fix-ssh`
+  dispatch examples expecting literal `"deleted"`/`"stopped"`/`"confirmed."`/`"Container
+  recreated..."` stdout text) are **pre-existing and unrelated** to this task — confirmed
+  byte-identical on an unmodified `HEAD` checkout via a scratch `git worktree` A/B comparison, and
+  match already-documented followup `Trit` (`plan/followups.yaml`): a `qecho`/`QUIET`-default
+  gating mismatch where those commands default to `QUIET=1` and so never print the text the
+  affected assertions check for. None of the 7 touch `user-exec`, `root-exec`, or the generic
+  passthrough dispatch arm this task modified; the `command dispatch: exec/passthrough branches
+  with empty ARGS` `Describe` block (the tests directly covering this task's change) is fully
+  green.
+- `test/unit/ai_sandbox_spec.sh` has zero diff (verified via `git diff --stat`).
+- Grep verification: after the refactor, `"root-exec"` no longer appears as a functional `CMD`
+  equality test anywhere in `src/index.sh` (only in comments and the pre-existing
+  `PER_INSTANCE_COMMANDS` table); `"user-exec"` appears as a functional test exactly once, solely
+  to select the exec user (a distinct concern from forwarding-verb membership, which
+  `is_forwarding_verb()` now owns exclusively).
+
+Affected source files:
+- `src/options.sh`
+- `src/index.sh`

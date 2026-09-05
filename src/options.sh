@@ -155,6 +155,38 @@ function resolve_name_kind() {
     echo "unknown"
 }
 
+# Forwarding verbs -- the CMD values whose src/index.sh dispatch arm forwards
+# the remaining ARGS array untouched, either to `docker compose exec`
+# (user-exec, root-exec) or to `docker compose <word>` (the unrecognized-verb
+# fall-through), rather than routing through an ai-sandbox-specific command
+# implementation. This table names the two fixed members explicitly; the
+# unrecognized-verb fall-through has no fixed member of its own to list here
+# -- it is whatever CMD value src/index.sh's dispatch chain doesn't otherwise
+# recognize, which is_forwarding_verb() below cannot enumerate, only the
+# dispatch chain's own trailing `else` can express structurally (see
+# src/index.sh's command-dispatch section). Declared at file scope (not
+# `local` like GLOBAL_COMMANDS/PER_INSTANCE_COMMANDS/NOUN_WORDS inside
+# parse_options() below) because it must stay readable from src/index.sh's
+# dispatch section, which runs after parse_options() has already returned and
+# its own locals have gone out of scope.
+readonly FORWARDING_VERBS="user-exec root-exec"
+
+# is_forwarding_verb <word>
+# True (0) when <word> is a member of FORWARDING_VERBS; false (1) otherwise.
+# Single source of truth for src/index.sh's user-exec/root-exec dispatch arm,
+# so the verb set is expressed once here instead of being re-tested inline at
+# each call site.
+function is_forwarding_verb() {
+    local word="${1:-}"
+    local fv
+    for fv in ${FORWARDING_VERBS}; do
+        if [ "${word}" = "${fv}" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
 function parse_options() {
     SANDBOX_NAME=""
     SANDBOX_NAME_KIND=""
