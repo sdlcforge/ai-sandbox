@@ -208,6 +208,16 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 4
+          slug: mirror-mode-auth-integration-coverage
+          title: Mirror-Mode Auth Integration Coverage
+          path: phase-08-mirror-mode-credentials/004-mirror-mode-auth-integration-coverage.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 9
       slug: config-overlay-ownership
       title: Copy-On-Write Overlay Ownership
