@@ -102,7 +102,8 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/flow-claude-ai-sandbox-06-003
-            commit: []
+            commit:
+                - 23e35e3
             merge: null
         - number: 4
           slug: host-signal-trap-forwarding
