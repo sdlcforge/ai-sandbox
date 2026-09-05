@@ -590,3 +590,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: While iterating, a shellspec --focus invocation was mistyped without a file argument and briefly ran the project's full default spec set (including destructive tests) before being killed ~2 min in - built 3 ai-sandbox:profile-* images (normal cached artifacts) and untagged the destructive suite's own fixture images; no containers left running, no user data touched, but a handful of ai-sandbox-*_firewall-handshake volumes exist that could not be distinguished as pre-existing vs. from this run. Flagging for awareness/cleanup, not urgent.
+    - title: 'Behavior change worth knowing for task 005''s '
+      id: S6yV
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-transport-fidelity
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Behavior change worth knowing for task 005''s integration harness: user-exec with no trailing command now reaches the shim, which prints ''sandbox-exec-shim: no command given'' and exits 2, where previously docker compose exec reported its own arity error - both are errors but text/code differ.'
