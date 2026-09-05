@@ -76,7 +76,7 @@ phases:
           slug: signal-forwarding-design-spike
           title: Design And Validate Signal-Forwarding Mechanics
           path: phase-06-exec-transport-fidelity/001-signal-forwarding-design-spike.md
-          done: false
+          done: true
           tier: opus-high
           digest: 'Empirically settled the signal-forwarding contract against a real running ai-sandbox container: shim /usr/local/bin/sandbox-exec-shim (#!/bin/sh, mode 0755), pid-token via env var AI_SANDBOX_EXEC_PID_FILE (not argv), tmpfs /run/ai-sandbox/exec-pids:mode=1777 in the base compose file (tmpfs lists append across merged compose files - a size= or mode=0755 alternative was verified insufficient), signal delivery targets the process group (kill -sig -<pid>, pid-only orphans forked children) via one docker compose exec -T -u root call per signal with a bounded 100x20ms retry inside that exec, pid-file lifecycle with host-side cleanup and shim-side pruning, and traps for INT/TERM/HUP/QUIT. Full exit-status matrix (0/1/7/42/255/127/130/137), PTY fidelity, piped stdin, single-delivery in-band Ctrl-C, and nine out-of-band signal cases all verified correct with zero orphans against the reference implementation. Total happy-path cost +9ms. Five items flagged for tasks 003/004/005 to incorporate.'
           git:
