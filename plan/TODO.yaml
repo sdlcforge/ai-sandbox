@@ -74,6 +74,16 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 2
+          slug: implement-mounts-in-profile-installer
+          title: Implement Mounts In The Profile Installer
+          path: phase-07-profile-declared-mounts/002-implement-mounts-in-profile-installer.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 8
       slug: mirror-mode-credentials
       title: Mirror-Mode Container Credentials
