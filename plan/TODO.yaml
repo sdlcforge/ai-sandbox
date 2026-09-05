@@ -26,6 +26,16 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 3
+          slug: unit-coverage-argv-boundary
+          title: Unit Coverage For The Argv Passthrough Boundary
+          path: phase-05-exec-argv-passthrough/003-unit-coverage-argv-boundary.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 6
       slug: exec-transport-fidelity
       title: 'Exec Transport Fidelity: Signal And TERM Forwarding'
