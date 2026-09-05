@@ -410,3 +410,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: make test.unit does not fully pass (367/374) due to 7 pre-existing, already-documented failures (followup Trit in plan/followups.yaml) unrelated to this task's diff - confirmed present identically on unmodified HEAD. Not a defect introduced by this task.
+    - title: Pre-existing defect (predates this plan, sinc
+      id: edL3
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-argv-passthrough
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Pre-existing defect (predates this plan, since at least ecbf143): src/index.sh''s unrecognized-verb fall-through to docker compose never passes ${CMD} itself, so e.g. ''ai-sandbox <name> logs -f'' produces a dangling ''-f'' with no subcommand, and ''ai-sandbox <name> up'' produces no subcommand at all. Not touched by this task (out of file scope), but directly relevant to task 004''s integration round-trip coverage of the unrecognized-verb leg, which will hit it.'
