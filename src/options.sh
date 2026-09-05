@@ -17,6 +17,51 @@
 #                                          verb is rejected, since "enter"
 #                                          isn't a profile-appropriate verb)
 #   ai-sandbox help | kill-local-ai
+#
+# Argv passthrough boundary (phase-05-exec-argv-passthrough task 002).
+# ai-sandbox's own option scanning is left-to-right and stops for good at the
+# first of these two boundaries, whichever comes first:
+#
+#   1. A forwarding verb resolving as this invocation's command -- user-exec,
+#      root-exec (FORWARDING_VERBS below), or a per-instance verb that is not
+#      a PER_INSTANCE_COMMANDS member and therefore falls through to
+#      `docker compose <word>` in src/index.sh's dispatch chain. See
+#      is_argv_passthrough_command() below.
+#   2. A literal `--`, which is a genuine, universal end-of-ai-sandbox-options
+#      terminator honored in both the Phase 1 prescan and the Phase 3 flag
+#      scan. The `--` itself is consumed by ai-sandbox and does not reach ARGS.
+#
+# Past either boundary every remaining token is opaque: it is copied
+# byte-for-byte into ARGS, is never matched against ai-sandbox's own flag
+# names, and is never promoted to CMD -- even when it is spelled exactly like
+# one of ai-sandbox's own flags or command words (`--help`, `-q`, `-y`,
+# `--json`, `--clean`, `--profile x`, `--mode static`, `stop`, ...). `--` is
+# the caller's escape hatch for the no-verb shapes; a caller using a
+# forwarding verb never needs it.
+#
+# The Phase 1 prescan is bounded: it consumes only its own four flags
+# (`--force`, `--yes`/`-y`, `--quiet`/`-q`, `--help`/`-h`) plus `--`, and
+# stops at the first token that is none of those -- for a per-instance
+# invocation, `<name>`. Those same four flags are therefore also accepted by
+# the Phase 3 post-command scan, so every non-forwarding verb keeps the flag
+# surface it has always had (`<name> delete --force`, `<name> stop -q`,
+# `<name> --help`, ...). Between a sandbox name and its verb they keep working
+# too, via Phase 3's pre-existing command-word promotion
+# (`<name> --force stop`).
+#
+# One narrowing falls out of bounding the prescan, and it is deliberate: those
+# four flags are no longer accepted *inside* the two-word noun grammar, i.e.
+# between `instances`/`profiles` and its sub-verb or name
+# (`ai-sandbox instances --force ls`, `ai-sandbox instances create -y foo`).
+# The prescan now stops at `instances`, and the noun grammar has no promotion
+# step to recover a displaced sub-verb the way the per-instance shape does, so
+# those shapes now fail loudly ("not a recognized command" / "sandbox name
+# '--force' is invalid") instead of silently working. Every other flag already
+# behaved this way there (`ai-sandbox instances --mode static ls` has always
+# failed); the four prescan flags were the only exception. Write them before
+# the noun word (`ai-sandbox --force instances ls`) or after the name
+# (`ai-sandbox instances create foo --force`), both of which still work.
+#
 # Sets globals consumed by index.sh:
 #   SANDBOX_NAME  — empty for global/noun commands; instance name for per-instance commands
 #   SANDBOX_NAME_KIND — resolve_name_kind()'s result ("instance"/"profile"/"unknown")
@@ -187,6 +232,43 @@ function is_forwarding_verb() {
     return 1
 }
 
+# is_argv_passthrough_command <word> <per-instance-commands>
+# True (0) when <word>, resolved as this invocation's per-instance verb, opens
+# the argv passthrough boundary -- i.e. every token after it is opaque
+# passthrough argv for an inner command rather than more of ai-sandbox's own
+# option space.
+#
+# Two disjoint cases, matching the two forwarding shapes src/index.sh's
+# dispatch chain implements:
+#   * <word> is a FORWARDING_VERBS member (user-exec / root-exec), which
+#     forwards ARGS to `docker compose exec`; or
+#   * <word> is not a PER_INSTANCE_COMMANDS member at all, so no dispatch arm
+#     in src/index.sh names it and it lands in the trailing `else` that
+#     forwards to `docker compose <word>`. That fall-through is deliberately
+#     unconditional (no known-subcommand allowlist), so a misspelled verb
+#     (`stpo` for `stop`) now fails inside `docker compose` rather than at the
+#     ai-sandbox boundary -- an accepted, named tradeoff of this grammar (see
+#     plan/phase-05-exec-argv-passthrough/002-restructure-argv-grammar-boundary.md).
+#
+# The PER_INSTANCE_COMMANDS table is passed in rather than read from a
+# file-scope global, matching compute_reserved_names()/check_reserved_name()'s
+# existing convention of taking the command tables as arguments so the tables
+# stay `local -r` inside parse_options().
+function is_argv_passthrough_command() {
+    local word="${1:-}"
+    local per_instance_commands="${2:-}"
+    if is_forwarding_verb "${word}"; then
+        return 0
+    fi
+    local pic
+    for pic in ${per_instance_commands}; do
+        if [ "${word}" = "${pic}" ]; then
+            return 1
+        fi
+    done
+    return 0
+}
+
 function parse_options() {
     SANDBOX_NAME=""
     SANDBOX_NAME_KIND=""
@@ -239,11 +321,28 @@ function parse_options() {
     local -r RESERVED_NAMES="$(compute_reserved_names "${GLOBAL_COMMANDS}" "${PER_INSTANCE_COMMANDS}" "${NOUN_WORDS}" "${EXTRA_RESERVED_WORDS}")"
 
     # --- Phase 1: consume leading flags that apply before the command word ---
-    # We collect remaining positional args here, then process them below.
-    local positional=()
+    # Bounded prescan (phase-05 task 002): this loop consumes ONLY its own four
+    # flags plus the `--` terminator and stops at the very first token that is
+    # none of those -- concretely, the first positional token, which for a
+    # per-instance invocation is `<name>`. It no longer walks the entire argv,
+    # so a token that belongs to a forwarded command (`ai-sandbox <name>
+    # user-exec claude --help`) is never seen here. The same four flags are
+    # accepted again by the Phase 3 post-command scan below, so every
+    # non-forwarding verb keeps the flag surface it has today.
+    #
+    # opts_terminated  -- a literal `--` was consumed in ai-sandbox's own
+    #                     option space. Gates the "looks like a pre-command
+    #                     option" diagnostic in Phase 2 (after `--`, a leading
+    #                     `-` token is an ordinary -- if invalid -- operand,
+    #                     not a mis-placed ai-sandbox flag).
+    # argv_passthrough -- the passthrough boundary is open. Set by `--` here,
+    #                     and by a forwarding verb resolving as CMD in Phase 2
+    #                     (or via Phase 3's promotion). Once true, Phase 3
+    #                     copies every remaining token into ARGS verbatim.
+    local opts_terminated=false
+    local argv_passthrough=false
     while [ $# -gt 0 ]; do
-        local arg="$1"
-        case "${arg}" in
+        case "$1" in
             --force)
                 export AI_SANDBOX_SKIP_PLUGIN_CHECK=1
                 ;;
@@ -257,24 +356,27 @@ function parse_options() {
                 CMD="help"
                 ;;
             --)
-                # Everything after -- is positional
+                # End of ai-sandbox's own options, universally. The remaining
+                # tokens are still operands (Phase 2 resolves `<name>` and the
+                # verb from them, POSIX-style), but Phase 3 never interprets
+                # any of them as an ai-sandbox flag or command word. The `--`
+                # itself is ai-sandbox's and is consumed here.
+                opts_terminated=true
+                argv_passthrough=true
                 shift
-                while [ $# -gt 0 ]; do
-                    positional+=("$1")
-                    shift
-                done
                 break
                 ;;
-            -*)
-                # Unknown leading flags are deferred to post-command parsing
-                positional+=("${arg}")
-                ;;
             *)
-                positional+=("${arg}")
+                # First token that is not one of this prescan's own flags:
+                # the prescan ends here. Everything from this token on is
+                # positional/operand material for Phase 2 and Phase 3.
+                break
                 ;;
         esac
         shift
     done
+    # We collect remaining positional args here, then process them below.
+    local positional=("$@")
 
     # If --help/-h was already set via leading flag, nothing else to do for CMD
     if [ "${CMD}" = "help" ]; then
@@ -321,6 +423,22 @@ function parse_options() {
         CMD="enter"
     else
         local first_arg="${remaining[0]}"
+
+        # Loud failure at the pre-command boundary. The Phase 1 prescan stops
+        # at the first token that is not one of its own four flags, so a
+        # flag-looking token in the first operand slot is a token ai-sandbox
+        # cannot classify: it is neither a pre-command option nor a usable
+        # sandbox name / command word. Say so by name instead of letting
+        # validate_sandbox_name() report the misleading "sandbox name
+        # '--json' is invalid" that this shape produced before -- and instead
+        # of the silent swallowing this phase exists to remove. Suppressed
+        # after an explicit `--`, where a leading-dash token is an ordinary
+        # (still invalid) operand rather than a mis-placed ai-sandbox flag, so
+        # the plain invalid-name error stays the accurate diagnosis there.
+        if [ "${opts_terminated}" != "true" ] && [[ "${first_arg}" == -* ]]; then
+            echo "Error: '${first_arg}' is not one of ai-sandbox's pre-command options (--force, --yes/-y, --quiet/-q, --help/-h, --) — ai-sandbox's own pre-command option scanning ends at the first non-option token, and '${first_arg}' was read there as a sandbox name or command word. Put ai-sandbox's own flags after the command word (e.g. 'ai-sandbox <name> <verb> ${first_arg}')." 1>&2
+            exit 1
+        fi
 
         if [ "${first_arg}" = "ls" ]; then
             # Standalone bare word, not a per-instance verb — "ls" never takes
@@ -440,6 +558,14 @@ function parse_options() {
                 SANDBOX_NAME=""
                 CMD="${first_arg}"
                 remaining=("${remaining[@]:1}")
+                # `ai-sandbox user-exec <cmd> ...` (default instance) opens the
+                # passthrough boundary exactly as the named form does. Only
+                # user-exec/root-exec can reach this branch as forwarding
+                # verbs -- first_arg is a PER_INSTANCE_COMMANDS member here by
+                # construction, so the unrecognized-verb leg cannot apply.
+                if is_argv_passthrough_command "${CMD}" "${PER_INSTANCE_COMMANDS}"; then
+                    argv_passthrough=true
+                fi
             else
                 # Per-instance: first arg is sandbox name
                 SANDBOX_NAME="${first_arg}"
@@ -460,6 +586,13 @@ function parse_options() {
                 if [ "${#remaining[@]}" -gt 0 ] && [[ "${remaining[0]}" != -* ]]; then
                     CMD="${remaining[0]}"
                     remaining=("${remaining[@]:1}")
+                    # This is the verb slot, so this is where the passthrough
+                    # boundary opens for the common `<name> user-exec <cmd>
+                    # ...` / `<name> <unrecognized-verb> ...` shapes: from
+                    # here on Phase 3 must not flag-scan a single token.
+                    if is_argv_passthrough_command "${CMD}" "${PER_INSTANCE_COMMANDS}"; then
+                        argv_passthrough=true
+                    fi
                 else
                     CMD="enter"
                     cmd_defaulted=true
@@ -469,13 +602,68 @@ function parse_options() {
     fi
 
     # --- Phase 3: parse remaining args as command-specific flags ---
-    # Re-merge any flags that were deferred during leading-flag scan (those that
-    # started with - but weren't global flags) with remaining positionals.
+    # Everything Phase 2 did not consume as a name / noun / verb, including
+    # flags that preceded the command word inside the per-instance shape.
     local all_remaining=("${remaining[@]+"${remaining[@]}"}")
+    # Set when `--help`/`-h` is seen in ai-sandbox's own option space; handled
+    # after the loop so the short-circuit is expressed once (see below).
+    local help_requested=false
     local i=0
     while [ "${i}" -lt "${#all_remaining[@]}" ]; do
         local rarg="${all_remaining[${i}]}"
+
+        # --- The passthrough boundary ---
+        # Once the boundary is open -- a forwarding verb resolved this
+        # invocation's command (Phase 2 above, or the promotion arm below), or
+        # a literal `--` terminated ai-sandbox's own option scanning -- every
+        # remaining token is opaque. It is copied byte-for-byte into ARGS and
+        # is never matched against ai-sandbox's own flag names, never consumed
+        # as a flag's value, and never promoted to CMD, however it is spelled.
+        # This check is deliberately the first thing in the loop body so no
+        # `case` arm below can ever see a post-boundary token.
+        if [ "${argv_passthrough}" = "true" ]; then
+            ARGS+=("${rarg}")
+            i=$(( i + 1 ))
+            continue
+        fi
+
         case "${rarg}" in
+            --)
+                # The universal end-of-ai-sandbox-options terminator, honored
+                # here exactly as in the Phase 1 prescan. Consumed by
+                # ai-sandbox (it does not reach ARGS); everything after it is
+                # opaque via the boundary check above -- including a bare word
+                # that would otherwise have been promoted to CMD, since
+                # promotion is part of ai-sandbox's own scanning. (Only
+                # argv_passthrough is set: opts_terminated exists solely for
+                # Phase 2's pre-command diagnostic, which has already run by
+                # the time this loop starts.)
+                argv_passthrough=true
+                ;;
+            --force)
+                # Relocated from the (now bounded) Phase 1 prescan so every
+                # non-forwarding verb keeps this flag in the position it works
+                # in today, e.g. `ai-sandbox <name> delete --force`.
+                export AI_SANDBOX_SKIP_PLUGIN_CHECK=1
+                ;;
+            --yes|-y)
+                AUTO_YES=true
+                ;;
+            --quiet|-q)
+                QUIET=1
+                ;;
+            --help|-h)
+                # ai-sandbox's own help, same as a pre-command `--help`. Stop
+                # scanning immediately: today's Phase 1 prescan returned the
+                # moment it saw --help, so nothing after it was ever
+                # interpreted (`ai-sandbox <name> --help --profile` prints
+                # help rather than erroring on the value-less --profile), and
+                # that must stay true. Unreachable past the boundary, so
+                # `<name> user-exec claude --help` keeps --help for `claude`.
+                CMD="help"
+                help_requested=true
+                break
+                ;;
             --profile)
                 i=$(( i + 1 ))
                 if [ "${i}" -ge "${#all_remaining[@]}" ]; then
@@ -668,6 +856,14 @@ function parse_options() {
                 if [ "${promoted_cmd}" = "true" ]; then
                     CMD="${rarg}"
                     cmd_defaulted=false
+                    # Promotion is the other way a forwarding verb can become
+                    # this invocation's command (`<name> --profile x user-exec
+                    # <cmd> ...`), so the boundary opens here too -- otherwise
+                    # the inner command's own flags would still be flat-scanned
+                    # by the rest of this loop.
+                    if is_argv_passthrough_command "${CMD}" "${PER_INSTANCE_COMMANDS}"; then
+                        argv_passthrough=true
+                    fi
                 else
                     ARGS+=("${rarg}")
                 fi
@@ -675,6 +871,19 @@ function parse_options() {
         esac
         i=$(( i + 1 ))
     done
+
+    # `--help`/`-h` seen in ai-sandbox's own option space resolves to the
+    # global help command, with no instance context -- byte-identical to what
+    # `ai-sandbox --help` has always produced, so `ai-sandbox <name> --help`
+    # keeps printing help rather than resolving/verb-gating <name>. Clearing
+    # SANDBOX_NAME_KIND also makes Phase 3.5's verb-gating a no-op below, which
+    # is what keeps `ai-sandbox <unknown-name> --help` printing help instead of
+    # erroring, as it does today.
+    if [ "${help_requested}" = "true" ]; then
+        SANDBOX_NAME=""
+        SANDBOX_NAME_KIND=""
+        ARGS=()
+    fi
 
     # --- Phase 3.5: verb-gating for the flat per-name dispatch path ---
     # SANDBOX_NAME_KIND is only ever non-empty when SANDBOX_NAME was resolved
