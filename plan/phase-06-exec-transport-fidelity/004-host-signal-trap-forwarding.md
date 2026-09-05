@@ -55,6 +55,49 @@ task 005's job).
 - [user-exec interactive verification](../notes/user-exec-interactive-verification.md) (Q3: the
   original signal-handling defect evidence)
 
+## Status
+
+**succeeded** — 2026-09-05.
+
+Implementation:
+
+- `src/utils.sh` — new host-side transport: `exec_shim_label_state()`,
+  `warn_no_exec_shim()`, `exec_direct()`, `new_exec_pid_file()`,
+  `forward_exec_signal()`, `cleanup_exec_pid_file()`, `launch_exec()`,
+  `supervise_exec()`, `forward_exec()`, plus the `AI_SANDBOX_EXEC_*` constants and
+  the in-container signal helper.
+- `src/index.sh` — the `user-exec`/`root-exec` dispatch arm now calls
+  `forward_exec`, which absorbed task 002's `term_forward_args` call.
+- `test/unit/ai_sandbox_spec.sh` — new `exec signal forwarding (host side)`
+  Describe (18 examples) plus re-expressed and extended dispatch-level assertions.
+- `test/integration/argv_passthrough_spec.sh` — the `claude --help` example's
+  diagnostic assertion, which pinned docker's own "executable file not found"
+  wording that the shim displaces.
+- `docs/architecture.md` — new "Host-side exec signal forwarding" section.
+
+Validation: `make lint` clean. `make test.unit` — 510 examples, 7 failures, all
+7 identical to the pre-existing failures on this task's base commit `514d5cd`
+(`delete`/`stop`/`clean`/`fix-ssh` examples asserting `qecho` output that
+`parse_options`' QUIET default suppresses); zero new failures and zero warnings.
+The exit-status matrix `0, 1, 7, 42, 127, 130, 137, 255` and the five
+out-of-band signal cases (INT/TERM/HUP to the wrapper pid, INT/TERM to its
+process group) were verified end to end under real bash 3.2 with real signals
+against a scripted `docker` stand-in: one delivery each, no orphan, correct
+`130`/`143`/`129`, pid file cleaned up. Real-container/PTY confirmation remains
+task 005's.
+
+Deviations from task 001's design note, both deliberate:
+
+- Requirement bullet 4's proposed SIGINT/TTY gate is **not** implemented; the
+  design note settled that empirically as buying nothing and breaking the
+  supervisor case. All four signals forward unconditionally.
+- On a pre-shim container the traps are not installed at all and the exec runs
+  in the foreground, rather than the note's reference implementation's
+  install-traps-anyway shape. With no pid file to find, those traps would spend
+  ~2s per signal failing to deliver and would swallow the SIGTERM that today
+  aborts the wrapper — turning a clean abort into a hang, the opposite of this
+  task's "degrade gracefully to today's direct-exec behavior" requirement.
+
 ## Metadata
 
 architectural_impact: true
