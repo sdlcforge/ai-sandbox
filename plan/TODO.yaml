@@ -35,7 +35,7 @@ phases:
           slug: unit-coverage-argv-boundary
           title: Unit Coverage For The Argv Passthrough Boundary
           path: phase-05-exec-argv-passthrough/003-unit-coverage-argv-boundary.md
-          done: false
+          done: true
           tier: sonnet-high
           digest: 'Task 002 already added 83 examples covering most of the argv-passthrough boundary''s contract; read existing coverage first, then re-derived Requirements 1 and 4 independently from task 002''s finalized grammar report and found two real gaps: (1) the full required-token-set proof was only run against user-exec - root-exec and the unrecognized-verb fall-through were only spot-checked, so added full parity tests for both; (2) the parameterized 10-verb matrix claimed coverage of both --quiet/-q and --help/-h short forms but only ever invoked the long forms - added 20 dedicated short-form examples plus -h positional tests, and a -q/-y non-consumption test after a forwarding verb. Verified genuinely-new-behavior tests fail against task 002''s parent commit and pass on current code, while back-compat-preservation tests correctly pass on both. 482 examples total, 7 pre-existing failures unchanged (followup Trit). make build/lint clean.'
           git:
