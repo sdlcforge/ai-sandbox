@@ -45,7 +45,22 @@
 # invocation, `<name>`. Those same four flags are therefore also accepted by
 # the Phase 3 post-command scan, so every non-forwarding verb keeps the flag
 # surface it has always had (`<name> delete --force`, `<name> stop -q`,
-# `<name> --help`, ...).
+# `<name> --help`, ...). Between a sandbox name and its verb they keep working
+# too, via Phase 3's pre-existing command-word promotion
+# (`<name> --force stop`).
+#
+# One narrowing falls out of bounding the prescan, and it is deliberate: those
+# four flags are no longer accepted *inside* the two-word noun grammar, i.e.
+# between `instances`/`profiles` and its sub-verb or name
+# (`ai-sandbox instances --force ls`, `ai-sandbox instances create -y foo`).
+# The prescan now stops at `instances`, and the noun grammar has no promotion
+# step to recover a displaced sub-verb the way the per-instance shape does, so
+# those shapes now fail loudly ("not a recognized command" / "sandbox name
+# '--force' is invalid") instead of silently working. Every other flag already
+# behaved this way there (`ai-sandbox instances --mode static ls` has always
+# failed); the four prescan flags were the only exception. Write them before
+# the noun word (`ai-sandbox --force instances ls`) or after the name
+# (`ai-sandbox instances create foo --force`), both of which still work.
 #
 # Sets globals consumed by index.sh:
 #   SANDBOX_NAME  — empty for global/noun commands; instance name for per-instance commands

@@ -2428,6 +2428,364 @@ Describe 'ai-sandbox.sh'
     End
   End
 
+  Describe 'parse_options() — argv passthrough boundary (phase-05 task 002)'
+    # Coverage for the restructured grammar: a real passthrough boundary after
+    # a forwarding verb, a universal `--` terminator, and the bounded Phase 1
+    # prescan (with its four flags relocated into the post-command scan). Same
+    # docker-stubbing convention as the 'parse_options()' Describe block above
+    # -- any queried name resolves as an existing instance so Phase 3.5's
+    # verb-gating allows every verb.
+    stub_name_as_instance() {
+      docker() {
+        if [ "$1" = "ps" ]; then
+          echo "ai-sandbox-stub"
+        fi
+        return 0
+      }
+    }
+
+    Describe 'a forwarding verb owns every token after itself'
+      It 'forwards ai-sandbox flag names after user-exec as separate, unmodified ARGS tokens'
+        stub_name_as_instance
+        When call parse_options mybox user-exec claude --help -q -y --json --clean --profile x --mode static stop
+        The variable CMD should eq user-exec
+        The variable SANDBOX_NAME should eq mybox
+        The variable "ARGS[*]" should eq 'claude --help -q -y --json --clean --profile x --mode static stop'
+        # Each token stayed a separate argv element (not re-joined or merged
+        # with a neighbouring flag value).
+        The variable "ARGS[0]" should eq 'claude'
+        The variable "ARGS[1]" should eq '--help'
+        The variable "ARGS[6]" should eq '--profile'
+        The variable "ARGS[7]" should eq 'x'
+        The variable "ARGS[10]" should eq 'stop'
+        # ...and none of them was interpreted as ai-sandbox's own.
+        The variable CMD should not eq help
+        The variable STATUS_JSON should eq false
+        The variable CLEAN_SLATE should eq false
+        The variable AUTO_YES should eq false
+        The variable MODE_OVERRIDE should eq ''
+        The value "${#PROFILES[@]}" should eq 0
+      End
+
+      It 'forwards the same tokens after root-exec'
+        stub_name_as_instance
+        When call parse_options mybox root-exec claude --help --json --profile x
+        The variable CMD should eq root-exec
+        The variable "ARGS[*]" should eq 'claude --help --json --profile x'
+        The variable STATUS_JSON should eq false
+        The value "${#PROFILES[@]}" should eq 0
+      End
+
+      It 'forwards the same tokens through the unrecognized-verb docker compose fall-through'
+        stub_name_as_instance
+        When call parse_options mybox logs -f --json --clean
+        The variable CMD should eq logs
+        The variable "ARGS[*]" should eq '-f --json --clean'
+        The variable STATUS_JSON should eq false
+        The variable CLEAN_SLATE should eq false
+      End
+
+      It 'preserves a payload token containing spaces byte-for-byte'
+        stub_name_as_instance
+        When call parse_options mybox user-exec bash -c 'echo hi there'
+        The variable "ARGS[2]" should eq 'echo hi there'
+        The value "${#ARGS[@]}" should eq 3
+      End
+
+      It 'leaves ARGS empty for a forwarding verb with no trailing tokens'
+        stub_name_as_instance
+        When call parse_options mybox user-exec
+        The variable CMD should eq user-exec
+        The value "${#ARGS[@]}" should eq 0
+      End
+
+      It 'opens the boundary for the name-less forwarding form too (default instance)'
+        When call parse_options user-exec claude --help
+        The variable CMD should eq user-exec
+        The variable SANDBOX_NAME should eq ''
+        The variable "ARGS[*]" should eq 'claude --help'
+      End
+
+      It 'opens the boundary when the forwarding verb is promoted from after a leading flag pair'
+        stub_name_as_instance
+        When call parse_options mybox --profile x user-exec claude --json
+        The variable CMD should eq user-exec
+        The variable "PROFILES[*]" should eq x
+        The variable "ARGS[*]" should eq 'claude --json'
+        The variable STATUS_JSON should eq false
+      End
+
+      It 'no longer lets --help after a forwarding verb hijack ai-sandbox help'
+        stub_name_as_instance
+        When call parse_options mybox user-exec claude --help
+        The variable CMD should eq user-exec
+        The variable SANDBOX_NAME should eq mybox
+        The variable "ARGS[*]" should eq 'claude --help'
+      End
+
+      It 'does not consume --force after a forwarding verb (it belongs to the inner command)'
+        stub_name_as_instance
+        AI_SANDBOX_SKIP_PLUGIN_CHECK=
+        When call parse_options mybox user-exec myprog --force
+        The variable AI_SANDBOX_SKIP_PLUGIN_CHECK should eq ''
+        The variable "ARGS[*]" should eq 'myprog --force'
+      End
+
+      It 'treats a literal -- after a forwarding verb as opaque payload, not as ai-sandbox''s terminator'
+        stub_name_as_instance
+        When call parse_options mybox user-exec myprog -- --flag
+        The variable "ARGS[*]" should eq 'myprog -- --flag'
+        The variable "ARGS[1]" should eq '--'
+      End
+    End
+
+    Describe 'the -- end-of-ai-sandbox-options terminator'
+      It 'terminates the Phase 1 prescan and the Phase 3 scan alike when it precedes the name'
+        stub_name_as_instance
+        When call parse_options -- mybox stop --profile x
+        The variable SANDBOX_NAME should eq mybox
+        The variable CMD should eq stop
+        The value "${#PROFILES[@]}" should eq 0
+        The variable "ARGS[*]" should eq '--profile x'
+      End
+
+      It 'terminates the Phase 3 scan when it follows an explicit verb'
+        stub_name_as_instance
+        When call parse_options mybox stop -- --profile x --clean
+        The variable CMD should eq stop
+        The value "${#PROFILES[@]}" should eq 0
+        The variable CLEAN_SLATE should eq false
+        The variable "ARGS[*]" should eq '--profile x --clean'
+      End
+
+      It 'is consumed by ai-sandbox and never reaches ARGS itself'
+        stub_name_as_instance
+        When call parse_options mybox stop -- --clean
+        The variable "ARGS[0]" should eq '--clean'
+        The value "${#ARGS[@]}" should eq 1
+      End
+
+      It 'leaves the defaulted command intact while making the rest opaque (cmd_defaulted promotion)'
+        stub_name_as_instance
+        When call parse_options mybox -- --clean
+        The variable SANDBOX_NAME should eq mybox
+        The variable CMD should eq enter
+        The variable CLEAN_SLATE should eq false
+        The variable "ARGS[*]" should eq '--clean'
+      End
+
+      It 'blocks command-word promotion, since promotion is part of ai-sandbox''s own scanning'
+        stub_name_as_instance
+        When call parse_options mybox -- start
+        The variable CMD should eq enter
+        The variable "ARGS[*]" should eq 'start'
+      End
+
+      It 'blocks promotion of a verb that follows already-parsed leading flags'
+        stub_name_as_instance
+        When call parse_options mybox --profile x -- start --clean
+        The variable CMD should eq enter
+        The variable "PROFILES[*]" should eq x
+        The variable CLEAN_SLATE should eq false
+        The variable "ARGS[*]" should eq 'start --clean'
+      End
+
+      It 'does not consume a second -- (only the first is ai-sandbox''s)'
+        stub_name_as_instance
+        When call parse_options mybox -- -- --clean
+        The variable "ARGS[*]" should eq '-- --clean'
+      End
+
+      It 'stops the Phase 1 prescan from consuming its own flags after it'
+        stub_name_as_instance
+        AI_SANDBOX_SKIP_PLUGIN_CHECK=
+        When call parse_options mybox stop -- --force -q -y
+        The variable AI_SANDBOX_SKIP_PLUGIN_CHECK should eq ''
+        The variable AUTO_YES should eq false
+        The variable "ARGS[*]" should eq '--force -q -y'
+      End
+    End
+
+    Describe 'the four relocated flags still reach every non-forwarding verb'
+      # --force / --yes|-y / --quiet|-q / --help|-h were handled ONLY in the
+      # (now bounded) Phase 1 prescan before this task, so they are the phase's
+      # largest back-compat regression risk: every non-forwarding verb must
+      # keep them in every position they work in today.
+      Parameters
+        start
+        enter
+        attach
+        fix-ssh
+        build
+        detail
+        stop
+        delete
+        clean
+        up
+      End
+
+      It "accepts --force after the non-forwarding verb $1"
+        stub_name_as_instance
+        AI_SANDBOX_SKIP_PLUGIN_CHECK=
+        When call parse_options mybox "$1" --force
+        The variable CMD should eq "$1"
+        The variable AI_SANDBOX_SKIP_PLUGIN_CHECK should eq 1
+      End
+
+      It "accepts --yes and -y after the non-forwarding verb $1"
+        stub_name_as_instance
+        When call parse_options mybox "$1" --yes
+        The variable CMD should eq "$1"
+        The variable AUTO_YES should eq true
+      End
+
+      It "accepts -y after the non-forwarding verb $1"
+        stub_name_as_instance
+        When call parse_options mybox "$1" -y
+        The variable CMD should eq "$1"
+        The variable AUTO_YES should eq true
+      End
+
+      It "accepts --quiet and -q after the non-forwarding verb $1"
+        stub_name_as_instance
+        QUIET=
+        When call parse_options mybox "$1" --quiet
+        The variable CMD should eq "$1"
+        The variable QUIET should eq 1
+      End
+
+      It "accepts -h and --help after the non-forwarding verb $1"
+        stub_name_as_instance
+        When call parse_options mybox "$1" --help
+        The variable CMD should eq help
+        The variable SANDBOX_NAME should eq ''
+      End
+    End
+
+    Describe 'the four relocated flags in their other surviving positions'
+      It 'still honors --force before the name (Phase 1 prescan)'
+        stub_name_as_instance
+        AI_SANDBOX_SKIP_PLUGIN_CHECK=
+        When call parse_options --force mybox stop
+        The variable SANDBOX_NAME should eq mybox
+        The variable CMD should eq stop
+        The variable AI_SANDBOX_SKIP_PLUGIN_CHECK should eq 1
+      End
+
+      It 'still honors -y and -q before the name (Phase 1 prescan)'
+        stub_name_as_instance
+        QUIET=
+        When call parse_options -y -q mybox delete
+        The variable CMD should eq delete
+        The variable AUTO_YES should eq true
+        The variable QUIET should eq 1
+      End
+
+      It 'still honors --help before the name'
+        When call parse_options --help
+        The variable CMD should eq help
+        The variable SANDBOX_NAME should eq ''
+      End
+
+      It 'still honors -q between the name and the verb, promoting the verb as before'
+        stub_name_as_instance
+        QUIET=
+        When call parse_options mybox -q -y --force stop
+        The variable CMD should eq stop
+        The variable QUIET should eq 1
+        The variable AUTO_YES should eq true
+      End
+
+      It 'still honors "<name> --help" as ai-sandbox help, exactly as before'
+        stub_name_as_instance
+        When call parse_options mybox --help
+        The variable CMD should eq help
+        The variable SANDBOX_NAME should eq ''
+      End
+
+      It 'stops scanning at --help so a value-less flag after it is never evaluated (matches the old prescan short-circuit)'
+        stub_name_as_instance
+        When call parse_options mybox --help --profile
+        The variable CMD should eq help
+      End
+
+      It '-q actually takes effect where the QUIET default would otherwise be 0 (CMD=detail)'
+        stub_name_as_instance
+        QUIET=
+        When call parse_options mybox detail -q
+        The variable CMD should eq detail
+        The variable QUIET should eq 1
+      End
+
+      It 'leaves QUIET at the detail default of 0 without -q (contrast case)'
+        stub_name_as_instance
+        QUIET=
+        When call parse_options mybox detail
+        The variable CMD should eq detail
+        The variable QUIET should eq 0
+      End
+    End
+
+    Describe 'the bounded Phase 1 prescan'
+      It 'does not scan past the first positional token for its own flags'
+        stub_name_as_instance
+        AI_SANDBOX_SKIP_PLUGIN_CHECK=
+        When call parse_options mybox user-exec --force --help -q -y
+        The variable CMD should eq user-exec
+        The variable AI_SANDBOX_SKIP_PLUGIN_CHECK should eq ''
+        The variable AUTO_YES should eq false
+        The variable "ARGS[*]" should eq '--force --help -q -y'
+      End
+
+      It 'fails loudly, naming the pre-command option boundary, when an unrecognized flag sits in the first operand slot'
+        When run parse_options --json mybox detail
+        The status should be failure
+        The stderr should include "pre-command option"
+        The stderr should include "--json"
+      End
+
+      It 'names the same boundary for a value-taking flag placed before the name'
+        When run parse_options --profile x mybox start
+        The status should be failure
+        The stderr should include "pre-command option"
+        The stderr should include "--profile"
+      End
+
+      It 'reports a plain invalid-name error (not the boundary error) for a leading-dash operand after --'
+        When run parse_options -- --json mybox
+        The status should be failure
+        The stderr should include 'invalid'
+        The stderr should not include 'pre-command option'
+      End
+
+      It 'still accepts a prescan flag written before the noun word'
+        AI_SANDBOX_SKIP_PLUGIN_CHECK=
+        When call parse_options --force instances ls
+        The variable CMD should eq instances-ls
+        The variable AI_SANDBOX_SKIP_PLUGIN_CHECK should eq 1
+      End
+
+      It 'still accepts a prescan flag written after the created name'
+        AI_SANDBOX_SKIP_PLUGIN_CHECK=
+        When call parse_options instances create mybox --force
+        The variable CMD should eq create
+        The variable SANDBOX_NAME should eq mybox
+        The variable AI_SANDBOX_SKIP_PLUGIN_CHECK should eq 1
+      End
+
+      It 'no longer accepts a prescan flag interleaved into the noun grammar, and says so loudly (deliberate narrowing; see src/options.sh header)'
+        # The bounded prescan stops at `instances`, and the noun grammar has
+        # no command-word promotion to recover a displaced sub-verb the way
+        # the per-instance shape does. Every other flag already behaved this
+        # way here; these four were the only exception. Loud failure, not
+        # silent swallowing, is the phase's stated preference.
+        When run parse_options instances --force ls
+        The status should be failure
+        The stderr should include 'not a recognized command'
+      End
+    End
+  End
+
   Describe 'parse_options() — instances noun'
     # "instances ls" -> CMD=instances-ls (with empty SANDBOX_NAME) is already
     # covered by the 'routes "instances ls" to CMD=instances-ls...' It block
