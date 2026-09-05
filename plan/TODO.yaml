@@ -188,6 +188,16 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 2
+          slug: credential-compose-wiring
+          title: Credential Compose Wiring
+          path: phase-08-mirror-mode-credentials/002-credential-compose-wiring.md
+          done: false
+          tier: opus-med
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 9
       slug: config-overlay-ownership
       title: Copy-On-Write Overlay Ownership
