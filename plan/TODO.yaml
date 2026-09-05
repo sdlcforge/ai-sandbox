@@ -198,6 +198,16 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 3
+          slug: credential-lifecycle-and-teardown
+          title: Credential Lifecycle And Teardown
+          path: phase-08-mirror-mode-credentials/003-credential-lifecycle-and-teardown.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 9
       slug: config-overlay-ownership
       title: Copy-On-Write Overlay Ownership
