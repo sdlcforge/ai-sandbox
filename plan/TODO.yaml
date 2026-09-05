@@ -155,6 +155,7 @@ phases:
           path: phase-07-profile-declared-mounts/001-specify-mounts-field.md
           done: false
           tier: opus-high
+          digest: 'Specified the profile mounts: field end to end in docs/ai-sandbox-profiles-spec.md - entry shape {src, dst?, read_only?, optional?}, bounded ~/${HOME}-only expansion, hard-error-on-missing-src with an optional: opt-in, no local:/hash participation, JSON-blob to AI_SANDBOX_MOUNTS transport, ai.sandbox.mounts label, and a destination-keyed precedence rule across all four mount sources (volume-maps > profile mounts > dot-dir > file:// marketplace). Four live Docker/Compose checks grounded the design and corrected a load-bearing premise the plan carried: a same-destination collision does not fail at container create through Compose - it silently drops a mount, last-wins, which in the volume-maps-vs-marketplace case is a silent read-write to read-only downgrade. Three small implementation additions beyond the enumerated decisions (an optional: flag, a reserved-destination denylist, single-quoted YAML emission) flagged for manager approval.'
           git:
             branch: plan/flow-claude-ai-sandbox-07-001
             commit:
