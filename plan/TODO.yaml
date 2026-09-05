@@ -90,6 +90,16 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 4
+          slug: host-signal-trap-forwarding
+          title: Trap And Forward Signals In The Host Exec Path
+          path: phase-06-exec-transport-fidelity/004-host-signal-trap-forwarding.md
+          done: false
+          tier: opus-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 7
       slug: profile-declared-mounts
       title: Profile-Declared Mounts
