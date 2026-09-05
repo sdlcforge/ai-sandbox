@@ -258,3 +258,75 @@ and the trailing `exit 0` — is unchanged.
   grant `metacopy=on` was verified against. Unchanged.
 - `docs/architecture.md`, `### ~/.config is copy-on-write by default` (line ~579) — the mechanics
   this change makes stale. Task 004 updates it; read it for context, do not edit it here.
+
+## Status
+
+Implementation outcome: **succeeded** (2026-09-05).
+
+- Replaced the single `mount -t overlay` call in `docker/rootfs/etc/cont-init.d/02-overlay-config`
+  with the three-arm ladder specified in `## Procedure`: metacopy mount → ownership pass; fallback
+  plain mount (first attempt's stderr suppressed, retry's left visible) → warn, deliberately no
+  chown; both fail → unchanged warn-and-continue/`exit 0`. Applied verbatim against the reference
+  shape; no deviation.
+- The change is confined to lines 34–80 of the one in-scope file — no other file touched, no
+  `make build` triggered by source changes (`bin/ai-sandbox.sh` is gitignored and was only built
+  transiently, host-side, to drive live-container validation below; it never entered the diff).
+
+Validation summary:
+- `make lint`: passed (shellcheck clean, including this file under its `# shellcheck shell=bash`
+  directive).
+- `git diff --stat`: exactly one file changed (`docker/rootfs/etc/cont-init.d/02-overlay-config`,
+  44 insertions / 5 deletions); `bin/ai-sandbox.sh` did not regenerate into the diff.
+- Grep checks: `chown -Rh` appears exactly once; `metacopy=on` appears in exactly one `mount -o`
+  invocation (the first attempt only — confirmed by isolating lines containing `lowerdir=` and
+  checking which do/don't carry `metacopy=on`); no numeric uid/gid literal appears anywhere; the
+  non-metacopy fallback arm has no code path reaching `chown` (verified both by reading the branch
+  and, live, by observing zero copy-up on that arm below).
+- **Live container verification**, against a real built `ai-sandbox` image (Docker Desktop,
+  `linuxkit` guest kernel) using a dedicated, isolated scratch `$HOME` (not the shared
+  `test/integration/support/stage-home.sh` fixture, to avoid colliding with phase 7/8's
+  concurrently-running worktrees) with real `~/.config` fixture content (a `0600` probe file, a
+  subdirectory, and a symlink) and per-run-unique named instances created/deleted via
+  `instances create` / `<name> delete`, all artifacts (containers, networks, volumes, and the one
+  freshly-built image tag) removed afterward:
+  - `findmnt -no OPTIONS --target "$HOME/.config"` inside the container included `metacopy=on`
+    (with `redirect_dir=on` alongside it, as expected).
+  - The `0600` probe file stat'ed as the host uid/gid (`uid=502 gid=20`, not `uid=0`) from a
+    `user-exec` session and its content read back correctly.
+  - The upper stayed free of file data: `du -sk .../config-overlay/upper` → `0`, and
+    `find ... -printf '%b\n' | awk '$1>0' | wc -l` → `0`.
+  - Read-through survives: an in-place host edit (`printf ... > file`, not write-temp-then-`mv`)
+    to the probe file was visible via `cat` from inside the container immediately after the edit.
+  - Write isolation survives: a marker written under `~/.config` from inside the container never
+    appeared on the host side.
+  - The symlink was chowned as itself (`-h`, not dereferenced): `uid=502` on the link, not `uid=0`
+    from following it into a still-root-owned target (target happened to also be owned by the
+    chown pass here, but the link's own ownership was independently confirmed non-dereferenced).
+  - The boot was not halted: the container reached and stayed in a running state on every
+    instance created, including with the fallback arm forced.
+  - `df -i` on the overlay's tmpfs showed ample free inodes (millions free against ~7,000 entries
+    copied up).
+- **Fallback arm exercised**: temporarily added a bogus extra mount option to the first attempt
+  only, rebuilt, and recreated a fresh instance. Confirmed: the overlay still mounted (plain,
+  without `metacopy=on`); the distinct fallback warning was printed; the probe file's ownership
+  stayed unfixed (`uid=0 gid=0`, i.e. no chown ran); the upper stayed at `0` KB (no copy-up at
+  all, metadata or otherwise); the boot was not halted. Reverted the simulation, confirmed
+  `git diff --stat` returned to the exact pre-simulation 44/5 line counts, and re-verified the
+  normal (`metacopy=on`) path on another fresh instance afterward.
+- `make test.integration`: ran the full suite (166 examples). 16 failures / 14 warnings, all in
+  areas this task doc's scope excludes and this diff never touches — Docker-socket-proxy CLI
+  invocation (`docker_proxy_spec.sh`, `docker_proxy_dropped_profile_spec.sh`,
+  `docker_proxy_start_drift_spec.sh`), firewall/network egress reachability
+  (`container_spec.sh`'s Firewall rules block, `network_allow_spec.sh`), SSH agent forwarding to
+  `github.com`, and Keychain-sourced credential injection (`clean_container_spec.sh`) — each
+  consistent with this sandboxed host lacking real Docker-socket-proxy plumbing, real outbound
+  network/firewall control, real SSH agent access, or real Claude Code Keychain credentials,
+  independent of this change. The **two checks the task doc names as most at risk both passed in
+  full**: `container_spec.sh`'s `sandbox-volumes` `Describe` (including `reports clean status on
+  an untouched overlay` — separately reconfirmed live, immediately post-boot with real non-empty
+  `~/.config` content and zero prior probes, that the metadata-only copy-up does **not** register
+  as drift) and `container_boot_spec.sh` (both examples passed; a fresh default boot reaches and
+  stays in a running state).
+
+Affected source files:
+- `docker/rootfs/etc/cont-init.d/02-overlay-config`
