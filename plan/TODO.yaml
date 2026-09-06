@@ -360,9 +360,11 @@ phases:
           slug: update-architecture-docs
           title: Update Architecture Docs
           path: phase-10-doc-updates/001-update-architecture-docs.md
-          done: false
+          done: true
           tier: sonnet-high
+          digest: 'Final holistic reconciliation pass across phases 5-9''s documentation, verified directly against merged source (src/options.sh, src/utils.sh, bin/profile-installer.js, src/index.sh, docker/rootfs/etc/cont-init.d/02-overlay-config) rather than trusting prior task reports. No docs/architecture.md edit was needed - each phase''s own incremental doc task had already updated it accurately and completely. Only in-scope fix: added language tags to 4 pre-existing (pre-plan) code fences missing them, per this task''s own Validation criterion. This is the final task in the entire ai-sandbox side of the federated flow-claude-ai-sandbox plan (phases 5-10 complete).'
           git:
-            branch: null
-            commit: []
+            branch: plan/flow-claude-ai-sandbox-10-001
+            commit:
+                - "8186273"
             merge: null
