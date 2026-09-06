@@ -688,16 +688,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Design judgment call worth a ruling: when a destination-keyed merge across composed profiles has a losing duplicate, and the winning (leftmost) entry is later dropped as an optional:true missing-src, the dst is simply absent from output rather than re-opened to the next profile''s competing declaration. Not explicitly addressed by task 001''s spec merge-rule table; documented in this task''s Status section. Worth a one-line ruling in a future spec revision or task 003 if the manager wants the alternative (re-opening to the next profile''s declaration).'
-    - title: 7 pre-existing make test.unit failures (unrel
-      id: l9mO
-      date: "2026-09-06"
-      tags:
-        - type:ambiguity
-        - plan/phase:mirror-mode-credentials
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: 7 pre-existing make test.unit failures (unrelated to this task, root-caused this time to src/utils.sh's unconditional export QUIET=1 defeating parse_options' Phase-5 qecho-message default) confirmed identical on the untouched task-start commit. Same class as followup Trit; recommend a small dedicated follow-up task to fix the 7 stale assertions (or the underlying QUIET default) once, since this keeps re-surfacing across tasks.
     - title: 'Task 002 input note: this task''s module expor'
       id: hpj2
       date: "2026-09-06"
