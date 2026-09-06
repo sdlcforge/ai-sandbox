@@ -238,7 +238,7 @@ phases:
           slug: credential-compose-wiring
           title: Credential Compose Wiring
           path: phase-08-mirror-mode-credentials/002-credential-compose-wiring.md
-          done: false
+          done: true
           tier: opus-med
           digest: 'Wired task 001''s staged credential into mirror mode as docker/docker-compose.claude-credentials.yaml, a nested single-file bind stacked on mirror-claude.yaml, leaving the clean-slate arm byte-identical. Implemented both constraints task 001 handed forward: ensure_claude_credentials_mount_point() pre-creates the host mount point empty at 0600 (never touching an existing file), and both binds are deliberately read-write (parent dir needed for refresh staging, file needed for the rename-EBUSY-fallback in-place rewrite). Verified end-to-end against a real container under a staged HOME: exactly one path differs in docker compose config, bind lands rw at the machine-default credential path, in-container rewrite lands in the per-instance artifact not the host''s ~/.claude, no token in docker inspect or /proc/1/environ, and after teardown the host holds the pre-created 0600 mount point rather than a Docker-created 0644 stray. 18 new unit examples all pass; make lint/build clean.'
           git:
