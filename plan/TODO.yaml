@@ -192,7 +192,7 @@ phases:
           done: false
           tier: sonnet-med
           git:
-            branch: null
+            branch: plan/flow-claude-ai-sandbox-07-004
             commit: []
             merge: null
         - number: 5
