@@ -217,7 +217,8 @@ phases:
           tier: sonnet-med
           git:
             branch: plan/flow-claude-ai-sandbox-07-006
-            commit: []
+            commit:
+                - 868d6eb
             merge: null
     - number: 8
       slug: mirror-mode-credentials
