@@ -780,3 +780,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 7 pre-existing make test.unit failures (unrelated to this task, root-caused this time to src/utils.sh's unconditional export QUIET=1 defeating parse_options' Phase-5 qecho-message default) confirmed identical on the untouched task-start commit. Same class as followup Trit; recommend a small dedicated follow-up task to fix the 7 stale assertions (or the underlying QUIET default) once, since this keeps re-surfacing across tasks.
+    - title: 'Task 002 input note: this task''s module expor'
+      id: hpj2
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:mirror-mode-credentials
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Task 002 input note: this task''s module exports only AI_SANDBOX_CLAUDE_CREDENTIALS_FILE. Task 002 still owns two remaining transport-A2 constraints not implemented here: pre-creating the mount point in the mirrored ~/.claude (else Docker leaves a stray 0644 file on the host) and keeping the mirrored ~/.claude writable (never :ro).'
