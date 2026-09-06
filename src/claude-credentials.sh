@@ -160,7 +160,8 @@ function claude_credentials_mount_point_path() {
 # host file is user state and must never be removed on ai-sandbox's authority.
 # Teardown is expected to remove the marker along with what it names.
 #
-# Two rules for whoever implements teardown:
+# Two rules the teardown path below is built on (see
+# remove_claude_credentials_mount_point()'s gates (c) and (d)):
 #
 #  * Remove the mountpoint only if it is still EMPTY (`[ ! -s ... ]`). Between
 #    creation and teardown the user may have run `claude` on the host, which
@@ -168,10 +169,9 @@ function claude_credentials_mount_point_path() {
 #    ai-sandbox created the file, not that its current content is disposable.
 #  * Concurrent instances share this one host path. The first instance to
 #    start creates it and gets the marker; later instances find it present and
-#    write no marker. So the marker-holder may tear down while another
-#    instance is still live, which merely re-exposes the stray-file case for
-#    that instance rather than corrupting anything -- but it is a real
-#    cross-instance race and belongs to the teardown design, not here.
+#    write no marker. So the marker-holder could otherwise tear down while
+#    another instance is still live; teardown therefore checks Docker's own
+#    running-container list before unlinking.
 function claude_credentials_mount_point_marker_path() {
     printf '%s\n' "${XDG_CACHE_HOME:-$HOME/.cache}/ai-sandbox/${SANDBOX_NAME}/claude-credentials-mountpoint.created"
 }
@@ -394,6 +394,321 @@ function ensure_claude_credentials_mount_point() {
     fi
 
     qecho "Pre-created the Claude credential mount point at ${mount_point} (empty, mode 0600)."
+    return 0
+}
+
+# claude_credentials_cmd_starts_container: return 0 when $1 is one of the CMD
+# values that can actually bring a container up, and so is a command for which
+# the credential dimension has any effect at all.
+#
+# Same five verbs as src/index.sh's two credential guards (start/enter/create/
+# up/fix-ssh), for the same reasons -- fix-ssh included because fix_ssh()
+# (src/utils.sh) re-runs `up -d --force-recreate` against COMPOSE_FILES as
+# assembled. Kept as a function here (rather than a third inline copy of the
+# case list) because resolve_claude_credentials_dimension() below needs the
+# same test from a different phase of src/index.sh.
+function claude_credentials_cmd_starts_container() {
+    case "${1:-}" in
+        start|enter|create|up|fix-ssh) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# resolve_claude_credentials_dimension: settle whether THIS invocation carries
+# a mirror-mode Claude credential, leaving the answer in CLAUDE_CREDENTIALS
+# ("true"/"false"). $1 -- the CMD value.
+#
+# --- Why this is a persisted config-input dimension at all -----------------
+#
+# A container started with the credential fragment has a different mount set
+# from one started without it, so the two are not interchangeable and
+# running_config_matches() (src/utils.sh) has to be able to tell them apart --
+# via the ai.sandbox.claude-credentials label. But the input that produces the
+# credential (AI_SANDBOX_CLAUDE_TOKEN_FILE) is a one-shot: a later
+# `ai-sandbox <name> enter` with no environment at all would otherwise compare
+# unequal against the running container's label and prompt a spurious
+# recreate. So the dimension joins the ai.sandbox.config record as an additive
+# eleventh boolean field, exactly as allow_egress/static_playground/add_host
+# did before it, and restore_saved_config() rehydrates it into
+# CLAUDE_CREDENTIALS on every per-instance command except `create`. A flagless
+# invocation then re-emits the same fragment against the still-present
+# per-instance artifact, and nothing is recreated.
+#
+# A BOOLEAN, never the token, and never a hash or fingerprint of it: the
+# ai.sandbox.config label is base64 but not secret, and `detail`/`status`
+# renders the decoded record straight back to the user (src/status.sh).
+#
+# --- The three inputs, in precedence order --------------------------------
+#
+#  1. Clean-slate mode has its own, disjoint credential path -- the dimension
+#     is never active there.
+#  2. A token supplied to THIS run wins outright. Intake runs a few phases
+#     later and either stages the artifact or hard-exits, so "a token was
+#     supplied" is a safe stand-in for "an artifact will exist" here, where
+#     the config record is assembled before intake has run.
+#  3. Otherwise the restored value, but only if the per-instance artifact is
+#     still there. A cleared cache, a hand-deleted file, or a machine that
+#     never had it must NOT re-emit the fragment: Docker creates a DIRECTORY
+#     at a bind source that does not exist, which would mount a directory over
+#     the container's credential path and fail confusingly much further
+#     downstream. The surviving artifact path is remembered for
+#     adopt_restored_claude_credentials() below, and the
+#     restored-but-artifact-gone case is remembered too, so that path can say
+#     so once, on stderr, at the point a container is actually about to start.
+#
+# Silent by construction: this runs on every invocation, including ones that
+# start no container.
+function resolve_claude_credentials_dimension() {
+    local cmd="${1:-}" restored="${CLAUDE_CREDENTIALS:-false}" artifact
+
+    CLAUDE_CREDENTIALS=false
+    CLAUDE_CREDENTIALS_RESTORED_FILE=''
+    CLAUDE_CREDENTIALS_ARTIFACT_MISSING=false
+
+    if [ "${CLEAN_SLATE:-false}" = "true" ]; then
+        return 0
+    fi
+    if ! claude_credentials_cmd_starts_container "${cmd}"; then
+        return 0
+    fi
+
+    if [ -n "${AI_SANDBOX_CLAUDE_TOKEN_FILE:-}" ]; then
+        CLAUDE_CREDENTIALS=true
+        return 0
+    fi
+
+    if [ "${restored}" != "true" ]; then
+        return 0
+    fi
+
+    artifact="$(claude_credentials_artifact_path)"
+    if [ -f "${artifact}" ] && [ -s "${artifact}" ]; then
+        CLAUDE_CREDENTIALS=true
+        CLAUDE_CREDENTIALS_RESTORED_FILE="${artifact}"
+    else
+        CLAUDE_CREDENTIALS_ARTIFACT_MISSING=true
+    fi
+    return 0
+}
+
+# adopt_restored_claude_credentials: re-point AI_SANDBOX_CLAUDE_CREDENTIALS_FILE
+# at this instance's surviving artifact when the credential dimension was
+# restored from the ai.sandbox.config label rather than supplied fresh.
+#
+# Runs immediately after ensure_mirror_mode_credentials() -- never before it,
+# since that function deliberately unsets AI_SANDBOX_CLAUDE_CREDENTIALS_FILE on
+# entry -- and does nothing when this run staged its own artifact, so a
+# supplied token always wins over the restored value.
+#
+# The one case that talks: the dimension was restored but the artifact is gone.
+# The container is about to start unauthenticated, which the user cannot
+# otherwise discover until `claude` says "Not logged in" inside it, so this is
+# said on stderr rather than through qecho (src/utils.sh exports QUIET=1
+# unconditionally, so a qecho notice would be invisible in exactly the case it
+# exists for). Said once, here -- the only place a container is actually about
+# to start -- rather than from resolve_claude_credentials_dimension() above,
+# which also runs for `detail`, `stop`, `delete` and every other command with
+# no container to authenticate.
+function adopt_restored_claude_credentials() {
+    if [ -n "${AI_SANDBOX_CLAUDE_CREDENTIALS_FILE:-}" ]; then
+        return 0
+    fi
+
+    if [ "${CLAUDE_CREDENTIALS_ARTIFACT_MISSING:-false}" = "true" ]; then
+        echo "warn: instance '${SANDBOX_NAME}' was created with an ai-sandbox-supplied Claude credential, but its per-instance credential file ('$(claude_credentials_artifact_path)') is missing, so no credential is mounted and the container will start UNAUTHENTICATED. Set AI_SANDBOX_CLAUDE_TOKEN_FILE to stage a fresh one." 1>&2
+        return 0
+    fi
+
+    if [ -z "${CLAUDE_CREDENTIALS_RESTORED_FILE:-}" ]; then
+        return 0
+    fi
+
+    AI_SANDBOX_CLAUDE_CREDENTIALS_FILE="${CLAUDE_CREDENTIALS_RESTORED_FILE}"
+    export AI_SANDBOX_CLAUDE_CREDENTIALS_FILE
+    qecho "Reusing this instance's existing Claude credential artifact at ${AI_SANDBOX_CLAUDE_CREDENTIALS_FILE}."
+    return 0
+}
+
+# ---------------------------------------------------------------------------
+# Teardown (delete / clean)
+#
+# Three host-side artifacts can exist, and they are NOT equally disposable:
+#
+#  1. <per-instance cache dir>/claude-credentials.json  -- the artifact.
+#  2. <per-instance cache dir>/claude-credentials-mountpoint.created -- the
+#     marker.
+#  3. ${HOME}/.claude/.credentials.json -- the bind mount point, which is the
+#     MACHINE-DEFAULT credential path and is SHARED by every instance.
+#
+# 1 and 2 are per-instance and ai-sandbox-owned by construction: both are
+# derived from SANDBOX_NAME alone, inside a directory ai-sandbox created, so
+# both go unconditionally with the instance.
+#
+# 3 is a different kind of thing entirely and gets four independent gates:
+#
+#  a. The marker must exist AND name it. The marker is written if and only if
+#     this instance created the mount point (ensure_claude_credentials_mount_
+#     point() above writes none when the file was already there), so its
+#     absence means ai-sandbox never had the authority to remove that file.
+#     The path is READ FROM THE MARKER rather than re-derived from ${HOME}: a
+#     teardown running under a different HOME than the run that created the
+#     file would otherwise target the wrong path.
+#  b. It must still be a regular file, not a symlink or a directory.
+#  c. It must still be EMPTY. This gate is independent of the marker and just
+#     as load-bearing: the marker attests that ai-sandbox CREATED the file,
+#     not that its current content is disposable. Between creation and
+#     teardown the user may have run `claude` on the host, which writes a real
+#     credential to that exact path -- it is the machine default. A file with
+#     any content is never removed.
+#  d. No OTHER managed instance may be running with a mirror-mode credential.
+#
+# --- Gate (d): the cross-instance decision --------------------------------
+#
+# Every mirror-mode instance binds its own per-instance source over the SAME
+# host path. The first instance to start creates the mount point and holds the
+# only marker; later instances find it present and write none. So without a
+# gate here, deleting the marker-holder would unlink a path other, still-live
+# instances are bound over.
+#
+# The decision: consult Docker's own running-container list -- the running
+# instances ARE the reference count -- and skip the removal when any other
+# managed container is running with ai.sandbox.claude-credentials=true.
+# Chosen over a shared counter file for three reasons:
+#
+#  * Correctness under crashes. A counter file is durable state that has to be
+#    decremented; a `docker rm` outside ai-sandbox, a SIGKILL, or a machine
+#    reboot leaks a count permanently, and the file's repair story is worse
+#    than the problem it solves. A container that is gone is gone from
+#    `docker ps` for free.
+#  * No new host state. A counter would itself be new unconsented state in a
+#    shared location -- the exact defect class this whole path exists to
+#    avoid.
+#  * It reuses the label filter `list` already relies on
+#    (ai.sandbox.managed=true, src/utils.sh's list_instances()), narrowed by
+#    the presence label this phase adds, so it asks precisely the right
+#    question: is any other instance relying on this shared path RIGHT NOW.
+#
+# The cost of a skip is bounded and known: a zero-length 0600 file is left at
+# ${HOME}/.claude/.credentials.json -- not a secret, tolerated by Claude Code
+# (its plaintext store JSON-parses and returns null on failure), reused as-is
+# by the next instance that starts, and overwritten by a host-side `claude`
+# login like any other empty placeholder. Since the marker is per-instance
+# state that goes with the instance, that leftover is then permanent; that is
+# the deliberate trade, and it is what the documentation task records.
+# `docker ps` failing is treated as "another instance may be running" for the
+# same reason -- leaving a harmless empty file beats unlinking a live bind.
+#
+# Everything here is best-effort (`2>/dev/null || true`), matching the
+# existing `docker volume rm` calls in the same teardown arms: a failed
+# cleanup never fails a `delete`.
+#
+# NOT called from `stop`, deliberately: a stopped container is started again
+# through the same bind, so its source and mount point both have to survive.
+# ---------------------------------------------------------------------------
+
+# other_credentialed_instances_running: return 0 when some managed ai-sandbox
+# container OTHER than this instance's is currently running with a mirror-mode
+# credential (gate (d) above). Fails closed -- an unusable `docker ps` answers
+# "yes".
+function other_credentialed_instances_running() {
+    local self names name
+    self="$(sandbox_container_name)"
+
+    if ! names="$(docker ps \
+            --filter 'label=ai.sandbox.managed=true' \
+            --filter 'label=ai.sandbox.claude-credentials=true' \
+            --format '{{.Names}}' 2>/dev/null)"; then
+        return 0
+    fi
+
+    while IFS= read -r name; do
+        if [ -z "${name}" ]; then continue; fi
+        if [ "${name}" = "${self}" ]; then continue; fi
+        return 0
+    done <<< "${names}"
+
+    return 1
+}
+
+# remove_claude_credentials_mount_point: apply gates (a)-(d) above to the host
+# mount point named by the marker at $1, and remove it (and, if the marker says
+# ai-sandbox created it too, the enclosing ~/.claude) only when all of them
+# hold.
+function remove_claude_credentials_mount_point() {
+    local marker="${1:-}" key value mount_point='' dir_created='false'
+
+    if [ ! -f "${marker}" ]; then
+        return 0
+    fi
+
+    # `IFS='=' read -r key value` keeps everything after the FIRST '=' in
+    # value, so a path containing '=' survives. The `|| [ -n "${key}" ]`
+    # tail-guard picks up a final line with no trailing newline. Unknown keys
+    # are ignored rather than rejected, so a future marker field does not make
+    # an older teardown refuse to run.
+    while IFS='=' read -r key value || [ -n "${key}" ]; do
+        case "${key}" in
+            mountpoint)         mount_point="${value}" ;;
+            claude_dir_created) dir_created="${value}" ;;
+            *) ;;
+        esac
+    done < "${marker}"
+
+    # Gate (a): the marker has to name an absolute path. A relative or empty
+    # value means a corrupt marker, and a corrupt marker authorizes nothing.
+    case "${mount_point}" in
+        /*) ;;
+        *)  return 0 ;;
+    esac
+
+    # Gate (b): a symlink or a directory at that path is not the empty file
+    # this instance created; it is something the user (or something else) put
+    # there since. Also covers "already gone", which needs no work.
+    if [ -L "${mount_point}" ] || [ ! -f "${mount_point}" ]; then
+        return 0
+    fi
+
+    # Gate (c): content means a real credential -- most likely the user ran
+    # `claude` on the host after this instance started. Never removed.
+    if [ -s "${mount_point}" ]; then
+        qecho "Left '${mount_point}' in place: ai-sandbox created it empty, but it has content now (a host 'claude' login writes to that exact path), and ai-sandbox never removes a credential file with content."
+        return 0
+    fi
+
+    # Gate (d): the cross-instance check.
+    if other_credentialed_instances_running; then
+        qecho "Left the empty credential mount point '${mount_point}' in place: another ai-sandbox instance is running with a Claude credential bound over that shared host path. The file is empty and harmless, and the next instance to start reuses it."
+        return 0
+    fi
+
+    rm -f "${mount_point}" 2>/dev/null || true
+
+    # Only ever rmdir -- never rm -r. It succeeds exactly when the directory
+    # is empty, which is precisely the condition under which removing it is
+    # safe, so no separate emptiness check is needed and any other content in
+    # the user's ~/.claude protects itself.
+    if [ "${dir_created}" = "true" ]; then
+        rmdir "$(dirname "${mount_point}")" 2>/dev/null || true
+    fi
+    return 0
+}
+
+# remove_claude_credentials_state: teardown entry point for `delete`/`clean`.
+# Removes this instance's credential artifact and marker unconditionally, and
+# the shared host mount point only through the gates above.
+#
+# Deliberately not gated on CLEAN_SLATE or on the restored credential
+# dimension: the paths are derived from SANDBOX_NAME alone and a `rm -f` of a
+# file that was never created costs nothing, so an instance whose config label
+# has been lost still gets cleaned up rather than leaking its artifact.
+function remove_claude_credentials_state() {
+    local artifact marker
+    artifact="$(claude_credentials_artifact_path)"
+    marker="$(claude_credentials_mount_point_marker_path)"
+
+    rm -f "${artifact}" 2>/dev/null || true
+    remove_claude_credentials_mount_point "${marker}"
+    rm -f "${marker}" 2>/dev/null || true
     return 0
 }
 

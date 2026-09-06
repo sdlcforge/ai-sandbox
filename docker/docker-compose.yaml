@@ -60,6 +60,20 @@ services:
       ai.sandbox.static-playground: "${STATIC_PLAYGROUND:-false}"
       ai.sandbox.docker-proxy: "${EFFECTIVE_PROXY:-false}"
       ai.sandbox.clean-slate: "${AI_SANDBOX_CLEAN_SLATE:-false}"
+      # Whether this container was created with a mirror-mode Claude
+      # credential bound over ~/.claude/.credentials.json
+      # (docker-compose.claude-credentials.yaml). A container started with
+      # that fragment has a different mount set from one started without it,
+      # so running_config_matches() compares this to avoid treating the two as
+      # interchangeable.
+      #
+      # PRESENCE ONLY -- a boolean, never the token, and never a hash or
+      # fingerprint of it. That is not just hygiene: under this transport a
+      # ROTATED token is picked up live by Claude Code's credentials-file
+      # mtime poll (about two seconds, no restart), so token rotation must not
+      # force a container recreate. Only credential presence/absence changes
+      # the container's real composition.
+      ai.sandbox.claude-credentials: "${AI_SANDBOX_CLAUDE_CREDENTIALS:-false}"
       # Derived (post profile+CLI merge) marketplace/plugin/enable-all state --
       # the same effective values the container's 10-plugin-setup init consumes
       # (see AI_SANDBOX_MARKETPLACES/AI_SANDBOX_PLUGINS/AI_SANDBOX_ENABLE_ALL_PLUGINS
@@ -110,10 +124,14 @@ services:
       ai.sandbox.managed: "true"
       ai.sandbox.instance: "${SANDBOX_NAME}"
       ai.sandbox.profiles: "${SANDBOX_PROFILES:-}"
-      # Canonical config-input record: base64-encoded JSON capturing all ten
-      # config-changing CLI inputs (profiles, mode, no-isolate-config,
+      # Canonical config-input record: base64-encoded JSON capturing all
+      # eleven config-changing inputs (profiles, mode, no-isolate-config,
       # clean-slate, marketplaces, plugins, enable-all-plugins, allow-egress,
-      # static-playground, add-host).
+      # static-playground, add-host, claude-credentials). The first ten are
+      # CLI flags; claude_credentials is the boolean presence of a mirror-mode
+      # Claude credential (the label above), whose input is an environment
+      # variable rather than a flag but which persists and restores the same
+      # way. Booleans and lists only -- no secret is ever recorded here.
       # Sole source restore_saved_config() reads to rehydrate a bare
       # start/enter; see plan/notes/config-persistence-design.md.
       ai.sandbox.config: "${AI_SANDBOX_CONFIG_B64:-}"
