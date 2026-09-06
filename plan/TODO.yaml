@@ -295,7 +295,8 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/flow-claude-ai-sandbox-09-002
-            commit: []
+            commit:
+                - 4c7d047
             merge: null
         - number: 3
           slug: overlay-ownership-integration-coverage
