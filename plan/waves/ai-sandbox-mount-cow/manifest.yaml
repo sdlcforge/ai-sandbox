@@ -4,3 +4,5 @@ leadProject: ai-sandbox
 waves:
     - name: ai-sandbox-cow-feature
       planGroups: []
+    - name: flow-cow-adoption
+      planGroups: []
