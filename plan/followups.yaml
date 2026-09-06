@@ -938,3 +938,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Defense-in-depth decision (manager sign-off recorded here): the task evaluated the reviewing lens''s secondary recommendation (a second reserved-destination check in generate_volume_override()) and declined it on ''validate at boundaries, trust within'' grounds - profile-installer.js is the trust boundary where profile YAML enters, and duplicating the alias table in bash would be a drift hazard rather than real redundancy. Manager agrees with this reasoning; no further action needed on this item.'
+    - title: 'Naming drift in historical task docs 002/006 '
+      id: lAj5
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:profile-declared-mounts
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Naming drift in historical task docs 002/006 (informational only): isReservedMountDestination() was renamed to isReservedContainerPath()/reservedMountDestination() as part of this fix. No live documentation under docs/ names the old function, so nothing user-facing drifted.'
