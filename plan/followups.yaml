@@ -748,3 +748,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'IMPORTANT for task 003''s dispatch: cross-instance teardown race - all instances share the one host path ${HOME}/.claude/.credentials.json; the first instance to start creates it and holds the only marker, later instances find it present and write none, so the marker-holder can tear down while another instance is still live. Consequences bounded but needs a deliberate decision in task 003 (a running-instance check or cross-instance refcounting).'
+    - title: 'IMPORTANT for task 003''s dispatch: a second s'
+      id: 0euH
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:mirror-mode-credentials
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'IMPORTANT for task 003''s dispatch: a second safety gate is needed on removal beyond checking the marker - the marker attests ai-sandbox CREATED the file, not that its current content is disposable. Between creation and teardown the user may run claude on the host, writing a real credential to that exact path. Teardown must also require the mount point file is still empty (zero bytes) before removing it, and should read the mountpoint path from the marker rather than re-deriving it from a possibly-different HOME.'
