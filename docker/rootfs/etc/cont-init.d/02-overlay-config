@@ -35,14 +35,31 @@ chown "${HOST_USER}:${HOST_USER}" "${UPPER}" "${TARGET}" 2>/dev/null || true
 # upper stays free of file data and reads still fall through to the host. The
 # module defaults are metacopy=N / redirect_dir=N, so this must be a per-mount
 # option; the kernel enables redirect_dir=on implicitly alongside it.
-METACOPY_OK=1
-if ! mount -t overlay overlay \
+METACOPY_OK=0
+if mount -t overlay overlay \
       -o "lowerdir=${HOST_CFG},upperdir=${UPPER},workdir=${WORK},metacopy=on" \
       "${TARGET}" 2>/dev/null; then
-  METACOPY_OK=0
+  # mount(8) exiting zero only means the option string was accepted, not that
+  # metacopy=on actually took effect on the resulting mount -- confirm via
+  # findmnt (same pattern as sandbox-volumes' _overlay_is_metacopy()) before
+  # trusting METACOPY_OK for the chown below. If a kernel/overlayfs
+  # combination ever silently dropped the option, treat it exactly like the
+  # mount itself had failed rather than chowning through it.
+  MOUNT_OPTS="$(findmnt -n -o OPTIONS --target "${TARGET}" 2>/dev/null)"
+  case ",${MOUNT_OPTS}," in
+    *,metacopy=on,*) METACOPY_OK=1 ;;
+    *)
+      umount "${TARGET}" 2>/dev/null || true
+      echo "warn: overlay mount accepted metacopy=on but findmnt does not report it in effect" >&2
+      ;;
+  esac
+fi
+if [ "${METACOPY_OK}" != "1" ]; then
   # An unsupported option makes mount(8) fail outright and leaves nothing
-  # mounted, so retrying the plain mount is safe. This attempt's stderr is left
-  # visible on purpose: if it fails too, its diagnostics are the useful ones.
+  # mounted, so retrying the plain mount is safe -- and the same is true of
+  # the findmnt-verification failure above, which unmounts first to reach the
+  # same clean-slate state. This attempt's stderr is left visible on purpose:
+  # if it fails too, its diagnostics are the useful ones.
   if ! mount -t overlay overlay \
         -o "lowerdir=${HOST_CFG},upperdir=${UPPER},workdir=${WORK}" \
         "${TARGET}"; then
