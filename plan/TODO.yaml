@@ -309,7 +309,7 @@ phases:
           slug: overlay-ownership-integration-coverage
           title: Overlay Ownership Integration Coverage
           path: phase-09-config-overlay-ownership/003-overlay-ownership-integration-coverage.md
-          done: false
+          done: true
           tier: sonnet-high
           digest: Added test/integration/config_overlay_ownership_spec.sh (16 examples), a dedicated-instance integration spec asserting phase 9's behavioral goal (0600/0700/symlinked host ~/.config fixtures read correctly as the mirrored host user) paired with metacopy=on/zero-copy-up mechanism guards, read-through/write-isolation preservation checks, and task 002's reown verb coverage. Confirmed non-vacuous by reverting task 001's fix, rebuilding, and observing the spec fail before restoring and re-confirming a clean pass. No production code touched; container_spec.sh untouched. make test.integration shows only the same pre-existing environmental failures already documented (one fewer than the prior 16-failure baseline). make lint clean.
           git:
