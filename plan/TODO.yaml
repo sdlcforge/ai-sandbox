@@ -165,12 +165,14 @@ phases:
           slug: implement-mounts-in-profile-installer
           title: Implement Mounts In The Profile Installer
           path: phase-07-profile-declared-mounts/002-implement-mounts-in-profile-installer.md
-          done: false
+          done: true
           tier: sonnet-high
+          digest: 'Implemented the mounts: field end-to-end in bin/profile-installer.js per task 001''s finalized spec - schema validation, bounded ~/${HOME} expansion (no eval), src/dst resolution, character restrictions, destination-keyed composition merge with leftmost-wins and warn-on-conflict, missing-src hard-error, local:-detection exclusion, and JSON-blob transport - plus the two manager-approved additions (optional: true skip and the reserved-destination rejection list, including the exact-vs-subpath carve-out for ${HOME}/.claude/${HOME}/.config). Added 18 new unit examples and 20 fixture profiles. make lint and the new/pre-existing profile_installer_spec.sh suite fully green (46 examples, 0 failures); make test.unit carries the same 7 pre-existing, already-tracked failures in an unrelated file, confirmed via A/B swap not caused by this change.'
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/flow-claude-ai-sandbox-07-002
+            commit:
+                - 7a6fd88
+            merge: c6914dea23935f3973b443354add3dc1b36e417f
         - number: 3
           slug: emit-declared-mounts-in-compose-override
           title: Emit Declared Mounts In The Generated Compose Override
@@ -220,12 +222,14 @@ phases:
           slug: token-intake-and-transport-decision
           title: Token Intake And Transport Decision
           path: phase-08-mirror-mode-credentials/001-token-intake-and-transport-decision.md
-          done: false
+          done: true
           tier: opus-high
+          digest: 'Empirically settled mirror-mode credential intake and transport. Requirement 1: confirmed the file-based claude setup-token route works, with the correct claudeAiOauth JSON shape (refreshToken must be null, not empty string, per the logged-out predicate in claude''s own bundle). Requirement 2: chose transport A2 (nested single-file bind at the machine-default ~/.claude/.credentials.json path) over A1 (env-var-relocated CLAUDE_SECURESTORAGE_CONFIG_DIR), because A1 is verified to break under flow-claude''s own credential-isolation mechanism (it deliberately empties/redirects that same env var for token-free and account-branch launches, which would make an in-container flow-claude find no credential). Requirement 4: defined the input contract as AI_SANDBOX_CLAUDE_TOKEN_FILE=<path> (never a raw token in argv/env), validated via awk without ever touching a shell variable, with jq --rawfile writing the artifact. New src/claude-credentials.sh module, wired into src/index.sh''s dispatch (gated on CLEAN_SLATE != true, with a warn-and-skip on --clean). 34 new unit examples, all passing; make lint/build clean; no-input invocation produces byte-identical docker compose config output; fail-closed on malformed/missing token with no docker compose invocation at all.'
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/flow-claude-ai-sandbox-08-001
+            commit:
+                - ff36fe8
+            merge: 7263460eec5594019505754f8f8de14ee8594b6a
         - number: 2
           slug: credential-compose-wiring
           title: Credential Compose Wiring
@@ -287,11 +291,13 @@ phases:
           slug: sandbox-volumes-reown-verb
           title: Sandbox Volumes Reown Verb
           path: phase-09-config-overlay-ownership/002-sandbox-volumes-reown-verb.md
-          done: false
+          done: true
           tier: sonnet-high
+          digest: 'Added a sandbox-volumes reown [<path>] verb (_overlay_is_metacopy() gate + cmd_reown(), wired into usage()/main()) to re-run the boot-time ownership pass on demand for the after-boot-file residual case task 001 left open. Verified live end-to-end: no-path and scoped-path reown, out-of-registry refusal, metacopy-gate refusal and skip on --static-playground''s playground overlay, upper-stays-empty, read-through/write-isolation survival, fast idempotent re-run. make test.integration passes unchanged against task 001''s own baseline (16 pre-existing environmental failures, identical set). make lint clean.'
           git:
-            branch: null
-            commit: []
+            branch: plan/flow-claude-ai-sandbox-09-002
+            commit:
+                - 4c7d047
             merge: null
         - number: 3
           slug: overlay-ownership-integration-coverage

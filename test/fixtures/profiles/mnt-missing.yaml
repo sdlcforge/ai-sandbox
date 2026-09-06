@@ -1,0 +1,6 @@
+metadata:
+  name: mnt-missing
+  version: "1.0.0"
+mounts:
+  - src: mnt-data/does-not-exist.txt
+    dst: /opt/does-not-exist

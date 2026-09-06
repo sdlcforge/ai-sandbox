@@ -1,0 +1,7 @@
+metadata:
+  name: mnt-conflict-b
+  version: "1.0.0"
+mounts:
+  - src: mnt-data/seed.txt
+    dst: /opt/mnt-conflict
+    read_only: true

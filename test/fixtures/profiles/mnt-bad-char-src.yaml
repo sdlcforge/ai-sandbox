@@ -1,0 +1,6 @@
+metadata:
+  name: mnt-bad-char-src
+  version: "1.0.0"
+mounts:
+  - src: "mnt-data/seed|file.txt"
+    dst: /opt/seed-data
