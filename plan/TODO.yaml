@@ -282,7 +282,8 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/flow-claude-ai-sandbox-08-004
-            commit: []
+            commit:
+                - 841eec9
             merge: null
         - number: 5
           slug: credential-transport-documentation
