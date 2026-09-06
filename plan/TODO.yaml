@@ -221,6 +221,16 @@ phases:
             commit:
                 - 868d6eb
             merge: ca2e3ca3e8f07b7cbb1162fc1d3623c5ec644737
+        - number: 7
+          slug: harden-reserved-destination-check
+          title: Harden The Reserved-Destination Check Against Filesystem Aliases
+          path: phase-07-profile-declared-mounts/007-harden-reserved-destination-check.md
+          done: false
+          tier: opus-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 8
       slug: mirror-mode-credentials
       title: Mirror-Mode Container Credentials
