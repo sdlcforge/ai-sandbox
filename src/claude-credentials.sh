@@ -51,8 +51,9 @@
 #     account-config.sh atomic-write contract, so it cannot be left implicit.
 #  2. The mount point must exist inside the mirrored ~/.claude before the
 #     container starts, or Docker creates it on the host and leaves a stray
-#     empty 0644 file behind after the container exits. (Owned by the compose
-#     wiring / lifecycle tasks, not by this module.)
+#     empty 0644 file behind after the container exits. Implemented here by
+#     ensure_claude_credentials_mount_point(); teardown of what it creates is
+#     driven by the marker it writes.
 #  3. The mirrored ~/.claude must stay writable (never `:ro`): an in-container
 #     credential refresh stages `.credentials.json.tmp.<8 hex>` and both lock
 #     files (`.storage-write`, `.oauth_refresh.lock`) in the TARGET's
@@ -117,6 +118,62 @@ AI_SANDBOX_CLAUDE_CREDENTIAL_TTL_SECS=31536000 # 365 days
 # always land in the same per-instance directory.
 function claude_credentials_artifact_path() {
     printf '%s\n' "${XDG_CACHE_HOME:-$HOME/.cache}/ai-sandbox/${SANDBOX_NAME}/claude-credentials.json"
+}
+
+# claude_credentials_mount_point_path: echo the HOST path the credential
+# artifact is bind-mounted over -- the machine-default credential location
+# inside the mirrored ~/.claude.
+#
+# Reads ${HOME} directly rather than ${HOST_HOME}: HOST_HOME is exported by
+# src/index.sh well AFTER the compose-assembly phase this runs above, so it is
+# empty here. (src/utils.sh does the same thing for the same reason.) The two
+# are the same value -- src/index.sh sets HOST_HOME=${HOME} -- so the path this
+# yields is exactly the one docker-compose.claude-credentials.yaml's
+# ${HOST_HOME}-interpolated bind target resolves to at `docker compose` time.
+function claude_credentials_mount_point_path() {
+    printf '%s\n' "${HOME}/.claude/.credentials.json"
+}
+
+# claude_credentials_mount_point_marker_path: echo the per-instance host path
+# of the marker recording that THIS instance pre-created the bind mount point.
+#
+# --- The marker contract (teardown consumes this) --------------------------
+#
+# Path:    <per-instance cache dir>/claude-credentials-mountpoint.created
+#          -- the same directory claude-credentials.json and
+#          docker-compose.generated.yaml live in, derivable from SANDBOX_NAME
+#          alone.
+# Content: exactly two `key=value` lines, in this order:
+#
+#              mountpoint=<absolute host path that was created>
+#              claude_dir_created=<true|false>
+#
+#          `mountpoint` is the file this instance created (always the value of
+#          claude_credentials_mount_point_path() as of that run; recorded
+#          literally so teardown never has to re-derive it from a possibly
+#          different HOME). `claude_dir_created` says whether the enclosing
+#          ~/.claude DIRECTORY had to be created too.
+#
+# Presence semantics: the marker is written if and only if this instance
+# created the mount point, and it is rewritten in the same breath as every
+# creation. It is NOT written when the file already existed -- a pre-existing
+# host file is user state and must never be removed on ai-sandbox's authority.
+# Teardown is expected to remove the marker along with what it names.
+#
+# Two rules for whoever implements teardown:
+#
+#  * Remove the mountpoint only if it is still EMPTY (`[ ! -s ... ]`). Between
+#    creation and teardown the user may have run `claude` on the host, which
+#    would write a real credential into that very path; the marker says
+#    ai-sandbox created the file, not that its current content is disposable.
+#  * Concurrent instances share this one host path. The first instance to
+#    start creates it and gets the marker; later instances find it present and
+#    write no marker. So the marker-holder may tear down while another
+#    instance is still live, which merely re-exposes the stray-file case for
+#    that instance rather than corrupting anything -- but it is a real
+#    cross-instance race and belongs to the teardown design, not here.
+function claude_credentials_mount_point_marker_path() {
+    printf '%s\n' "${XDG_CACHE_HOME:-$HOME/.cache}/ai-sandbox/${SANDBOX_NAME}/claude-credentials-mountpoint.created"
 }
 
 # validate_claude_token_file: check that $1 names a usable token file.
@@ -200,6 +257,14 @@ function claude_token_file_error_detail() {
 function ensure_mirror_mode_credentials() {
     local token_file="${AI_SANDBOX_CLAUDE_TOKEN_FILE:-}"
 
+    # AI_SANDBOX_CLAUDE_CREDENTIALS_FILE is an OUTPUT of this function, never
+    # an input. Clearing any inherited value up front is what lets the compose
+    # gate in src/index.sh, and ensure_claude_credentials_mount_point() below,
+    # treat "the variable is non-empty" as "this run staged a credential" --
+    # rather than mounting, or pre-creating host state for, a path some parent
+    # process happened to export.
+    unset AI_SANDBOX_CLAUDE_CREDENTIALS_FILE
+
     # No input: today's behavior, unchanged and silent.
     if [ -z "${token_file}" ]; then
         return 0
@@ -253,6 +318,107 @@ function ensure_mirror_mode_credentials() {
     AI_SANDBOX_CLAUDE_CREDENTIALS_FILE="${cred_file}"
     export AI_SANDBOX_CLAUDE_CREDENTIALS_FILE
     qecho "Claude credential staged for this instance at ${cred_file} (mode 0600)."
+    return 0
+}
+
+# ensure_claude_credentials_mount_point: make sure the host path the credential
+# artifact is bind-mounted over exists BEFORE the container starts.
+#
+# No-op unless this run actually staged a credential
+# (AI_SANDBOX_CLAUDE_CREDENTIALS_FILE set by ensure_mirror_mode_credentials
+# above), so it creates no host state on any path where no container is about
+# to start.
+#
+# Why it exists: on a Keychain-only host ~/.claude/.credentials.json does not
+# exist -- precisely the case this transport hits. Docker then creates the
+# bind's mount point on the host itself, as root, and leaves a stray empty
+# 0644 file behind in the user's real ~/.claude after the container exits.
+# Unconsented host state in ~/.claude is the exact defect this whole path
+# exists to avoid, so ai-sandbox creates the mount point on its own terms
+# instead: empty, 0600, owned by the invoking user.
+#
+# An empty file is safe for Claude Code: the plaintext store's read
+# JSON-parses and returns null on failure, and on macOS the Keychain leg is
+# tried first anyway. In practice the container never sees the empty file at
+# all -- the bind covers it for the container's whole life.
+#
+# THE RULE THAT MATTERS MOST: a host file that already exists -- with any
+# content, including a user's real credential -- is never truncated,
+# rewritten, chmod'ed, or removed here. ai-sandbox only ever ADDS a file that
+# was absent, and only then records the marker that authorizes teardown to
+# take it away again.
+function ensure_claude_credentials_mount_point() {
+    if [ -z "${AI_SANDBOX_CLAUDE_CREDENTIALS_FILE:-}" ]; then
+        return 0
+    fi
+
+    local mount_point claude_dir marker dir_created='false'
+    mount_point="$(claude_credentials_mount_point_path)"
+    claude_dir="$(dirname "${mount_point}")"
+    marker="$(claude_credentials_mount_point_marker_path)"
+
+    # ~/.claude may not exist either. Create it at 0700 rather than letting
+    # Docker create it as a root-owned directory -- but only here, on the path
+    # where a container is genuinely about to start.
+    if [ ! -d "${claude_dir}" ]; then
+        if ! ( umask 077; mkdir -p "${claude_dir}" ); then
+            echo "Error: could not create '${claude_dir}', which the Claude credential mount point lives in." 1>&2
+            return 1
+        fi
+        dir_created='true'
+    fi
+
+    if [ -e "${mount_point}" ] || [ -L "${mount_point}" ]; then
+        # Already there: leave it exactly as found, and write no marker. This
+        # run did not create the file, so nothing may later remove it on this
+        # run's authority. Any marker from an earlier run of this instance is
+        # left alone -- its subject is still the file sitting right here, so
+        # it is still accurate.
+        return 0
+    fi
+
+    # Created at 0600 via umask, never create-then-chmod: the file must not
+    # exist in a world-readable state even briefly, since a refresh write from
+    # inside the container could in principle land on it.
+    if ! ( umask 077; : > "${mount_point}" ); then
+        echo "Error: could not create the Claude credential mount point '${mount_point}'. Without it Docker would create it as a stray root-owned file in your ~/.claude." 1>&2
+        return 1
+    fi
+
+    if ! ( umask 077
+           printf 'mountpoint=%s\nclaude_dir_created=%s\n' "${mount_point}" "${dir_created}" > "${marker}" ); then
+        # The mount point is created and usable; only the teardown record
+        # failed. Warn rather than abort -- refusing to start a container over
+        # a bookkeeping failure would be worse than the stray file it risks.
+        echo "warn: created the Claude credential mount point '${mount_point}', but could not record the teardown marker '${marker}'. You may need to remove that file by hand." 1>&2
+    fi
+
+    qecho "Pre-created the Claude credential mount point at ${mount_point} (empty, mode 0600)."
+    return 0
+}
+
+# warn_anthropic_api_key_precedence: say so when the host's ANTHROPIC_API_KEY
+# will outrank the credential ai-sandbox just staged.
+#
+# docker/docker-compose.yaml passes ANTHROPIC_API_KEY from the host
+# environment into every container, and Claude Code's precedence ladder puts
+# it ABOVE the stored credential: in headless (-p) mode -- the mode
+# flow-claude uses most -- it wins outright and silently, and interactively it
+# prompts for approval. So a host with that variable set gets a container that
+# does not use the credential mounted for it, with nothing on screen to say
+# why. One line of stderr here is cheap next to that debugging session.
+#
+# Deliberately not qecho: QUIET=1 is src/utils.sh's unconditional default, and
+# a warning nobody sees is not a warning. Silent unless BOTH are present, so
+# it adds no noise to any existing invocation.
+function warn_anthropic_api_key_precedence() {
+    if [ -z "${AI_SANDBOX_CLAUDE_CREDENTIALS_FILE:-}" ]; then
+        return 0
+    fi
+    if [ -z "${ANTHROPIC_API_KEY:-}" ]; then
+        return 0
+    fi
+    echo "warn: ANTHROPIC_API_KEY is set on the host and is passed into the container, where it OUTRANKS the Claude credential ai-sandbox just staged (silently in headless '-p' mode; with an approval prompt interactively). Unset ANTHROPIC_API_KEY if you want the staged credential to be used." 1>&2
     return 0
 }
 

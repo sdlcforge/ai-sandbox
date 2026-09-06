@@ -466,6 +466,13 @@ export AI_SANDBOX_DOCKERFILE="${PROFILE_ASSEMBLED_DOCKERFILE}"
 # mounts host ~/.claude). Populating the snapshot here, before COMPOSE_FILES
 # assembly, is the only point in the pipeline where it can still affect
 # which overlay gets selected.
+#
+# All of the above still describes only the clean-slate path, and is unchanged.
+# What has since been added is a second, disjoint credential path immediately
+# below (mirror mode), which sits here for exactly the same reason and inherits
+# this same fix-ssh rationale verbatim -- see its own comment. The two are
+# mutually exclusive: this guard requires CLEAN_SLATE=true, that one requires
+# CLEAN_SLATE!=true, so at most one credential mechanism ever runs.
 if [ "${CLEAN_SLATE:-false}" = "true" ] && \
    { [ "${CMD}" = "start" ] || [ "${CMD}" = "enter" ] || \
      [ "${CMD}" = "create" ] || [ "${CMD}" = "up" ] || \
@@ -499,6 +506,19 @@ if [ "${CMD}" = "start" ] || [ "${CMD}" = "enter" ] || \
         # Fail closed: an unusable supplied credential aborts before any
         # container is started, rather than starting one that dies at /login.
         ensure_mirror_mode_credentials || exit 1
+        # Transport constraint: the credential is carried by a nested
+        # single-file bind over ${HOME}/.claude/.credentials.json (see
+        # docker/docker-compose.claude-credentials.yaml). Its mount point has
+        # to exist on the host BEFORE `docker compose up`, or Docker creates
+        # it there itself and leaves a stray root-owned 0644 file in the
+        # user's real ~/.claude. Both of the calls below no-op unless
+        # ensure_mirror_mode_credentials() actually staged a credential, so
+        # neither adds host state or output to any existing invocation.
+        ensure_claude_credentials_mount_point || exit 1
+        # ...and if the host exports ANTHROPIC_API_KEY, that credential will
+        # be outranked inside the container; say so rather than let it become
+        # a silent no-effect.
+        warn_anthropic_api_key_precedence
     else
         warn_claude_token_ignored_under_clean_slate
     fi
@@ -519,8 +539,30 @@ fi
 # In clean-slate mode the container gets a fresh empty ~/.claude directory, but
 # credentials are injected via AI_SANDBOX_CREDENTIALS_JSON_B64 (env var passthrough)
 # so the container init script can write them directly, bypassing virtiofs caching.
+#
+# This used to be a strict either/or between the mirrored ~/.claude and a
+# credential overlay, which is precisely why a mirror-mode container could
+# never be authenticated without --clean. It no longer is: mirror mode keeps
+# docker-compose.mirror-claude.yaml and ADDITIONALLY gets
+# docker-compose.claude-credentials.yaml when this run staged a credential
+# artifact. Clean-slate's arm is untouched -- claude-auth.yaml when
+# AI_SANDBOX_CREDENTIALS_JSON_B64 is set, nothing otherwise -- and the two
+# credential overlays remain mutually exclusive, since the outer condition
+# already partitions on CLEAN_SLATE.
+#
+# The gate is AI_SANDBOX_CLAUDE_CREDENTIALS_FILE being non-empty, which
+# ensure_mirror_mode_credentials() (src/claude-credentials.sh) sets only when
+# it actually wrote this instance's artifact, and clears otherwise. With no
+# credential supplied the -f list is byte-for-byte what it was before this
+# path existed. Nested-bind ordering is not load-bearing (Docker applies the
+# parent ~/.claude bind before the child file bind regardless of -f order),
+# but the credential fragment is listed immediately after mirror-claude.yaml
+# so the stacking is visible in file order.
 if [ "${CLEAN_SLATE:-false}" != "true" ]; then
   COMPOSE_FILES="${COMPOSE_FILES} -f ${PROJECT_ROOT}/docker/docker-compose.mirror-claude.yaml"
+  if [ -n "${AI_SANDBOX_CLAUDE_CREDENTIALS_FILE:-}" ]; then
+    COMPOSE_FILES="${COMPOSE_FILES} -f ${PROJECT_ROOT}/docker/docker-compose.claude-credentials.yaml"
+  fi
 elif [ -n "${AI_SANDBOX_CREDENTIALS_JSON_B64:-}" ]; then
   COMPOSE_FILES="${COMPOSE_FILES} -f ${PROJECT_ROOT}/docker/docker-compose.claude-auth.yaml"
 fi

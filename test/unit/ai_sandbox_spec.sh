@@ -5593,6 +5593,25 @@ time.sleep(30)
       The contents of file "${DISPATCH_DOCKER_LOG}" should include 'docker-compose.claude-auth.yaml'
       The contents of file "${DISPATCH_DOCKER_LOG}" should include 'force-recreate'
     End
+
+    # Clean-slate's compose arm is EXACTLY today's behavior and must stay
+    # that way now that mirror mode has gained a credential overlay of its
+    # own: claude-auth.yaml when AI_SANDBOX_CREDENTIALS_JSON_B64 is set, and
+    # neither of the other two ~/.claude-related files, ever. Asserted
+    # explicitly so it cannot regress silently.
+    # Deliberately no stdout assertion here -- see the note in the mirror-mode
+    # credential dispatch block below.
+    It 'assembles clean-slate credentials WITHOUT mirror-claude.yaml or claude-credentials.yaml'
+      When run script "$PWD/bin/ai-sandbox.sh" dispatchtest fix-ssh
+      The status should be success
+      The contents of file "${DISPATCH_DOCKER_LOG}" should include 'docker-compose.claude-auth.yaml'
+      The contents of file "${DISPATCH_DOCKER_LOG}" should not include 'docker-compose.mirror-claude.yaml'
+      The contents of file "${DISPATCH_DOCKER_LOG}" should not include 'docker-compose.claude-credentials.yaml'
+      # Clean-slate mode never pre-creates a mount point either: the whole
+      # mirror-mode credential path is skipped.
+      The path "${DISPATCH_FAKE_HOME}/.claude/.credentials.json" should be file
+      The path "${XDG_CACHE_HOME}/ai-sandbox/dispatchtest/claude-credentials-mountpoint.created" should not be exist
+    End
   End
 
   # -------------------------------------------------------------------------
@@ -6115,6 +6134,348 @@ time.sleep(30)
       The contents of file "${CLEANTOK_DOCKER_LOG}" should include 'docker-compose.claude-auth.yaml'
       # ...and no mirror-mode credential artifact was staged.
       The path "${XDG_CACHE_HOME}/ai-sandbox/cleantoktest/claude-credentials.json" should not be exist
+    End
+  End
+
+  # -------------------------------------------------------------------------
+  # Mirror-mode credential compose wiring: the nested single-file bind's host
+  # mount point, and the COMPOSE_FILES gating that carries it.
+  #
+  # Every example below stages its own throwaway HOME. Nothing here reads,
+  # writes, or even stats the real ~/.claude -- which is the point, since the
+  # code under test creates files in $HOME/.claude by design.
+  # -------------------------------------------------------------------------
+
+  Describe 'ensure_claude_credentials_mount_point()'
+    qecho() { :; }
+
+    setup() {
+      MP_WORK_DIR="$(mktemp -d)"
+      MP_ORIG_HOME="${HOME}"
+      MP_ORIG_XDG="${XDG_CACHE_HOME:-}"
+      MP_ORIG_NAME="${SANDBOX_NAME:-}"
+      export HOME="${MP_WORK_DIR}/home"
+      mkdir -p "${HOME}"
+      export XDG_CACHE_HOME="${MP_WORK_DIR}/cache"
+      export SANDBOX_NAME='mptest'
+      # The per-instance cache dir is created by
+      # ensure_mirror_mode_credentials() before this function ever runs, so
+      # stage it here the same way rather than making the function responsible
+      # for a directory it does not own.
+      mkdir -p "${XDG_CACHE_HOME}/ai-sandbox/${SANDBOX_NAME}"
+      export AI_SANDBOX_CLAUDE_CREDENTIALS_FILE="${XDG_CACHE_HOME}/ai-sandbox/${SANDBOX_NAME}/claude-credentials.json"
+      ( umask 077; printf '%s' '{"claudeAiOauth":{}}' > "${AI_SANDBOX_CLAUDE_CREDENTIALS_FILE}" )
+    }
+    cleanup() {
+      rm -rf "${MP_WORK_DIR}"
+      export HOME="${MP_ORIG_HOME}"
+      XDG_CACHE_HOME="${MP_ORIG_XDG}"
+      SANDBOX_NAME="${MP_ORIG_NAME}"
+      unset AI_SANDBOX_CLAUDE_CREDENTIALS_FILE
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    Describe 'when the mount point is absent'
+      It 'creates it empty at mode 0600'
+        created_state() {
+          ensure_claude_credentials_mount_point || return 1
+          printf 'mode=%s size=%s\n' \
+            "$(cred_file_mode "${HOME}/.claude/.credentials.json")" \
+            "$(wc -c < "${HOME}/.claude/.credentials.json" | tr -d ' ')"
+        }
+        When call created_state
+        The output should eq 'mode=600 size=0'
+        The status should be success
+      End
+
+      It 'creates ~/.claude itself at mode 0700 when it does not exist'
+        claude_dir_mode() {
+          ensure_claude_credentials_mount_point || return 1
+          cred_file_mode "${HOME}/.claude"
+        }
+        When call claude_dir_mode
+        The output should eq '700'
+        The status should be success
+      End
+
+      It 'records the marker naming the created path and the created directory'
+        marker_contents() {
+          ensure_claude_credentials_mount_point || return 1
+          cat "$(claude_credentials_mount_point_marker_path)"
+        }
+        When call marker_contents
+        The line 1 of output should eq "mountpoint=${HOME}/.claude/.credentials.json"
+        The line 2 of output should eq 'claude_dir_created=true'
+        The status should be success
+      End
+
+      It 'records claude_dir_created=false when ~/.claude already existed'
+        mkdir -p "${HOME}/.claude"
+        marker_dir_flag() {
+          ensure_claude_credentials_mount_point || return 1
+          grep '^claude_dir_created=' "$(claude_credentials_mount_point_marker_path)"
+        }
+        When call marker_dir_flag
+        The output should eq 'claude_dir_created=false'
+        The status should be success
+      End
+
+      It 'puts the marker in the same per-instance directory as the artifact'
+        When call claude_credentials_mount_point_marker_path
+        The output should eq "${XDG_CACHE_HOME}/ai-sandbox/mptest/claude-credentials-mountpoint.created"
+        The status should be success
+      End
+    End
+
+    Describe 'when a host file is already there (a real user credential)'
+      # The single most important rule on this path: an existing host file is
+      # never truncated, rewritten, chmod'ed, or removed, and ai-sandbox never
+      # claims -- via the marker -- the authority to delete it later.
+      It 'leaves its content, mode, and inode exactly as found and writes no marker'
+        mkdir -p "${HOME}/.claude"
+        printf '%s' '{"claudeAiOauth":{"accessToken":"PRE-EXISTING-HOST-VALUE"}}' \
+          > "${HOME}/.claude/.credentials.json"
+        chmod 644 "${HOME}/.claude/.credentials.json"
+        existing_untouched() {
+          _before_inode="$(cred_file_inode "${HOME}/.claude/.credentials.json")"
+          ensure_claude_credentials_mount_point || return 1
+          _after_inode="$(cred_file_inode "${HOME}/.claude/.credentials.json")"
+          printf 'content=%s mode=%s inode=%s marker=%s\n' \
+            "$(cat "${HOME}/.claude/.credentials.json")" \
+            "$(cred_file_mode "${HOME}/.claude/.credentials.json")" \
+            "$([ "${_before_inode}" = "${_after_inode}" ] && echo same || echo changed)" \
+            "$([ -e "$(claude_credentials_mount_point_marker_path)" ] && echo yes || echo no)"
+        }
+        When call existing_untouched
+        The output should eq 'content={"claudeAiOauth":{"accessToken":"PRE-EXISTING-HOST-VALUE"}} mode=644 inode=same marker=no'
+        The status should be success
+      End
+
+      It 'leaves an existing empty mount point alone and claims no ownership of it'
+        # The concurrent-instance case: a second instance finds the mount
+        # point another one pre-created. It must not write its own marker, or
+        # two instances would each believe they may remove the same file.
+        mkdir -p "${HOME}/.claude"
+        ( umask 077; : > "${HOME}/.claude/.credentials.json" )
+        second_instance() {
+          ensure_claude_credentials_mount_point || return 1
+          printf 'exists=%s marker=%s\n' \
+            "$([ -e "${HOME}/.claude/.credentials.json" ] && echo yes || echo no)" \
+            "$([ -e "$(claude_credentials_mount_point_marker_path)" ] && echo yes || echo no)"
+        }
+        When call second_instance
+        The output should eq 'exists=yes marker=no'
+        The status should be success
+      End
+    End
+
+    Describe 'when no credential was staged (no container is being started)'
+      It 'creates nothing at all -- not the mount point, not ~/.claude, not the marker'
+        unset AI_SANDBOX_CLAUDE_CREDENTIALS_FILE
+        no_host_state() {
+          ensure_claude_credentials_mount_point || return 1
+          printf 'claudedir=%s mountpoint=%s marker=%s\n' \
+            "$([ -e "${HOME}/.claude" ] && echo yes || echo no)" \
+            "$([ -e "${HOME}/.claude/.credentials.json" ] && echo yes || echo no)" \
+            "$([ -e "$(claude_credentials_mount_point_marker_path)" ] && echo yes || echo no)"
+        }
+        When call no_host_state
+        The output should eq 'claudedir=no mountpoint=no marker=no'
+        The status should be success
+        The stderr should eq ''
+      End
+    End
+  End
+
+  Describe 'warn_anthropic_api_key_precedence()'
+    setup() {
+      WARNKEY_ORIG_KEY="${ANTHROPIC_API_KEY:-}"
+      unset ANTHROPIC_API_KEY
+      unset AI_SANDBOX_CLAUDE_CREDENTIALS_FILE
+    }
+    cleanup() {
+      if [ -n "${WARNKEY_ORIG_KEY}" ]; then export ANTHROPIC_API_KEY="${WARNKEY_ORIG_KEY}"; else unset ANTHROPIC_API_KEY; fi
+      unset AI_SANDBOX_CLAUDE_CREDENTIALS_FILE
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'warns when a staged credential and a host ANTHROPIC_API_KEY are both present'
+      export AI_SANDBOX_CLAUDE_CREDENTIALS_FILE='/tmp/fake-artifact.json'
+      export ANTHROPIC_API_KEY='fake-key-not-a-real-credential'
+      When call warn_anthropic_api_key_precedence
+      The status should be success
+      The stderr should include 'ANTHROPIC_API_KEY'
+      The stderr should include 'OUTRANKS'
+      The output should eq ''
+    End
+
+    It 'is silent when no credential was staged'
+      export ANTHROPIC_API_KEY='fake-key-not-a-real-credential'
+      When call warn_anthropic_api_key_precedence
+      The status should be success
+      The stderr should eq ''
+    End
+
+    It 'is silent when ANTHROPIC_API_KEY is unset'
+      export AI_SANDBOX_CLAUDE_CREDENTIALS_FILE='/tmp/fake-artifact.json'
+      When call warn_anthropic_api_key_precedence
+      The status should be success
+      The stderr should eq ''
+    End
+
+    It 'is silent when ANTHROPIC_API_KEY is set but empty'
+      export AI_SANDBOX_CLAUDE_CREDENTIALS_FILE='/tmp/fake-artifact.json'
+      export ANTHROPIC_API_KEY=''
+      When call warn_anthropic_api_key_precedence
+      The status should be success
+      The stderr should eq ''
+    End
+  End
+
+  Describe 'command dispatch: mirror-mode credential compose wiring'
+    # End-to-end coverage of src/index.sh's regated CLEAN_SLATE either/or.
+    # The gate is inline top-level script logic, not a function, so -- same
+    # rationale as the other end-to-end Describe blocks in this file -- this
+    # runs the real built bin/ai-sandbox.sh via `When run script`.
+    #
+    # Same shape as the clean-slate fix-ssh block above (docker/security
+    # mocks, staged HOME, SSH listener), with clean_slate=false in the
+    # persisted config so the run takes the mirror-mode path. fix-ssh is the
+    # cheapest of the five intake commands to drive end to end.
+    #
+    # Assertions are on stderr, the recorded docker argv, and host filesystem
+    # state only -- never on stdout, whose per-instance informational lines
+    # all go through qecho() and are silenced by src/utils.sh's unconditional
+    # QUIET=1 default.
+    setup() {
+      MIRRORCRED_WORK_DIR="$(mktemp -d)"
+      export XDG_CACHE_HOME="${MIRRORCRED_WORK_DIR}/cache"
+      MIRRORCRED_MOCK_BIN="${MIRRORCRED_WORK_DIR}/mockbin"
+      mkdir -p "${MIRRORCRED_MOCK_BIN}"
+      MIRRORCRED_DOCKER_LOG="${MIRRORCRED_WORK_DIR}/docker_calls.log"
+      : > "${MIRRORCRED_DOCKER_LOG}"
+      export DISPATCH_DOCKER_LOG="${MIRRORCRED_DOCKER_LOG}"
+      config_json='{"version":1,"profiles":[],"mode":"","no_isolate_config":false,"clean_slate":false,"marketplaces":[],"plugins":[],"enable_all_plugins":false}'
+      export DISPATCH_CONFIG_B64="$(printf '%s' "${config_json}" | base64 | tr -d '\n')"
+      cat > "${MIRRORCRED_MOCK_BIN}/docker" <<'MOCK_DOCKER'
+#!/bin/bash
+printf '%s\n' "$*" >> "${DISPATCH_DOCKER_LOG}"
+case "$1" in
+  info) exit 0 ;;
+  ps) echo "ai-sandbox-mirrorcredtest"; exit 0 ;;
+  inspect)
+    if [[ "$*" == *"ai.sandbox.config"* ]]; then
+      echo "${DISPATCH_CONFIG_B64}"
+    fi
+    exit 0
+    ;;
+  *) exit 0 ;;
+esac
+MOCK_DOCKER
+      chmod +x "${MIRRORCRED_MOCK_BIN}/docker"
+      # Shadow `security` so the test never reads the real host Keychain.
+      cat > "${MIRRORCRED_MOCK_BIN}/security" <<'MOCK_SECURITY'
+#!/bin/bash
+exit 1
+MOCK_SECURITY
+      chmod +x "${MIRRORCRED_MOCK_BIN}/security"
+      export PATH="${MIRRORCRED_MOCK_BIN}:${PATH}"
+      export AI_SANDBOX_SKIP_PLUGIN_CHECK=1
+
+      # A staged HOME with NO ~/.claude at all -- the Keychain-only host that
+      # the stray-0644-file hazard is about.
+      MIRRORCRED_FAKE_HOME="${MIRRORCRED_WORK_DIR}/home"
+      mkdir -p "${MIRRORCRED_FAKE_HOME}"
+      export HOME="${MIRRORCRED_FAKE_HOME}"
+
+      MIRRORCRED_TOKEN_FILE="${MIRRORCRED_WORK_DIR}/token"
+      ( umask 077; printf '%s\n' 'sk-ant-oat01-FAKEMIRRORWIRING-000000000000' > "${MIRRORCRED_TOKEN_FILE}" )
+      unset AI_SANDBOX_CLAUDE_TOKEN_FILE
+      unset AI_SANDBOX_CLAUDE_CREDENTIALS_FILE
+      unset ANTHROPIC_API_KEY
+
+      MIRRORCRED_SSH_SOCK="${MIRRORCRED_WORK_DIR}/agent.sock"
+      python3 -c "
+import socket, time
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.bind('${MIRRORCRED_SSH_SOCK}')
+s.listen(1)
+time.sleep(30)
+" &
+      MIRRORCRED_SSH_LISTENER_PID=$!
+      sleep 0.3
+      export SSH_AUTH_SOCK="${MIRRORCRED_SSH_SOCK}"
+    }
+    cleanup() {
+      kill "${MIRRORCRED_SSH_LISTENER_PID}" 2>/dev/null || true
+      rm -rf "${MIRRORCRED_WORK_DIR}"
+      unset AI_SANDBOX_CLAUDE_TOKEN_FILE
+      unset AI_SANDBOX_CLAUDE_CREDENTIALS_FILE
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'stacks claude-credentials.yaml on top of mirror-claude.yaml when a credential is supplied'
+      export AI_SANDBOX_CLAUDE_TOKEN_FILE="${MIRRORCRED_TOKEN_FILE}"
+      When run script "$PWD/bin/ai-sandbox.sh" mirrorcredtest fix-ssh
+      The status should be success
+      # The either/or is no longer an either/or: BOTH are present.
+      The contents of file "${MIRRORCRED_DOCKER_LOG}" should include 'docker-compose.mirror-claude.yaml'
+      The contents of file "${MIRRORCRED_DOCKER_LOG}" should include 'docker-compose.claude-credentials.yaml'
+      # Clean-slate's own overlay is never applied on this path.
+      The contents of file "${MIRRORCRED_DOCKER_LOG}" should not include 'docker-compose.claude-auth.yaml'
+      # ...and the credential fragment is listed after the directory bind.
+      The contents of file "${MIRRORCRED_DOCKER_LOG}" should match pattern '*mirror-claude.yaml*claude-credentials.yaml*'
+      # The artifact and the pre-created mount point both exist.
+      The path "${XDG_CACHE_HOME}/ai-sandbox/mirrorcredtest/claude-credentials.json" should be file
+      The path "${MIRRORCRED_FAKE_HOME}/.claude/.credentials.json" should be file
+      The path "${XDG_CACHE_HOME}/ai-sandbox/mirrorcredtest/claude-credentials-mountpoint.created" should be file
+    End
+
+    It 'never puts the token into the compose invocation (requirement 6: no argv/env/label exposure)'
+      export AI_SANDBOX_CLAUDE_TOKEN_FILE="${MIRRORCRED_TOKEN_FILE}"
+      When run script "$PWD/bin/ai-sandbox.sh" mirrorcredtest fix-ssh
+      The status should be success
+      The contents of file "${MIRRORCRED_DOCKER_LOG}" should not include 'sk-ant-'
+      The stderr should not include 'sk-ant-'
+    End
+
+    It 'warns when the host ANTHROPIC_API_KEY would outrank the staged credential'
+      export AI_SANDBOX_CLAUDE_TOKEN_FILE="${MIRRORCRED_TOKEN_FILE}"
+      export ANTHROPIC_API_KEY='fake-key-not-a-real-credential'
+      When run script "$PWD/bin/ai-sandbox.sh" mirrorcredtest fix-ssh
+      The status should be success
+      The stderr should include 'OUTRANKS'
+    End
+
+    It 'leaves the compose list and the host ~/.claude exactly as before when no credential is supplied'
+      When run script "$PWD/bin/ai-sandbox.sh" mirrorcredtest fix-ssh
+      The status should be success
+      The contents of file "${MIRRORCRED_DOCKER_LOG}" should include 'docker-compose.mirror-claude.yaml'
+      The contents of file "${MIRRORCRED_DOCKER_LOG}" should not include 'docker-compose.claude-credentials.yaml'
+      The contents of file "${MIRRORCRED_DOCKER_LOG}" should not include 'docker-compose.claude-auth.yaml'
+      # No credential means no new host state anywhere: no artifact, no
+      # marker, and -- the stray-file check in miniature -- ~/.claude is not
+      # even created.
+      The path "${XDG_CACHE_HOME}/ai-sandbox/mirrorcredtest/claude-credentials.json" should not be exist
+      The path "${XDG_CACHE_HOME}/ai-sandbox/mirrorcredtest/claude-credentials-mountpoint.created" should not be exist
+      The path "${MIRRORCRED_FAKE_HOME}/.claude" should not be exist
+    End
+
+    It 'never removes or rewrites a pre-existing host credential file'
+      mkdir -p "${MIRRORCRED_FAKE_HOME}/.claude"
+      printf '%s' '{"claudeAiOauth":{"accessToken":"PRE-EXISTING-HOST-VALUE"}}' \
+        > "${MIRRORCRED_FAKE_HOME}/.claude/.credentials.json"
+      export AI_SANDBOX_CLAUDE_TOKEN_FILE="${MIRRORCRED_TOKEN_FILE}"
+      When run script "$PWD/bin/ai-sandbox.sh" mirrorcredtest fix-ssh
+      The status should be success
+      The contents of file "${MIRRORCRED_FAKE_HOME}/.claude/.credentials.json" should eq '{"claudeAiOauth":{"accessToken":"PRE-EXISTING-HOST-VALUE"}}'
+      # ai-sandbox did not create it, so it claims no authority to remove it.
+      The path "${XDG_CACHE_HOME}/ai-sandbox/mirrorcredtest/claude-credentials-mountpoint.created" should not be exist
+      # The bind still applies -- the container gets this instance's artifact.
+      The contents of file "${MIRRORCRED_DOCKER_LOG}" should include 'docker-compose.claude-credentials.yaml'
     End
   End
 End
