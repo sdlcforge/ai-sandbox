@@ -1,8 +1,10 @@
 # shellcheck shell=bash
 
 # Generate a docker compose override adding volume mounts for:
-#   - each installed plugin whose ${HOME}/.<plugin-name> dir exists on host
+#   - each installed plugin whose ${HOME}/.<plugin-name> dir exists on host (dot-dir auto-mounts)
 #   - each entry in ${HOME}/.config/ai-sandbox/volume-maps (see README)
+#   - each profile-declared `mounts:` entry (AI_SANDBOX_MOUNTS, phase-07/001-002)
+#   - each `file://` marketplace path (AI_SANDBOX_MARKETPLACES)
 # and an `extra_hosts` block for each caller-supplied `--add-host` spec
 # (CLI_ADD_HOST, populated by src/options.sh's `--add-host` parsing).
 # Writes a valid override to $1 even when nothing additional needs mounting.
@@ -51,11 +53,150 @@
 # (is_reserved_add_host_name(), src/utils.sh), so CLI_ADD_HOST can never
 # contain an entry for this name by the time this function runs; this
 # function does not re-check it.
+#
+# --- Four-source mount precedence and dedup (phase-07/003) -----------------
+#
+# docs/ai-sandbox-profiles-spec.md's "Declared mounts and mount-source
+# precedence" section is the normative contract this block implements; the
+# summary below exists only to orient a reader of this file.
+#
+# generate_volume_override() has four independent mount sources:
+#   1. ${HOME}/.config/ai-sandbox/volume-maps (machine-local, user-owned)
+#   2. profile-declared `mounts:` (AI_SANDBOX_MOUNTS, from profile-installer.js)
+#   3. ~/.<plugin> dot-dir auto-mounts (derived from installed plugins)
+#   4. `file://` marketplace auto-mounts (derived from AI_SANDBOX_MARKETPLACES)
+#
+# Precedence, highest to lowest, is exactly that order: volume-maps is the
+# machine-local escape hatch and must always be able to override a shared
+# profile's declared mount; a declared mount is explicit and outranks the two
+# auto-derived sources; the dot-dir auto-mount outranks the marketplace
+# auto-mount so that a `file://` marketplace living at exactly ~/.<plugin>
+# resolves in favor of the read-write dot-dir mount, never silently
+# downgrading to the marketplace's read-only one.
+#
+# This is implemented as "first claim wins": _vo_claim_mount() is called in
+# the same precedence order the four blocks below appear in, and it drops
+# any later call for a destination already claimed. Processing order is
+# therefore also emission order (the spec: "the implementation processes
+# sources in the order above and emits winners in that same order"), so this
+# changes the previously-arbitrary line order of the generated override --
+# nothing depends on it, since no two winners can now share a destination
+# and Docker applies nested binds parent-before-child regardless of order.
+#
+# The dedup key is the normalized destination path (_vo_normalize_dst()):
+# duplicate separators collapsed, `.`/`..` resolved, trailing separator
+# stripped except for `/`. A collision identical to the winner in source path
+# and read-only mode is dropped silently (no information lost); a differing
+# collision is dropped with a warning naming both sources so a silently
+# discarded (or downgraded) mount -- the pre-existing defect this dedup rule
+# fixes -- is never silent again. See "What a collision does today" in the
+# spec doc for why this matters: Compose does not reject a same-destination
+# collision at container create the way the Docker engine does -- it merges
+# same-target `volumes:` entries before the container is created and the
+# last one wins, silently (empirically confirmed against Compose v5.3.0).
+#
+# Bash 3.2 (this launcher's minimum target, see CLAUDE.md) has no
+# associative arrays, so the "already claimed" set below is a handful of
+# plain parallel arrays scanned linearly -- O(n^2) in the total mount count,
+# which the spec calls out as a deliberate, bounded choice: only
+# single-digit-to-low-double-digit entry counts ever reach this comparison.
+
+# Normalizes an absolute (or relative) destination path for the mount dedup
+# key: collapses duplicate '/' separators, resolves '.'/'..' segments, and
+# strips a trailing separator except for the root itself. Symlinks are never
+# resolved -- the destination is a container path, and resolving it against
+# the host filesystem would be meaningless (docs/ai-sandbox-profiles-spec.md,
+# "Deduplication"). Bash-3.2-safe: no associative arrays, no negative array
+# indices (`unset` targets a computed non-negative index instead).
+function _vo_normalize_dst() {
+    local path="$1"
+    local abs=""
+    [[ "${path}" == /* ]] && abs="/"
+    local -a parts=()
+    local part
+    local IFS='/'
+    # shellcheck disable=SC2206 # deliberate '/'-delimited word split to walk path segments
+    local -a raw=(${path})
+    for part in "${raw[@]+"${raw[@]}"}"; do
+        case "${part}" in
+            ''|'.')
+                ;;
+            '..')
+                if [ "${#parts[@]}" -gt 0 ]; then
+                    unset "parts[$((${#parts[@]} - 1))]"
+                fi
+                ;;
+            *)
+                parts+=("${part}")
+                ;;
+        esac
+    done
+    local joined=""
+    for part in "${parts[@]+"${parts[@]}"}"; do
+        joined="${joined}/${part}"
+    done
+    if [ -z "${joined}" ]; then
+        joined="/"
+    fi
+    if [ -z "${abs}" ]; then
+        joined="${joined#/}"
+        [ -z "${joined}" ] && joined="."
+    fi
+    printf '%s' "${joined}"
+}
+
+# Claims a mount destination for the four-source dedup/precedence rule
+# described above. Callers MUST invoke this in precedence order (highest
+# first) -- precedence is expressed purely as "the first call for a given
+# destination wins" -- and generate_volume_override() does so via the four
+# source blocks in the order they appear in that function.
+#
+# Appends to the _VO_WIN_* arrays on a successful claim. These are plain
+# globals rather than `local` to generate_volume_override(), and are reset by
+# it at the start of every call: bash 3.2 has no nameref support, so a
+# helper function can't hand an array back to its caller any other way (same
+# rationale as term_forward_args()'s TERM_FORWARD_ARGS global, src/utils.sh).
+#
+# $1 src (already expanded/resolved by the caller's source block)
+# $2 dst (already expanded/resolved by the caller's source block)
+# $3 read-only flag, exactly "true" or "false"
+# $4 a human-readable label naming the source, used only in the collision
+#    warning below
+function _vo_claim_mount() {
+    local src="$1" dst="$2" ro="$3" label="$4"
+    local dst_norm
+    dst_norm="$(_vo_normalize_dst "${dst}")"
+
+    if [ "${#_VO_WIN_DST_NORM[@]}" -gt 0 ]; then
+        local i
+        for ((i = 0; i < ${#_VO_WIN_DST_NORM[@]}; i++)); do
+            if [ "${_VO_WIN_DST_NORM[i]}" = "${dst_norm}" ]; then
+                if [ "${_VO_WIN_SRC[i]}" = "${src}" ] && [ "${_VO_WIN_RO[i]}" = "${ro}" ]; then
+                    : # identical to the winner -- silent drop, no information lost
+                else
+                    local winner_mode="" losing_mode=""
+                    [ "${_VO_WIN_RO[i]}" = "true" ] && winner_mode=' read-only'
+                    [ "${ro}" = "true" ] && losing_mode=' read-only'
+                    echo "Warning: mount destination '${dst}' is already claimed by ${_VO_WIN_LABEL[i]} ('${_VO_WIN_SRC[i]}'${winner_mode}); dropping ${label} ('${src}'${losing_mode}) for the same destination." 1>&2
+                fi
+                return 0
+            fi
+        done
+    fi
+
+    _VO_WIN_DST_NORM+=("${dst_norm}")
+    _VO_WIN_SRC+=("${src}")
+    _VO_WIN_DST+=("${dst}")
+    _VO_WIN_RO+=("${ro}")
+    _VO_WIN_LABEL+=("${label}")
+}
+
 function generate_volume_override() {
     local out="$1"
     local user_maps="${HOME}/.config/ai-sandbox/volume-maps"
-    local -a mounts=()
     local plugin name line src dst
+    local _entry _mounts_copy _rest _mode _ro
+    local _mp _host_path _mount_path _parent
     # Defensive local copy of CLI_ADD_HOST (global array set by
     # parse_options(), src/options.sh, always to at least `()`): under
     # `set -u`, unit tests that call this function directly (bypassing
@@ -69,17 +210,15 @@ function generate_volume_override() {
     # empty-string element and produce a spurious `extra_hosts:` entry below.
     local -a add_host_entries=("${CLI_ADD_HOST[@]+"${CLI_ADD_HOST[@]}"}")
 
-    # Skip host plugin directory mounts in clean-slate mode.
-    if [ "${AI_SANDBOX_CLEAN_SLATE:-false}" != "true" ]; then
-        while IFS= read -r plugin; do
-            [ -z "${plugin}" ] && continue
-            name=".${plugin}"
-            if [ -d "${HOME}/${name}" ]; then
-                mounts+=("${HOME}/${name}:${HOME}/${name}")
-            fi
-        done < <(list_installed_plugins)
-    fi
+    # Winning entries across all four sources, in precedence/emission order.
+    # See _vo_claim_mount()'s own comment above for why these are globals.
+    _VO_WIN_DST_NORM=()
+    _VO_WIN_SRC=()
+    _VO_WIN_DST=()
+    _VO_WIN_RO=()
+    _VO_WIN_LABEL=()
 
+    # --- Source 1 (highest precedence): ~/.config/ai-sandbox/volume-maps ---
     if [ -f "${user_maps}" ]; then
         while IFS= read -r line || [ -n "${line}" ]; do
             line="${line%%#*}"
@@ -102,16 +241,72 @@ function generate_volume_override() {
                 "${HOME}/playground"/*|"${HOME}/playground")
                     ;;
                 *)
-                    mounts+=("${src}:${dst}")
+                    _vo_claim_mount "${src}" "${dst}" false "a volume-maps entry"
                     ;;
             esac
         done < "${user_maps}"
     fi
 
+    # --- Source 2: profile-declared `mounts:` (AI_SANDBOX_MOUNTS) -----------
+    # Encoding: '|'-joined "<src>:<dst>:<mode>" entries, mode literally "rw"
+    # or "ro" (docs/ai-sandbox-profiles-spec.md, "Transport from the
+    # installer to bash"). src/dst are already fully resolved and defaulted
+    # by profile-installer.js, and are guaranteed free of ':' and '|' by its
+    # character-restriction validation, so a plain split is unambiguous.
+    # profile-installer.js has already deduplicated *within* this source
+    # across composed profiles; the claim below dedups *across* sources.
+    if [ -n "${AI_SANDBOX_MOUNTS:-}" ]; then
+        _mounts_copy="${AI_SANDBOX_MOUNTS}"
+        while [ -n "${_mounts_copy}" ]; do
+            _entry="${_mounts_copy%%|*}"
+            if [ "${_entry}" = "${_mounts_copy}" ]; then
+                _mounts_copy=""
+            else
+                _mounts_copy="${_mounts_copy#*|}"
+            fi
+            [ -z "${_entry}" ] && continue
+            src="${_entry%%:*}"
+            _rest="${_entry#*:}"
+            dst="${_rest%%:*}"
+            _mode="${_rest#*:}"
+            if [ "${_mode}" = "ro" ]; then
+                _ro=true
+            else
+                _ro=false
+            fi
+            # Skip (and warn -- unlike the other three sources' silent skip,
+            # a declared mount is something a profile author explicitly
+            # asked for) when the destination falls inside ${HOME}/playground:
+            # same rationale as the volume-maps skip above.
+            case "${dst}" in
+                "${HOME}/playground"/*|"${HOME}/playground")
+                    echo "Warning: skipping declared mount '${src}:${dst}' -- the destination is under \${HOME}/playground, which docker-compose.yaml already bind-mounts read-write unconditionally (and --static-playground overlays); a redundant mount here would be a no-op at best and a silent downgrade or write-isolation bypass at worst." 1>&2
+                    ;;
+                *)
+                    _vo_claim_mount "${src}" "${dst}" "${_ro}" "a profile mounts: entry"
+                    ;;
+            esac
+        done
+    fi
+
+    # --- Source 3: ~/.<plugin> dot-dir auto-mounts --------------------------
+    # Skip host plugin directory mounts in clean-slate mode. A dot-dir mount
+    # destination (${HOME}/.<plugin>) can never fall under ${HOME}/playground
+    # -- distinct top-level names -- so this source needs no playground guard.
+    if [ "${AI_SANDBOX_CLEAN_SLATE:-false}" != "true" ]; then
+        while IFS= read -r plugin; do
+            [ -z "${plugin}" ] && continue
+            name=".${plugin}"
+            if [ -d "${HOME}/${name}" ]; then
+                _vo_claim_mount "${HOME}/${name}" "${HOME}/${name}" false "a ~/.<plugin> dot-dir auto-mount"
+            fi
+        done < <(list_installed_plugins)
+    fi
+
+    # --- Source 4 (lowest precedence): `file://` marketplace auto-mounts ---
     # Add read-only bind mounts for file:// marketplace paths so they resolve
     # identically inside the container (source == target path).
     if [ -n "${AI_SANDBOX_MARKETPLACES:-}" ]; then
-        local _mp _host_path
         local _mktplaces_copy="${AI_SANDBOX_MARKETPLACES}"
         while [ -n "${_mktplaces_copy}" ]; do
             _mp="${_mktplaces_copy%%|*}"
@@ -129,7 +324,6 @@ function generate_volume_override() {
                     # If the file lives inside .claude-plugin/, source paths in
                     # the manifest are relative to the project root (parent of
                     # .claude-plugin/), so mount that grandparent instead.
-                    local _mount_path _parent
                     if [ -f "${_host_path}" ]; then
                         _parent="$(dirname "${_host_path}")"
                         if [ "$(basename "${_parent}")" = ".claude-plugin" ]; then
@@ -150,9 +344,32 @@ function generate_volume_override() {
                         "${HOME}/playground"/*|"${HOME}/playground")
                             ;;
                         *)
-                            mounts+=("${_mount_path}:${_mount_path}:ro")
+                            _vo_claim_mount "${_mount_path}" "${_mount_path}" true "a file:// marketplace auto-mount"
                             ;;
                     esac
+                    ;;
+            esac
+        done
+    fi
+
+    # A surviving mount whose destination is strictly under ${HOME}/.config
+    # is applied at container create but then shadowed by the copy-on-write
+    # config overlay (02-overlay-config) mounted there during init, when that
+    # overlay is active (mirror mode without --no-isolate-config) -- harmless
+    # but ineffective, so warn rather than skip (docs/ai-sandbox-profiles-spec.md,
+    # "Reserved and skipped destinations"). Read EFFECTIVE_MODE/
+    # NO_ISOLATE_CONFIG in nounset-safe `${VAR:-default}` form: unit tests
+    # call generate_volume_override() directly, without parse_options() ever
+    # having run.
+    if [ "${#_VO_WIN_DST[@]}" -gt 0 ] \
+        && [ "${EFFECTIVE_MODE:-mirror}" = "mirror" ] \
+        && [ "${NO_ISOLATE_CONFIG:-false}" != "true" ]; then
+        local _cfg_dir="${HOME}/.config"
+        local j
+        for ((j = 0; j < ${#_VO_WIN_DST[@]}; j++)); do
+            case "${_VO_WIN_DST[j]}" in
+                "${_cfg_dir}"/*)
+                    echo "Warning: mount destination '${_VO_WIN_DST[j]}' is under \${HOME}/.config; the copy-on-write config overlay shadows it at container init in mirror mode, so the bind has no effect. Pass --no-isolate-config to make it take effect." 1>&2
                     ;;
             esac
         done
@@ -161,13 +378,26 @@ function generate_volume_override() {
     {
         printf 'services:\n'
         printf '  ai-sandbox:\n'
-        if [ "${#mounts[@]}" -eq 0 ]; then
+        if [ "${#_VO_WIN_SRC[@]}" -eq 0 ]; then
             printf '    volumes: []\n'
         else
             printf '    volumes:\n'
-            local m
-            for m in "${mounts[@]}"; do
-                printf '      - %s\n' "${m}"
+            # Emitted as single-quoted YAML scalars (embedded `'` doubled)
+            # rather than bare/unquoted, per docs/ai-sandbox-profiles-spec.md's
+            # "Emitted compose output": an unquoted path containing ` #`
+            # truncates at the `#` (YAML starts a comment mid-scalar), and
+            # Compose then parses the truncated src-only remainder as an
+            # anonymous named volume -- a silent data-loss shape. Quoting
+            # here hardens all four sources, not just the new one, since they
+            # share this one emission loop.
+            local k entry_plain entry_quoted
+            for ((k = 0; k < ${#_VO_WIN_SRC[@]}; k++)); do
+                entry_plain="${_VO_WIN_SRC[k]}:${_VO_WIN_DST[k]}"
+                if [ "${_VO_WIN_RO[k]}" = "true" ]; then
+                    entry_plain="${entry_plain}:ro"
+                fi
+                entry_quoted="${entry_plain//\'/\'\'}"
+                printf "      - '%s'\n" "${entry_quoted}"
             done
         fi
         # Only the ai-sandbox service needs extra_hosts: firewall-init shares
