@@ -1,4 +1,6 @@
 version: 1
 name: ai-sandbox Copy-on-Write Mounts
 leadProject: ai-sandbox
-waves: []
+waves:
+    - name: ai-sandbox-cow-feature
+      planGroups: []
