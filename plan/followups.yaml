@@ -998,3 +998,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Flow-side feedback items (informational hand-off for the separate flow project''s own plan, not actionable on the ai-sandbox side): (1) flow-claude setup is now a real prerequisite for --sandbox and must be checked/reported clearly; (2) the input contract AI_SANDBOX_CLAUDE_TOKEN_FILE requires in-place writes, contradicting flow-claude''s own account-config.sh mktemp+mv atomic-write convention; (3) ANTHROPIC_API_KEY is passed into every container and outranks the placed credential in headless mode - flow should consider suppressing it for sandbox launches or documenting the precedence loudly.'
+    - title: plan/followups.yaml has diverged between this
+      id: am8y
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:doc-updates
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'plan/followups.yaml has diverged between this plan branch and main: followup XZgW exists on main (added there directly, predating or outside this plan branch''s own history) but not in this plan branch''s copy. This is expected, by-design divergence for an in-progress plan - followups.yaml reconciles naturally at plan close-out when the plan branch merges into main (git merge combines both changesets; the random ID scheme avoids collisions). No action needed now; will resolve at close-out.'
