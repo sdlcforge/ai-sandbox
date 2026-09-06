@@ -285,7 +285,7 @@ phases:
             branch: plan/flow-claude-ai-sandbox-08-004
             commit:
                 - 841eec9
-            merge: null
+            merge: 3b6972a90789ce10c4a3ec187c1db5e93257e06c
         - number: 5
           slug: credential-transport-documentation
           title: Credential Transport Documentation
