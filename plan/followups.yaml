@@ -203,18 +203,6 @@ items:
         - effort:unspecified
         - plan/phase:doc-updates
       text: '[phase-02-doc-updates/001-update-architecture-docs.md] Minor process note: the task doc''s own Metadata lines named role_doc: architect-cloud.md and task-procedure: update-architecture-docs/SKILL.md, differing from the architect-backend.md role and implement-task-only skill chain actually dispatched. The agent additionally consulted the task-doc-named update-architecture-docs/SKILL.md procedure on its own initiative since the task doc''s own Purpose and scope named it. No impact on output quality, but worth checking whether task-doc authoring and dispatch role-derivation are drifting apart for this task type.'
-    - title: 7 pre-existing make test.unit failures (ai_sa
-      id: BV5P
-      date: "2026-07-14"
-      tags:
-        - type:bug
-        - priority:unspecified
-        - effort:unspecified
-        - plan/phase:playground-isolation
-        - plan/phase:add-host-passthrough
-        - plan/phase:concurrent-resource-namespacing
-        - plan/phase:test-isolation-foundation
-      text: '[First confirmed at phase-01-playground-isolation/001-cli-flag-and-config-persistence.md (2026-07-14); most-detailed confirmation at phase-01-add-host-passthrough/002-thread-add-host-extra-hosts.md (2026-07-18); independently re-confirmed at least three more times through phase-02-concurrent-resource-namespacing and phase-01-test-isolation-foundation (2026-07-26)] 7 pre-existing make test.unit failures (ai_sandbox_spec.sh lines 3181,3190,3199,3273,3283,3293,3392 -- teardown/dropped-profile/fix-ssh dispatch regressions, around profile-restore teardown warnings, dropped-profile sidecar proxy-compose-file inclusion, and fix-ssh clean-slate credential preservation) are confirmed present on baseline via repeated independent git-stash A/B comparisons, unrelated to any of the tasks that flagged them. This is the most repeatedly re-discovered item in this log (independently flagged at least six separate times across four phases spanning 2026-07-14 through 2026-07-26) -- make test.unit does not exit 0 in this environment regardless of task diff, which affects how "validation passes" should be interpreted for any task in this repo. Strongly recommend a dedicated fix task rather than continuing to re-flag it per-task.'
     - title: Observed ./bin/ai-sandbox.sh start <name> pro
       id: UoDr
       date: "2026-07-18"
