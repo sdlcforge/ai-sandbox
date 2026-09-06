@@ -201,18 +201,32 @@ phases:
           slug: integration-coverage-declared-mounts
           title: Integration Coverage For Declared Mounts
           path: phase-07-profile-declared-mounts/005-integration-coverage-declared-mounts.md
-          done: false
+          done: true
           tier: sonnet-high
+          digest: 'Added test/integration/declared_mounts_spec.sh, proving the phase-07 mounts: mechanism end-to-end against a real container: presence at destination, a genuine read-write bind (container write visible on host), and kernel-enforced read-only rejection - all 6 examples pass cleanly both standalone and inside a full make test.integration run. The full suite itself does not exit 0, but every one of its 15 failures sits in pre-existing, previously-untouched spec files with an airtight scope argument (this diff adds one file and edits nothing else) plus independent followups.yaml corroboration (AQag and the qecho-pollution entry) that the suite was already broken as a whole before this task. make lint clean.'
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/flow-claude-ai-sandbox-07-005
+            commit:
+                - bc254a7
+            merge: fb1a6e28a067802f9ed5c4b003f306d9debecd7d
         - number: 6
           slug: document-declared-mounts
           title: Document Declared Mounts And Report The Flow Profile Shape
           path: phase-07-profile-declared-mounts/006-document-declared-mounts.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: 'Rewrote README.md''s Declaring additional mounts section to lead with the profile mounts: field, demoting ~/.config/ai-sandbox/volume-maps to the machine-local escape-hatch role and cross-linking the spec''s four-source precedence section. Reconciled docs/ai-sandbox-profiles-spec.md against tasks 002-005''s actual shipped code by direct source inspection and found it already accurate - no spec edit needed. Flow-side hand-off deliverable stated: a Flow profile should declare mounts: [{src: /Users/zane/.local/share/sdlcforge-flow-source}] (read-write, identity destination) since the existing :ro marketplace auto-mount cannot express what 11-flow-tools-provision needs.'
+          git:
+            branch: plan/flow-claude-ai-sandbox-07-006
+            commit:
+                - 868d6eb
+            merge: ca2e3ca3e8f07b7cbb1162fc1d3623c5ec644737
+        - number: 7
+          slug: harden-reserved-destination-check
+          title: Harden The Reserved-Destination Check Against Filesystem Aliases
+          path: phase-07-profile-declared-mounts/007-harden-reserved-destination-check.md
+          done: false
+          tier: opus-high
           git:
             branch: null
             commit: []

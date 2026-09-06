@@ -146,8 +146,36 @@ These are mounted into the container with no configuration needed:
 ### Declaring additional mounts
 
 Plugins that store state outside both of the above locations (e.g. under
-`~/.local/share/<name>`, `~/.cache/<name>`, or somewhere bespoke) must be
-declared in `~/.config/ai-sandbox/volume-maps`. Format:
+`~/.local/share/<name>`, `~/.cache/<name>`, or somewhere bespoke) need an
+extra bind mount. There are two ways to declare one:
+
+**A profile's [`mounts:` field](docs/ai-sandbox-profiles-spec.md#mounts-list-of-objects)**
+is the shareable, declarative option, and the one to reach for first: the
+mount travels with the profile, so anyone who composes it gets the same bind
+without a manual local edit. Each entry is read-write by default and defaults
+`dst` to the resolved `src` (an identity mount):
+
+```yaml
+mounts:
+  # Identity mount, read-write by default.
+  - src: ~/.local/share/weird-plugin
+
+  # Explicit dst and read-only mode.
+  - src: fixtures/seed-data
+    dst: /opt/seed-data
+    read_only: true
+```
+
+See [`docs/ai-sandbox-profiles-spec.md`](docs/ai-sandbox-profiles-spec.md#mounts-list-of-objects)
+for the full field reference — `src`/`dst` resolution and expansion, the
+missing-`src`/`optional: true` behavior, and how a declared mount composes
+and dedupes against the container's other automatic mount sources
+(`~/.<plugin>` dot-dirs and `file://` marketplace checkouts).
+
+**`~/.config/ai-sandbox/volume-maps`** is the machine-local escape hatch, for
+a mount a shareable profile can't or shouldn't express — a one-off path
+that's only meaningful on your machine, or a local override that redirects
+what a shared profile declares. Format:
 
 ```
 # One mount per line. Lines starting with '#' and blank lines are ignored.
@@ -159,7 +187,10 @@ $HOME/.custom-state:/opt/custom-state
 ```
 
 `$HOME` and other environment variables in the file are expanded by the
-pre-flight script.
+pre-flight script. `volume-maps` outranks a profile's `mounts:` at the same
+destination, so a `volume-maps` line always wins a collision — see
+[declared mounts and mount-source precedence](docs/ai-sandbox-profiles-spec.md#declared-mounts-and-mount-source-precedence)
+for the full four-source precedence rule.
 
 ### Automatic dev-tooling provisioning: the `flow` plugin
 
