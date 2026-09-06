@@ -878,3 +878,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: clean was exercised at dispatch/unit level but not against live Docker (deliberate - do_clean_images() removes every ai-sandbox:* image on the host, and other worktrees were running concurrently against those images). Its credential teardown uses the same remove_claude_credentials_state() call as delete's.
+    - title: Stray image ai-sandbox:profile-49a9dbc1-home7
+      id: LOPU
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:mirror-mode-credentials
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: Stray image ai-sandbox:profile-49a9dbc1-home74b3707d from the live sweep could not be removed at cleanup since an unrelated concurrent-session container had started from it (no ai.sandbox.* labels) - safe to remove once that container is gone. All of this task's own staged HOME, containers, volumes, and networks were removed.
