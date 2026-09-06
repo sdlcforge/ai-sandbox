@@ -181,7 +181,8 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/flow-claude-ai-sandbox-07-003
-            commit: []
+            commit:
+                - 9313d0b
             merge: null
         - number: 4
           slug: add-mounts-to-container-identity
