@@ -224,6 +224,7 @@ phases:
           path: phase-08-mirror-mode-credentials/001-token-intake-and-transport-decision.md
           done: false
           tier: opus-high
+          digest: 'Empirically settled mirror-mode credential intake and transport. Requirement 1: confirmed the file-based claude setup-token route works, with the correct claudeAiOauth JSON shape (refreshToken must be null, not empty string, per the logged-out predicate in claude''s own bundle). Requirement 2: chose transport A2 (nested single-file bind at the machine-default ~/.claude/.credentials.json path) over A1 (env-var-relocated CLAUDE_SECURESTORAGE_CONFIG_DIR), because A1 is verified to break under flow-claude''s own credential-isolation mechanism (it deliberately empties/redirects that same env var for token-free and account-branch launches, which would make an in-container flow-claude find no credential). Requirement 4: defined the input contract as AI_SANDBOX_CLAUDE_TOKEN_FILE=<path> (never a raw token in argv/env), validated via awk without ever touching a shell variable, with jq --rawfile writing the artifact. New src/claude-credentials.sh module, wired into src/index.sh''s dispatch (gated on CLEAN_SLATE != true, with a warn-and-skip on --clean). 34 new unit examples, all passing; make lint/build clean; no-input invocation produces byte-identical docker compose config output; fail-closed on malformed/missing token with no docker compose invocation at all.'
           git:
             branch: plan/flow-claude-ai-sandbox-08-001
             commit:
