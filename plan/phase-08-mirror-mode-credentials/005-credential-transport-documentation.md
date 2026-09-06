@@ -154,3 +154,153 @@ authoritative; note the divergence in the report rather than documenting the pla
 - Tasks [001](./001-token-intake-and-transport-decision.md),
   [002](./002-credential-compose-wiring.md), [003](./003-credential-lifecycle-and-teardown.md), and
   [004](./004-mirror-mode-auth-integration-coverage.md) — the shipped behavior this documents.
+
+## Status
+
+**Outcome: succeeded.** Implemented 2026-09-05. Read tasks 001–004's task docs (including their
+`## Status` sections) and their merged diffs in this worktree before writing anything; every factual
+claim below traces to the merged code, not to the phase plan.
+
+### Requirement 1 — the `README.md` tradeoff statement
+
+Added a new top-level `## Claude Code credentials in sandbox mode` section to `README.md`
+(placed after the identity-mirroring cluster — Config isolation / Playground isolation / Concurrency
+invariant — and before `## SSH agent forwarding`, following the existing `## <Topic>` + `### Security
+caveat` pattern already used by `## Docker access` and `## Network access`). No existing
+"credential"/`--clean` section existed anywhere in `README.md` to fold this into — `--clean` was
+previously documented only in `src/help.sh`'s CLI help text, not in the README — so this is the
+README's first treatment of Claude Code authentication; the new section is the natural home for all
+such material going forward. Covers, at minimum: how to supply a credential
+(`AI_SANDBOX_CLAUDE_TOKEN_FILE`), the unchanged no-input behavior, the fail-closed error on an
+unusable input, the per-instance `0600` at-rest location and its removal by `delete`/`clean`, the
+separate-accounts-by-design model and its user-visible consequence, the transport-A2 transient
+host-side exposure (the `.tmp.<8 hex>` refresh-staging file and the pre-created zero-length mount
+point, with a pointer to the architecture doc for exactly when the mount point can outlive an
+instance), the `--clean` interaction, and — in its own `### Security caveat` subsection — the
+`ANTHROPIC_API_KEY` precedence gotcha and the plaintext-at-rest tradeoff stated outright. Links to
+`docs/architecture.md`'s new mechanism section rather than duplicating it.
+
+### Requirement 2 — the `docs/architecture.md` mechanism section
+
+Added a new `### Mirror-mode Claude credentials` subsection under `## Key design decisions`,
+positioned immediately before `### Config persistence and restore` (which references the credential
+dimension). Covers: where the credential comes from and the explicit, deliberately-not-extended
+boundary with `src/credentials.sh`'s `--clean`-only Keychain path; the per-instance artifact (path,
+mode, exact JSON shape, and why each field is shaped the way it is); the write-in-place contract and
+why it's the opposite of this codebase's own `mktemp`+`mv` convention (`src/utils.sh`,
+`src/status.sh`) and of `flow-claude`'s `account-config.sh`; the compose fragment and the
+no-longer-either/or mirror/clean-slate selection, including that `04-write-credentials` stays
+clean-slate-only; why the design works (the `EBUSY` fallback in Claude Code's own write-retry set,
+explicitly named as a **Claude Code 2.1.261**-specific dependency, not an inferred guarantee) and why
+the verified-but-rejected A1 alternative (`CLAUDE_SECURESTORAGE_CONFIG_DIR`) was not chosen; the
+mount-point pre-creation and stray-`0644`-file hazard; the `ai.sandbox.claude-credentials`
+presence-only container-identity label and the `claude_credentials` eleventh config-record field; the
+full teardown story including the cross-instance decision and the "left behind permanently" outcome
+task 003 flagged as the behavior this task documents; and the `ANTHROPIC_API_KEY` precedence gotcha.
+
+Also revised `### Config persistence and restore` regardless, per the task doc's explicit instruction
+that it needed revision either way: the field enumeration now lists `claude_credentials` as the
+additive eleventh field (was ten), `restore_saved_config()`'s "rehydrates all ten input globals" is
+now eleven, `running_config_matches()`'s label enumeration now includes
+`ai.sandbox.claude-credentials` (nine additional derived labels is now ten), and a new sentence notes
+that the `AI_SANDBOX_CREDENTIALS_JSON_B64` pattern `AI_SANDBOX_CONFIG_B64` was modeled on now covers
+only the clean-slate path, since mirror mode's own credential uses an unrelated, file-bind-based
+mechanism.
+
+**`ai.sandbox.mounts` was already present in the `running_config_matches()` label list** by the time
+this task ran (added by `584c2fe`, a phase-07 task that merged after task 003 wrote its note) — the
+independent gap task 003 flagged from phase-07/004 was already closed, so no action was needed there.
+
+### Requirement 3 — the `flow`-side feedback (verbatim for the manager to relay)
+
+1. **A new, real prerequisite for `--sandbox`: `flow-claude setup` must have been run.** Sandbox mode
+   now depends on `flow-claude`'s own account store holding a usable token. The
+   `sandbox-launch-mode` / instance-lifecycle design must check for a configured account and report
+   its absence clearly — pointing at `flow-claude setup` — rather than letting the launch proceed to
+   an `ai-sandbox`-side fail-closed error or a container that dies at `/login`. `ai-sandbox` cannot
+   produce that message itself: it cannot distinguish "caller has no account" from "caller never
+   intended to supply a token".
+2. **The exact input contract**, as tasks 001–002 built and shipped it:
+   `AI_SANDBOX_CLAUDE_TOKEN_FILE=<absolute path>` — a regular, readable file whose single non-blank
+   line is a `claude setup-token` value (`sk-ant-oat01-…`, matched against
+   `^sk-ant-[A-Za-z0-9_-]+$`, 20–4096 characters). The token value itself must never be an
+   `ai-sandbox` input in any other form: not in argv, not as a shell variable. **In-place-write
+   constraint on any host-side writer of the bind source**: write with `> file` or
+   `open`+`truncate`+`write`, **never** `mktemp` + `mv` — a host-side rename-replace while the
+   container is live leaves the mount root at `…//deleted` and the container path permanently
+   `ENOENT`. This directly contradicts `account-config.sh`'s deliberate `mktemp`+`mv` atomic-write
+   contract, so `flow-claude`'s own writer of this file (if it ever writes the artifact directly
+   rather than only supplying the token) cannot reuse that pattern here.
+3. **`optional_env: [ANTHROPIC_API_KEY]` and the external-dependency risk register.**
+   Recommendation: the Flow profile can now drop `optional_env: [ANTHROPIC_API_KEY]` as *the*
+   documented authentication path for sandbox mode — `AI_SANDBOX_CLAUDE_TOKEN_FILE` is now the
+   primary, working path, and "authentication is an unsolved external dependency" can be struck from
+   `flow`'s external-dependency risk register on that basis. Caveat attached, from Requirement 1:
+   `ANTHROPIC_API_KEY` is still passed into every container from the host environment
+   (`docker/docker-compose.yaml`), and Claude Code's precedence ladder prefers it over the placed
+   credential outright in headless (`-p`) mode (and prompts for approval interactively) — so if
+   `ANTHROPIC_API_KEY` remains listed as `optional_env` anywhere in the Flow profile or its
+   documentation, a user who exports it will silently *not* use the credential
+   `AI_SANDBOX_CLAUDE_TOKEN_FILE` staged, with `ai-sandbox`'s own stderr warning being the only signal.
+   If the profile intends `AI_SANDBOX_CLAUDE_TOKEN_FILE` to be the primary path, `flow` should
+   consider actively unsetting/not-forwarding `ANTHROPIC_API_KEY` for sandbox launches, or otherwise
+   documenting the precedence loudly, rather than merely listing it as one more optional env var among
+   others.
+
+### Requirement 4 — verification sweep
+
+Every factual claim in both documents was checked against the merged worktree, not the plan. Checks
+performed (paths and greps, not diligence assertions):
+
+- Read `src/claude-credentials.sh` in full (all 765 lines) and cross-checked every documented
+  behavior against its code and header comments.
+- Read `src/index.sh`'s credential-intake block (~lines 480–625), the config-record assembly
+  (~lines 225–320), and the `COMPOSE_FILES` assembly (~lines 564–625).
+- Read `docker/docker-compose.claude-credentials.yaml`, `docker/docker-compose.mirror-claude.yaml`,
+  and `docker/docker-compose.yaml`'s `labels:` block (confirmed neither bind carries `:ro`, confirmed
+  the exact label text and its position in the label block, confirmed `ANTHROPIC_API_KEY` passthrough
+  at `docker-compose.yaml:177`).
+- `grep -n 'CLAUDE_CREDENTIALS' src/utils.sh` — confirmed `restore_saved_config()` rehydrates it
+  (line 1166) and `running_config_matches()` compares it (line 1292), and read the surrounding header
+  comments.
+- `grep -n 'AI_SANDBOX_CREDENTIALS_JSON_B64' src/credentials.sh docker/docker-compose.claude-auth.yaml
+  docker/rootfs/etc/cont-init.d/04-write-credentials` — confirmed the clean-slate mechanism is
+  untouched and disjoint from the new one.
+- `grep -n -i 'ten \|nine \|eight \|tenth\|ninth\|eighth' docs/architecture.md` (post-edit) — confirmed
+  no other stale field-count reference survived besides the ones this task updated.
+- `git log --oneline -- docs/architecture.md` — used to confirm the `ai.sandbox.mounts` label-list gap
+  task 003 flagged had already closed via a later phase-07 merge (`584c2fe`), before deciding not to
+  touch it.
+- `grep -rn --include='*.md' 'credentials\|CLAUDE_CODE_OAUTH_TOKEN\|\.credentials\.json' README.md
+  docs/` — reviewed all 48 matches; none contradicts the merged implementation and none claims
+  credentials require `--clean`.
+- `grep -n 'sk-ant-' README.md docs/architecture.md` — the only two example-token strings are
+  `sk-ant-oat01-…` (ellipsis, in prose) and a JSON example with an explicit `<the supplied token>`
+  placeholder; neither could be mistaken for a real credential.
+- `make lint` — clean (shellcheck across `src/`, `docker/`, `test/`; unaffected by this docs-only
+  change, run anyway per the task's Validation).
+
+### Affected files
+
+- `README.md` — new `## Claude Code credentials in sandbox mode` section (with a `### Security
+  caveat` subsection).
+- `docs/architecture.md` — new `### Mirror-mode Claude credentials` subsection, plus revisions to
+  `### Config persistence and restore`'s field enumeration, restore-count, and
+  `running_config_matches()` label enumeration.
+- `plan/phase-08-mirror-mode-credentials/005-credential-transport-documentation.md` — this file.
+
+### Assumptions relied on
+
+Both `## Assumptions` held: tasks 001–004 were confirmed landed and merged (their `## Status`
+sections and diffs were read from this worktree), and phase 10's later reconciliation pass is left to
+cover phases 5–7 and 9 — this task wrote only phase 8's own sections, accurately enough that phase 10
+should find nothing here to correct (per the task doc's own framing).
+
+### Flagged for the manager
+
+- `src/help.sh`'s CLI help text (the `--clean` line and the global `Environment:` block) does not
+  mention `AI_SANDBOX_CLAUDE_TOKEN_FILE` at all. This task's scope is `README.md`/`docs/architecture.md`
+  plus the task report, so `src/help.sh` was left untouched; worth a follow-up so the in-CLI help text
+  and the README stay in sync.
+- No other documentation gaps were found beyond the three the prior tasks handed off (all three are
+  addressed above); no new drift was introduced by tasks 001–004 that this sweep could find.
