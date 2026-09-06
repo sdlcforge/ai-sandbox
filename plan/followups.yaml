@@ -898,3 +898,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Follow-up candidate (noted in the task doc''s Assumptions): delete/clean still leave the per-instance cache directory itself (holding only docker-compose.generated.yaml after credential cleanup) - removing the whole directory looks right but was explicitly out of this task''s scope.'
+    - title: 'Task 005 input: a skipped cross-instance remo'
+      id: nOYH
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:mirror-mode-credentials
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Task 005 input: a skipped cross-instance removal leaves a zero-length 0600 file at ${HOME}/.claude/.credentials.json permanently (the marker is per-instance and goes with the instance) - not a secret, tolerated by Claude Code, reused by the next instance, overwritten by a host claude login. Worth documenting.'
