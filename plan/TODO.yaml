@@ -196,7 +196,7 @@ phases:
             branch: plan/flow-claude-ai-sandbox-07-004
             commit:
                 - 78f017b
-            merge: null
+            merge: f67dc25c0bbbf8d83bfcd6610fc01266eaa2be23
         - number: 5
           slug: integration-coverage-declared-mounts
           title: Integration Coverage For Declared Mounts
