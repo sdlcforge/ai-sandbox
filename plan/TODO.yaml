@@ -229,7 +229,8 @@ phases:
           tier: opus-high
           git:
             branch: plan/flow-claude-ai-sandbox-07-007
-            commit: []
+            commit:
+                - 584c2fe
             merge: null
     - number: 8
       slug: mirror-mode-credentials
