@@ -278,7 +278,7 @@ phases:
           slug: mirror-mode-auth-integration-coverage
           title: Mirror-Mode Auth Integration Coverage
           path: phase-08-mirror-mode-credentials/004-mirror-mode-auth-integration-coverage.md
-          done: false
+          done: true
           tier: sonnet-high
           digest: 'Added test/integration/mirror_mode_auth_spec.sh (three-layer coverage: fake-token wire proof via a local in-container HTTP sink, an opt-in real-completion layer gated on AI_SANDBOX_TEST_CLAUDE_TOKEN, and a no-credential regression/stray-file guard) plus its supporting sink script; src/ and docker/ untouched. Standalone and full-suite runs of this file both passed (12/12, 1 expected skip since no real token was available); make lint/build/test.unit all green (657/0). make test.integration''s full-target exit is non-zero due to 16 pre-existing, environment-specific failures in unrelated files (network egress, docker-socket-proxy, Keychain, SSH agent) - none touched by this task.'
           git:
