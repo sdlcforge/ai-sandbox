@@ -1745,19 +1745,23 @@ Describe 'ai-sandbox.sh'
     # separate single-field calls collapsed into 1 multi-field call, later
     # extended to 10 fields for allow-egress, then to 11 for
     # static-playground, then to 14 for add-host/lan-cidr/host-listen-ports
-    # -- phase-01/003's add-host triad wiring and yS0R gap closure). Field
-    # order matches the function's own `read`: image hash mode no_isolate
-    # proxy clean marketplaces plugins enable_all allow_egress
-    # static_playground add_host lan_cidr host_ports. Uses the same ASCII
-    # Unit Separator (0x1F) as the implementation, not tab/pipe -- see the
-    # implementation comment for why. Existing callers that still pass fewer
-    # than 14 positional args are unaffected: printf leaves an unset
-    # trailing %s empty, which read()s into an empty trailing field -- the
-    # same default AI_SANDBOX_ALLOW_EGRESS/STATIC_PLAYGROUND/
-    # AI_SANDBOX_ADD_HOST/AI_SANDBOX_LAN_CIDR/AI_SANDBOX_HOST_LISTEN_PORTS
-    # has when a test doesn't set it.
+    # -- phase-01/003's add-host triad wiring and yS0R gap closure -- then to
+    # 15 for mounts, phase-07/004). Field order matches the function's own
+    # `read`: image hash mode no_isolate proxy clean marketplaces plugins
+    # enable_all allow_egress static_playground add_host mounts lan_cidr
+    # host_ports. Uses the same ASCII Unit Separator (0x1F) as the
+    # implementation, not tab/pipe -- see the implementation comment for why.
+    # Existing callers that still pass fewer than 15 positional args are
+    # unaffected: printf leaves an unset trailing %s empty, which read()s
+    # into an empty trailing field -- the same default
+    # AI_SANDBOX_ALLOW_EGRESS/STATIC_PLAYGROUND/AI_SANDBOX_ADD_HOST/
+    # AI_SANDBOX_MOUNTS/AI_SANDBOX_LAN_CIDR/AI_SANDBOX_HOST_LISTEN_PORTS has
+    # when a test doesn't set it. Callers that DO set a value in the
+    # lan_cidr/host_ports positions (13th/14th under the old 14-field scheme)
+    # must now pass an explicit mounts value (empty or not) ahead of them, or
+    # those two values silently shift into the wrong fields.
     mock_inspect_line() {
-      printf '%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\n' "$@"
+      printf '%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\n' "$@"
     }
 
     It 'returns 2 when no container is running'
@@ -2136,7 +2140,7 @@ Describe 'ai-sandbox.sh'
             echo "running"
           else
             mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
-              "" "" "false" "" "false" "" "192.168.1.0/24" "22,80"
+              "" "" "false" "" "false" "" "" "192.168.1.0/24" "22,80"
           fi
           return 0
         fi
@@ -2166,7 +2170,7 @@ Describe 'ai-sandbox.sh'
             echo "running"
           else
             mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
-              "" "" "false" "" "false" "" "192.168.1.0/24" "22,80"
+              "" "" "false" "" "false" "" "" "192.168.1.0/24" "22,80"
           fi
           return 0
         fi
@@ -2196,7 +2200,7 @@ Describe 'ai-sandbox.sh'
             echo "running"
           else
             mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
-              "" "" "false" "" "false" "" "192.168.1.0/24" "22,80"
+              "" "" "false" "" "false" "" "" "192.168.1.0/24" "22,80"
           fi
           return 0
         fi
@@ -2226,7 +2230,100 @@ Describe 'ai-sandbox.sh'
             echo "running"
           else
             mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
-              "" "" "false" "" "false" "" "" ""
+              "" "" "false" "" "false" "" "" "" ""
+          fi
+          return 0
+        fi
+      }
+      When call running_config_matches
+      The status should eq 0
+    End
+
+    It 'returns success when the mounts label matches AI_SANDBOX_MOUNTS (phase-07/004)'
+      SANDBOX_NAME="test"
+      AI_SANDBOX_IMAGE_TAG="ai-sandbox:profile-abc"
+      PROFILE_COMPOSITION_HASH="abc"
+      EFFECTIVE_MODE=mirror
+      NO_ISOLATE_CONFIG=false
+      EFFECTIVE_PROXY=false
+      AI_SANDBOX_CLEAN_SLATE=false
+      AI_SANDBOX_MARKETPLACES=""
+      AI_SANDBOX_PLUGINS=""
+      AI_SANDBOX_ENABLE_ALL_PLUGINS=false
+      STATIC_PLAYGROUND=false
+      AI_SANDBOX_ADD_HOST=""
+      AI_SANDBOX_MOUNTS="/host/src:/container/dst:rw|/host/other:/container/other:ro"
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *".State.Status"* ]]; then
+            echo "running"
+          else
+            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+              "" "" "false" "" "false" "" "/host/src:/container/dst:rw|/host/other:/container/other:ro"
+          fi
+          return 0
+        fi
+      }
+      When call running_config_matches
+      The status should eq 0
+    End
+
+    It 'returns failure when the mounts label disagrees with AI_SANDBOX_MOUNTS (e.g. a profile mounts: edit on a container created with a different set)'
+      SANDBOX_NAME="test"
+      AI_SANDBOX_IMAGE_TAG="ai-sandbox:profile-abc"
+      PROFILE_COMPOSITION_HASH="abc"
+      EFFECTIVE_MODE=mirror
+      NO_ISOLATE_CONFIG=false
+      EFFECTIVE_PROXY=false
+      AI_SANDBOX_CLEAN_SLATE=false
+      AI_SANDBOX_MARKETPLACES=""
+      AI_SANDBOX_PLUGINS=""
+      AI_SANDBOX_ENABLE_ALL_PLUGINS=false
+      STATIC_PLAYGROUND=false
+      AI_SANDBOX_ADD_HOST=""
+      AI_SANDBOX_MOUNTS="/host/src:/container/dst:rw"
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *".State.Status"* ]]; then
+            echo "running"
+          else
+            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+              "" "" "false" "" "false" "" ""
+          fi
+          return 0
+        fi
+      }
+      When call running_config_matches
+      The status should eq 1
+    End
+
+    It 'returns success for a pre-existing container missing the ai.sandbox.mounts label entirely when the current invocation declares no mounts (compatibility: no false-positive recreate)'
+      SANDBOX_NAME="test"
+      AI_SANDBOX_IMAGE_TAG="ai-sandbox:profile-abc"
+      PROFILE_COMPOSITION_HASH="abc"
+      EFFECTIVE_MODE=mirror
+      NO_ISOLATE_CONFIG=false
+      EFFECTIVE_PROXY=false
+      AI_SANDBOX_CLEAN_SLATE=false
+      AI_SANDBOX_MARKETPLACES=""
+      AI_SANDBOX_PLUGINS=""
+      AI_SANDBOX_ENABLE_ALL_PLUGINS=false
+      STATIC_PLAYGROUND=false
+      AI_SANDBOX_ADD_HOST=""
+      # AI_SANDBOX_MOUNTS deliberately left unset, mirroring a current
+      # invocation with no profile-declared mounts.
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *".State.Status"* ]]; then
+            echo "running"
+          else
+            # No 13th field at all: simulates `docker inspect` on a
+            # container created before the ai.sandbox.mounts label existed,
+            # where the label key itself is absent (empty string), exactly
+            # like the legacy marketplaces/plugins/enable-all-plugins case
+            # above.
+            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+              "" "" "false" "" "false" ""
           fi
           return 0
         fi
@@ -3614,6 +3711,84 @@ Describe 'ai-sandbox.sh'
     End
   End
 
+  Describe 'do_status() — Mounts: display (ai.sandbox.mounts label decode, phase-07/004)'
+    setup() {
+      SANDBOX_NAME="test"
+      STATUS_JSON=false
+      STATUS_TEST_CHECK=false
+      AI_SANDBOX_SKIP_PLUGIN_CHECK=1
+    }
+    Before 'setup'
+
+    It 'renders a Mounts: section listing each declared entry (human output)'
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *"ai.sandbox.mounts"* ]]; then
+            echo "/host/src:/container/dst:rw|/host/ro-src:/container/ro-dst:ro"
+          elif [[ "$*" == *"State.Status"* ]]; then
+            echo "running"
+          fi
+          return 0
+        fi
+        return 0
+      }
+      When call do_status
+      The output should include 'Mounts:'
+      The output should include '/host/src -> /container/dst (rw)'
+      The output should include '/host/ro-src -> /container/ro-dst (ro)'
+    End
+
+    It 'omits the Mounts: section entirely when the label is absent or empty (human output)'
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *"State.Status"* ]]; then
+            echo "running"
+          fi
+          return 0
+        fi
+        return 0
+      }
+      When call do_status
+      The output should not include 'Mounts:'
+    End
+
+    It 'includes a "mounts" array of {src, dst, read_only} objects in --json output when the label is present'
+      STATUS_JSON=true
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *"ai.sandbox.mounts"* ]]; then
+            echo "/host/src:/container/dst:rw|/host/ro-src:/container/ro-dst:ro"
+          elif [[ "$*" == *"State.Status"* ]]; then
+            echo "running"
+          fi
+          return 0
+        fi
+        return 0
+      }
+      When call do_status
+      The output should include '"src": "/host/src"'
+      The output should include '"dst": "/container/dst"'
+      The output should include '"read_only": false'
+      The output should include '"src": "/host/ro-src"'
+      The output should include '"read_only": true'
+    End
+
+    It 'includes an empty "mounts" array in --json output when the label is absent'
+      STATUS_JSON=true
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *"State.Status"* ]]; then
+            echo "running"
+          fi
+          return 0
+        fi
+        return 0
+      }
+      When call do_status
+      The output should include '"mounts": []'
+    End
+  End
+
   Describe 'do_status() — host-access resolution-failure marker (phase-01/004)'
     # Helper: the marker content docker/init-firewall.sh's host-access `else`
     # branch writes (timestamp + reason), mirroring the real script's format.
@@ -4041,6 +4216,201 @@ Describe 'ai-sandbox.sh'
       printf '%s\n' '$HOME/other-dir' > "${HOME}/.config/ai-sandbox/volume-maps"
       When call generate_volume_override "${OUT}"
       The contents of file "${OUT}" should include "${HOME}/other-dir:${HOME}/other-dir"
+      The status should be success
+    End
+  End
+
+  Describe 'generate_volume_override() profile mounts: (AI_SANDBOX_MOUNTS, phase-07/003)' unit
+    # AI_SANDBOX_MOUNTS is set directly here rather than produced via
+    # bin/profile-installer.js, exactly as this block's sibling above sets
+    # AI_SANDBOX_MARKETPLACES directly -- task 003's task doc calls this out
+    # explicitly as the intended coupling: these tests exercise
+    # generate_volume_override()'s consumption of the already-resolved
+    # '|'-joined "<src>:<dst>:<mode>" transport
+    # (docs/ai-sandbox-profiles-spec.md, "Transport from the installer to
+    # bash"), independent of task 002's JSON parsing.
+    setup() {
+      export TMPDIR_MT="$(mktemp -d)"
+      export HOME="${TMPDIR_MT}"
+      export OUT="${TMPDIR_MT}/compose-override.yaml"
+      unset AI_SANDBOX_MARKETPLACES
+      unset AI_SANDBOX_CLEAN_SLATE
+      unset AI_SANDBOX_MOUNTS
+    }
+    cleanup() {
+      rm -rf "${TMPDIR_MT}"
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'adds a read-write bind mount for a declared mounts: entry (default/rw mode)'
+      export AI_SANDBOX_MOUNTS="/host/data:/opt/data:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/data:/opt/data'"
+      The status should be success
+    End
+
+    It 'adds a read-only bind mount for a declared mounts: entry with mode ro'
+      export AI_SANDBOX_MOUNTS="/host/data:/opt/data:ro"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/data:/opt/data:ro'"
+      The status should be success
+    End
+
+    It 'handles multiple pipe-separated declared mount entries'
+      export AI_SANDBOX_MOUNTS="/host/a:/opt/a:rw|/host/b:/opt/b:ro"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/a:/opt/a'"
+      The contents of file "${OUT}" should include "'/host/b:/opt/b:ro'"
+      The status should be success
+    End
+
+    It 'skips (with a warning) a declared mount whose destination resolves under HOME/playground'
+      mkdir -p "${HOME}/playground"
+      export AI_SANDBOX_MOUNTS="/host/data:${HOME}/playground/sub:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should not include "${HOME}/playground/sub"
+      # shellcheck disable=SC2016 # literal '${HOME}/playground' text in the
+      # warning message this assertion matches -- must not expand here.
+      The stderr should include '${HOME}/playground'
+      The status should be success
+    End
+
+    It 'emits a declared mount as a single-quoted YAML scalar, doubling an embedded single quote (task 001 quoting fix)'
+      export AI_SANDBOX_MOUNTS="/host/da'ta:/opt/dst:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "da''ta:/opt/dst"
+      The status should be success
+    End
+
+    It 'emits a declared mount destination containing a literal space and # without truncating it (task 001 latent-defect fix)'
+      # An unquoted ' #' would start a YAML comment mid-scalar and truncate
+      # the entry -- the exact pre-existing defect task 001 flagged and this
+      # task fixes by single-quoting every emitted volumes: entry.
+      export AI_SANDBOX_MOUNTS="/host/data:/opt/we ird # not-a-comment:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/data:/opt/we ird # not-a-comment'"
+      The status should be success
+    End
+  End
+
+  Describe 'generate_volume_override() cross-source dedup and precedence (phase-07/003)' unit
+    # Task 001's empirical finding (carried into this task's doc): a
+    # same-destination collision does not fail at container create through
+    # the Compose path -- Compose silently merges same-target `volumes:`
+    # entries before the container is created, last-wins. This block
+    # reproduces that pre-existing defect against the *unfixed* shape (a
+    # volume-maps entry colliding with a file:// marketplace auto-mount) and
+    # confirms generate_volume_override()'s destination-keyed precedence
+    # rule (volume-maps > profile mounts: > dot-dir auto-mount > file://
+    # marketplace auto-mount, docs/ai-sandbox-profiles-spec.md "Precedence")
+    # now resolves it deterministically, with a warning rather than a silent
+    # drop, whenever the losing entry differs from the winner.
+    setup() {
+      export TMPDIR_XD="$(mktemp -d)"
+      export HOME="${TMPDIR_XD}"
+      export OUT="${TMPDIR_XD}/compose-override.yaml"
+      mkdir -p "${HOME}/.config/ai-sandbox"
+      unset AI_SANDBOX_MARKETPLACES
+      unset AI_SANDBOX_CLEAN_SLATE
+      unset AI_SANDBOX_MOUNTS
+      unset EFFECTIVE_MODE
+      unset NO_ISOLATE_CONFIG
+    }
+    cleanup() {
+      rm -rf "${TMPDIR_XD}"
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'volume-maps beats a colliding file:// marketplace auto-mount at the same destination (regression: pre-existing silent read-write-to-read-only downgrade, phase-07/001 empirical finding)'
+      printf '%s\n' '/host/rw-data:/opt/shared' > "${HOME}/.config/ai-sandbox/volume-maps"
+      export AI_SANDBOX_MARKETPLACES="file:///opt/shared"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/rw-data:/opt/shared'"
+      The contents of file "${OUT}" should not include "/opt/shared:/opt/shared:ro"
+      The stderr should include 'already claimed'
+      The stderr should include 'volume-maps'
+      The status should be success
+    End
+
+    It 'a declared mounts: entry outranks a colliding ~/.<plugin> dot-dir auto-mount (explicit beats inferred)'
+      mkdir -p "${HOME}/.myplugin" "${HOME}/.claude/plugins"
+      printf '{"plugins":{"myplugin@test":{}}}' > "${HOME}/.claude/plugins/installed_plugins.json"
+      export AI_SANDBOX_MOUNTS="/host/declared:${HOME}/.myplugin:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/declared:${HOME}/.myplugin'"
+      The contents of file "${OUT}" should not include "'${HOME}/.myplugin:${HOME}/.myplugin'"
+      The stderr should include 'already claimed'
+      The status should be success
+    End
+
+    It 'a ~/.<plugin> dot-dir auto-mount outranks a colliding file:// marketplace auto-mount (never silently downgrades write access)'
+      mkdir -p "${HOME}/.myplugin" "${HOME}/.claude/plugins"
+      printf '{"plugins":{"myplugin@test":{}}}' > "${HOME}/.claude/plugins/installed_plugins.json"
+      export AI_SANDBOX_MARKETPLACES="file://${HOME}/.myplugin"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'${HOME}/.myplugin:${HOME}/.myplugin'"
+      The contents of file "${OUT}" should not include "${HOME}/.myplugin:${HOME}/.myplugin:ro"
+      The stderr should include 'already claimed'
+      The status should be success
+    End
+
+    It 'silently drops an identical duplicate across two sources (same source path and mode) -- no warning'
+      printf '%s\n' '/host/data:/opt/data' > "${HOME}/.config/ai-sandbox/volume-maps"
+      export AI_SANDBOX_MOUNTS="/host/data:/opt/data:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/data:/opt/data'"
+      The stderr should eq ''
+      The status should be success
+    End
+
+    It 'nested destinations are not a collision -- both a parent and a child mount survive'
+      printf '%s\n' '/host/parent:/opt/parent' > "${HOME}/.config/ai-sandbox/volume-maps"
+      export AI_SANDBOX_MOUNTS="/host/child:/opt/parent/child:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/parent:/opt/parent'"
+      The contents of file "${OUT}" should include "'/host/child:/opt/parent/child'"
+      The stderr should eq ''
+      The status should be success
+    End
+
+    It 'dedup keys on the normalized destination -- a trailing-slash duplicate still collides and yields the higher-precedence winner'
+      printf '%s\n' '/host/data:/opt/data/' > "${HOME}/.config/ai-sandbox/volume-maps"
+      export AI_SANDBOX_MOUNTS="/host/other:/opt/data:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/data:/opt/data/'"
+      The contents of file "${OUT}" should not include "/host/other:/opt/data"
+      The stderr should include 'already claimed'
+      The status should be success
+    End
+
+    It 'warns naming both sources when dropping a differing duplicate at the same destination'
+      printf '%s\n' '/host/data-A:/opt/data' > "${HOME}/.config/ai-sandbox/volume-maps"
+      export AI_SANDBOX_MOUNTS="/host/data-B:/opt/data:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/data-A:/opt/data'"
+      The stderr should include '/host/data-A'
+      The stderr should include '/host/data-B'
+    End
+
+    It 'warns (does not skip) a surviving mount under HOME/.config when the config overlay is active (mirror mode, default)'
+      export AI_SANDBOX_MOUNTS="/host/data:${HOME}/.config/foo:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/data:${HOME}/.config/foo'"
+      # shellcheck disable=SC2016 # literal '${HOME}/.config' text in the
+      # warning message this assertion matches -- must not expand here.
+      The stderr should include '${HOME}/.config'
+      The stderr should include '--no-isolate-config'
+      The status should be success
+    End
+
+    It 'does not warn about the HOME/.config overlay shadow when --no-isolate-config is active'
+      export NO_ISOLATE_CONFIG=true
+      export AI_SANDBOX_MOUNTS="/host/data:${HOME}/.config/foo:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/data:${HOME}/.config/foo'"
+      The stderr should eq ''
       The status should be success
     End
   End
@@ -5223,6 +5593,25 @@ time.sleep(30)
       The contents of file "${DISPATCH_DOCKER_LOG}" should include 'docker-compose.claude-auth.yaml'
       The contents of file "${DISPATCH_DOCKER_LOG}" should include 'force-recreate'
     End
+
+    # Clean-slate's compose arm is EXACTLY today's behavior and must stay
+    # that way now that mirror mode has gained a credential overlay of its
+    # own: claude-auth.yaml when AI_SANDBOX_CREDENTIALS_JSON_B64 is set, and
+    # neither of the other two ~/.claude-related files, ever. Asserted
+    # explicitly so it cannot regress silently.
+    # Deliberately no stdout assertion here -- see the note in the mirror-mode
+    # credential dispatch block below.
+    It 'assembles clean-slate credentials WITHOUT mirror-claude.yaml or claude-credentials.yaml'
+      When run script "$PWD/bin/ai-sandbox.sh" dispatchtest fix-ssh
+      The status should be success
+      The contents of file "${DISPATCH_DOCKER_LOG}" should include 'docker-compose.claude-auth.yaml'
+      The contents of file "${DISPATCH_DOCKER_LOG}" should not include 'docker-compose.mirror-claude.yaml'
+      The contents of file "${DISPATCH_DOCKER_LOG}" should not include 'docker-compose.claude-credentials.yaml'
+      # Clean-slate mode never pre-creates a mount point either: the whole
+      # mirror-mode credential path is skipped.
+      The path "${DISPATCH_FAKE_HOME}/.claude/.credentials.json" should be file
+      The path "${XDG_CACHE_HOME}/ai-sandbox/dispatchtest/claude-credentials-mountpoint.created" should not be exist
+    End
   End
 
   # -------------------------------------------------------------------------
@@ -5745,6 +6134,348 @@ time.sleep(30)
       The contents of file "${CLEANTOK_DOCKER_LOG}" should include 'docker-compose.claude-auth.yaml'
       # ...and no mirror-mode credential artifact was staged.
       The path "${XDG_CACHE_HOME}/ai-sandbox/cleantoktest/claude-credentials.json" should not be exist
+    End
+  End
+
+  # -------------------------------------------------------------------------
+  # Mirror-mode credential compose wiring: the nested single-file bind's host
+  # mount point, and the COMPOSE_FILES gating that carries it.
+  #
+  # Every example below stages its own throwaway HOME. Nothing here reads,
+  # writes, or even stats the real ~/.claude -- which is the point, since the
+  # code under test creates files in $HOME/.claude by design.
+  # -------------------------------------------------------------------------
+
+  Describe 'ensure_claude_credentials_mount_point()'
+    qecho() { :; }
+
+    setup() {
+      MP_WORK_DIR="$(mktemp -d)"
+      MP_ORIG_HOME="${HOME}"
+      MP_ORIG_XDG="${XDG_CACHE_HOME:-}"
+      MP_ORIG_NAME="${SANDBOX_NAME:-}"
+      export HOME="${MP_WORK_DIR}/home"
+      mkdir -p "${HOME}"
+      export XDG_CACHE_HOME="${MP_WORK_DIR}/cache"
+      export SANDBOX_NAME='mptest'
+      # The per-instance cache dir is created by
+      # ensure_mirror_mode_credentials() before this function ever runs, so
+      # stage it here the same way rather than making the function responsible
+      # for a directory it does not own.
+      mkdir -p "${XDG_CACHE_HOME}/ai-sandbox/${SANDBOX_NAME}"
+      export AI_SANDBOX_CLAUDE_CREDENTIALS_FILE="${XDG_CACHE_HOME}/ai-sandbox/${SANDBOX_NAME}/claude-credentials.json"
+      ( umask 077; printf '%s' '{"claudeAiOauth":{}}' > "${AI_SANDBOX_CLAUDE_CREDENTIALS_FILE}" )
+    }
+    cleanup() {
+      rm -rf "${MP_WORK_DIR}"
+      export HOME="${MP_ORIG_HOME}"
+      XDG_CACHE_HOME="${MP_ORIG_XDG}"
+      SANDBOX_NAME="${MP_ORIG_NAME}"
+      unset AI_SANDBOX_CLAUDE_CREDENTIALS_FILE
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    Describe 'when the mount point is absent'
+      It 'creates it empty at mode 0600'
+        created_state() {
+          ensure_claude_credentials_mount_point || return 1
+          printf 'mode=%s size=%s\n' \
+            "$(cred_file_mode "${HOME}/.claude/.credentials.json")" \
+            "$(wc -c < "${HOME}/.claude/.credentials.json" | tr -d ' ')"
+        }
+        When call created_state
+        The output should eq 'mode=600 size=0'
+        The status should be success
+      End
+
+      It 'creates ~/.claude itself at mode 0700 when it does not exist'
+        claude_dir_mode() {
+          ensure_claude_credentials_mount_point || return 1
+          cred_file_mode "${HOME}/.claude"
+        }
+        When call claude_dir_mode
+        The output should eq '700'
+        The status should be success
+      End
+
+      It 'records the marker naming the created path and the created directory'
+        marker_contents() {
+          ensure_claude_credentials_mount_point || return 1
+          cat "$(claude_credentials_mount_point_marker_path)"
+        }
+        When call marker_contents
+        The line 1 of output should eq "mountpoint=${HOME}/.claude/.credentials.json"
+        The line 2 of output should eq 'claude_dir_created=true'
+        The status should be success
+      End
+
+      It 'records claude_dir_created=false when ~/.claude already existed'
+        mkdir -p "${HOME}/.claude"
+        marker_dir_flag() {
+          ensure_claude_credentials_mount_point || return 1
+          grep '^claude_dir_created=' "$(claude_credentials_mount_point_marker_path)"
+        }
+        When call marker_dir_flag
+        The output should eq 'claude_dir_created=false'
+        The status should be success
+      End
+
+      It 'puts the marker in the same per-instance directory as the artifact'
+        When call claude_credentials_mount_point_marker_path
+        The output should eq "${XDG_CACHE_HOME}/ai-sandbox/mptest/claude-credentials-mountpoint.created"
+        The status should be success
+      End
+    End
+
+    Describe 'when a host file is already there (a real user credential)'
+      # The single most important rule on this path: an existing host file is
+      # never truncated, rewritten, chmod'ed, or removed, and ai-sandbox never
+      # claims -- via the marker -- the authority to delete it later.
+      It 'leaves its content, mode, and inode exactly as found and writes no marker'
+        mkdir -p "${HOME}/.claude"
+        printf '%s' '{"claudeAiOauth":{"accessToken":"PRE-EXISTING-HOST-VALUE"}}' \
+          > "${HOME}/.claude/.credentials.json"
+        chmod 644 "${HOME}/.claude/.credentials.json"
+        existing_untouched() {
+          _before_inode="$(cred_file_inode "${HOME}/.claude/.credentials.json")"
+          ensure_claude_credentials_mount_point || return 1
+          _after_inode="$(cred_file_inode "${HOME}/.claude/.credentials.json")"
+          printf 'content=%s mode=%s inode=%s marker=%s\n' \
+            "$(cat "${HOME}/.claude/.credentials.json")" \
+            "$(cred_file_mode "${HOME}/.claude/.credentials.json")" \
+            "$([ "${_before_inode}" = "${_after_inode}" ] && echo same || echo changed)" \
+            "$([ -e "$(claude_credentials_mount_point_marker_path)" ] && echo yes || echo no)"
+        }
+        When call existing_untouched
+        The output should eq 'content={"claudeAiOauth":{"accessToken":"PRE-EXISTING-HOST-VALUE"}} mode=644 inode=same marker=no'
+        The status should be success
+      End
+
+      It 'leaves an existing empty mount point alone and claims no ownership of it'
+        # The concurrent-instance case: a second instance finds the mount
+        # point another one pre-created. It must not write its own marker, or
+        # two instances would each believe they may remove the same file.
+        mkdir -p "${HOME}/.claude"
+        ( umask 077; : > "${HOME}/.claude/.credentials.json" )
+        second_instance() {
+          ensure_claude_credentials_mount_point || return 1
+          printf 'exists=%s marker=%s\n' \
+            "$([ -e "${HOME}/.claude/.credentials.json" ] && echo yes || echo no)" \
+            "$([ -e "$(claude_credentials_mount_point_marker_path)" ] && echo yes || echo no)"
+        }
+        When call second_instance
+        The output should eq 'exists=yes marker=no'
+        The status should be success
+      End
+    End
+
+    Describe 'when no credential was staged (no container is being started)'
+      It 'creates nothing at all -- not the mount point, not ~/.claude, not the marker'
+        unset AI_SANDBOX_CLAUDE_CREDENTIALS_FILE
+        no_host_state() {
+          ensure_claude_credentials_mount_point || return 1
+          printf 'claudedir=%s mountpoint=%s marker=%s\n' \
+            "$([ -e "${HOME}/.claude" ] && echo yes || echo no)" \
+            "$([ -e "${HOME}/.claude/.credentials.json" ] && echo yes || echo no)" \
+            "$([ -e "$(claude_credentials_mount_point_marker_path)" ] && echo yes || echo no)"
+        }
+        When call no_host_state
+        The output should eq 'claudedir=no mountpoint=no marker=no'
+        The status should be success
+        The stderr should eq ''
+      End
+    End
+  End
+
+  Describe 'warn_anthropic_api_key_precedence()'
+    setup() {
+      WARNKEY_ORIG_KEY="${ANTHROPIC_API_KEY:-}"
+      unset ANTHROPIC_API_KEY
+      unset AI_SANDBOX_CLAUDE_CREDENTIALS_FILE
+    }
+    cleanup() {
+      if [ -n "${WARNKEY_ORIG_KEY}" ]; then export ANTHROPIC_API_KEY="${WARNKEY_ORIG_KEY}"; else unset ANTHROPIC_API_KEY; fi
+      unset AI_SANDBOX_CLAUDE_CREDENTIALS_FILE
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'warns when a staged credential and a host ANTHROPIC_API_KEY are both present'
+      export AI_SANDBOX_CLAUDE_CREDENTIALS_FILE='/tmp/fake-artifact.json'
+      export ANTHROPIC_API_KEY='fake-key-not-a-real-credential'
+      When call warn_anthropic_api_key_precedence
+      The status should be success
+      The stderr should include 'ANTHROPIC_API_KEY'
+      The stderr should include 'OUTRANKS'
+      The output should eq ''
+    End
+
+    It 'is silent when no credential was staged'
+      export ANTHROPIC_API_KEY='fake-key-not-a-real-credential'
+      When call warn_anthropic_api_key_precedence
+      The status should be success
+      The stderr should eq ''
+    End
+
+    It 'is silent when ANTHROPIC_API_KEY is unset'
+      export AI_SANDBOX_CLAUDE_CREDENTIALS_FILE='/tmp/fake-artifact.json'
+      When call warn_anthropic_api_key_precedence
+      The status should be success
+      The stderr should eq ''
+    End
+
+    It 'is silent when ANTHROPIC_API_KEY is set but empty'
+      export AI_SANDBOX_CLAUDE_CREDENTIALS_FILE='/tmp/fake-artifact.json'
+      export ANTHROPIC_API_KEY=''
+      When call warn_anthropic_api_key_precedence
+      The status should be success
+      The stderr should eq ''
+    End
+  End
+
+  Describe 'command dispatch: mirror-mode credential compose wiring'
+    # End-to-end coverage of src/index.sh's regated CLEAN_SLATE either/or.
+    # The gate is inline top-level script logic, not a function, so -- same
+    # rationale as the other end-to-end Describe blocks in this file -- this
+    # runs the real built bin/ai-sandbox.sh via `When run script`.
+    #
+    # Same shape as the clean-slate fix-ssh block above (docker/security
+    # mocks, staged HOME, SSH listener), with clean_slate=false in the
+    # persisted config so the run takes the mirror-mode path. fix-ssh is the
+    # cheapest of the five intake commands to drive end to end.
+    #
+    # Assertions are on stderr, the recorded docker argv, and host filesystem
+    # state only -- never on stdout, whose per-instance informational lines
+    # all go through qecho() and are silenced by src/utils.sh's unconditional
+    # QUIET=1 default.
+    setup() {
+      MIRRORCRED_WORK_DIR="$(mktemp -d)"
+      export XDG_CACHE_HOME="${MIRRORCRED_WORK_DIR}/cache"
+      MIRRORCRED_MOCK_BIN="${MIRRORCRED_WORK_DIR}/mockbin"
+      mkdir -p "${MIRRORCRED_MOCK_BIN}"
+      MIRRORCRED_DOCKER_LOG="${MIRRORCRED_WORK_DIR}/docker_calls.log"
+      : > "${MIRRORCRED_DOCKER_LOG}"
+      export DISPATCH_DOCKER_LOG="${MIRRORCRED_DOCKER_LOG}"
+      config_json='{"version":1,"profiles":[],"mode":"","no_isolate_config":false,"clean_slate":false,"marketplaces":[],"plugins":[],"enable_all_plugins":false}'
+      export DISPATCH_CONFIG_B64="$(printf '%s' "${config_json}" | base64 | tr -d '\n')"
+      cat > "${MIRRORCRED_MOCK_BIN}/docker" <<'MOCK_DOCKER'
+#!/bin/bash
+printf '%s\n' "$*" >> "${DISPATCH_DOCKER_LOG}"
+case "$1" in
+  info) exit 0 ;;
+  ps) echo "ai-sandbox-mirrorcredtest"; exit 0 ;;
+  inspect)
+    if [[ "$*" == *"ai.sandbox.config"* ]]; then
+      echo "${DISPATCH_CONFIG_B64}"
+    fi
+    exit 0
+    ;;
+  *) exit 0 ;;
+esac
+MOCK_DOCKER
+      chmod +x "${MIRRORCRED_MOCK_BIN}/docker"
+      # Shadow `security` so the test never reads the real host Keychain.
+      cat > "${MIRRORCRED_MOCK_BIN}/security" <<'MOCK_SECURITY'
+#!/bin/bash
+exit 1
+MOCK_SECURITY
+      chmod +x "${MIRRORCRED_MOCK_BIN}/security"
+      export PATH="${MIRRORCRED_MOCK_BIN}:${PATH}"
+      export AI_SANDBOX_SKIP_PLUGIN_CHECK=1
+
+      # A staged HOME with NO ~/.claude at all -- the Keychain-only host that
+      # the stray-0644-file hazard is about.
+      MIRRORCRED_FAKE_HOME="${MIRRORCRED_WORK_DIR}/home"
+      mkdir -p "${MIRRORCRED_FAKE_HOME}"
+      export HOME="${MIRRORCRED_FAKE_HOME}"
+
+      MIRRORCRED_TOKEN_FILE="${MIRRORCRED_WORK_DIR}/token"
+      ( umask 077; printf '%s\n' 'sk-ant-oat01-FAKEMIRRORWIRING-000000000000' > "${MIRRORCRED_TOKEN_FILE}" )
+      unset AI_SANDBOX_CLAUDE_TOKEN_FILE
+      unset AI_SANDBOX_CLAUDE_CREDENTIALS_FILE
+      unset ANTHROPIC_API_KEY
+
+      MIRRORCRED_SSH_SOCK="${MIRRORCRED_WORK_DIR}/agent.sock"
+      python3 -c "
+import socket, time
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.bind('${MIRRORCRED_SSH_SOCK}')
+s.listen(1)
+time.sleep(30)
+" &
+      MIRRORCRED_SSH_LISTENER_PID=$!
+      sleep 0.3
+      export SSH_AUTH_SOCK="${MIRRORCRED_SSH_SOCK}"
+    }
+    cleanup() {
+      kill "${MIRRORCRED_SSH_LISTENER_PID}" 2>/dev/null || true
+      rm -rf "${MIRRORCRED_WORK_DIR}"
+      unset AI_SANDBOX_CLAUDE_TOKEN_FILE
+      unset AI_SANDBOX_CLAUDE_CREDENTIALS_FILE
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'stacks claude-credentials.yaml on top of mirror-claude.yaml when a credential is supplied'
+      export AI_SANDBOX_CLAUDE_TOKEN_FILE="${MIRRORCRED_TOKEN_FILE}"
+      When run script "$PWD/bin/ai-sandbox.sh" mirrorcredtest fix-ssh
+      The status should be success
+      # The either/or is no longer an either/or: BOTH are present.
+      The contents of file "${MIRRORCRED_DOCKER_LOG}" should include 'docker-compose.mirror-claude.yaml'
+      The contents of file "${MIRRORCRED_DOCKER_LOG}" should include 'docker-compose.claude-credentials.yaml'
+      # Clean-slate's own overlay is never applied on this path.
+      The contents of file "${MIRRORCRED_DOCKER_LOG}" should not include 'docker-compose.claude-auth.yaml'
+      # ...and the credential fragment is listed after the directory bind.
+      The contents of file "${MIRRORCRED_DOCKER_LOG}" should match pattern '*mirror-claude.yaml*claude-credentials.yaml*'
+      # The artifact and the pre-created mount point both exist.
+      The path "${XDG_CACHE_HOME}/ai-sandbox/mirrorcredtest/claude-credentials.json" should be file
+      The path "${MIRRORCRED_FAKE_HOME}/.claude/.credentials.json" should be file
+      The path "${XDG_CACHE_HOME}/ai-sandbox/mirrorcredtest/claude-credentials-mountpoint.created" should be file
+    End
+
+    It 'never puts the token into the compose invocation (requirement 6: no argv/env/label exposure)'
+      export AI_SANDBOX_CLAUDE_TOKEN_FILE="${MIRRORCRED_TOKEN_FILE}"
+      When run script "$PWD/bin/ai-sandbox.sh" mirrorcredtest fix-ssh
+      The status should be success
+      The contents of file "${MIRRORCRED_DOCKER_LOG}" should not include 'sk-ant-'
+      The stderr should not include 'sk-ant-'
+    End
+
+    It 'warns when the host ANTHROPIC_API_KEY would outrank the staged credential'
+      export AI_SANDBOX_CLAUDE_TOKEN_FILE="${MIRRORCRED_TOKEN_FILE}"
+      export ANTHROPIC_API_KEY='fake-key-not-a-real-credential'
+      When run script "$PWD/bin/ai-sandbox.sh" mirrorcredtest fix-ssh
+      The status should be success
+      The stderr should include 'OUTRANKS'
+    End
+
+    It 'leaves the compose list and the host ~/.claude exactly as before when no credential is supplied'
+      When run script "$PWD/bin/ai-sandbox.sh" mirrorcredtest fix-ssh
+      The status should be success
+      The contents of file "${MIRRORCRED_DOCKER_LOG}" should include 'docker-compose.mirror-claude.yaml'
+      The contents of file "${MIRRORCRED_DOCKER_LOG}" should not include 'docker-compose.claude-credentials.yaml'
+      The contents of file "${MIRRORCRED_DOCKER_LOG}" should not include 'docker-compose.claude-auth.yaml'
+      # No credential means no new host state anywhere: no artifact, no
+      # marker, and -- the stray-file check in miniature -- ~/.claude is not
+      # even created.
+      The path "${XDG_CACHE_HOME}/ai-sandbox/mirrorcredtest/claude-credentials.json" should not be exist
+      The path "${XDG_CACHE_HOME}/ai-sandbox/mirrorcredtest/claude-credentials-mountpoint.created" should not be exist
+      The path "${MIRRORCRED_FAKE_HOME}/.claude" should not be exist
+    End
+
+    It 'never removes or rewrites a pre-existing host credential file'
+      mkdir -p "${MIRRORCRED_FAKE_HOME}/.claude"
+      printf '%s' '{"claudeAiOauth":{"accessToken":"PRE-EXISTING-HOST-VALUE"}}' \
+        > "${MIRRORCRED_FAKE_HOME}/.claude/.credentials.json"
+      export AI_SANDBOX_CLAUDE_TOKEN_FILE="${MIRRORCRED_TOKEN_FILE}"
+      When run script "$PWD/bin/ai-sandbox.sh" mirrorcredtest fix-ssh
+      The status should be success
+      The contents of file "${MIRRORCRED_FAKE_HOME}/.claude/.credentials.json" should eq '{"claudeAiOauth":{"accessToken":"PRE-EXISTING-HOST-VALUE"}}'
+      # ai-sandbox did not create it, so it claims no authority to remove it.
+      The path "${XDG_CACHE_HOME}/ai-sandbox/mirrorcredtest/claude-credentials-mountpoint.created" should not be exist
+      # The bind still applies -- the container gets this instance's artifact.
+      The contents of file "${MIRRORCRED_DOCKER_LOG}" should include 'docker-compose.claude-credentials.yaml'
     End
   End
 End

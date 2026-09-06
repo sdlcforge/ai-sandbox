@@ -80,6 +80,17 @@ services:
       # array itself. Read by running_config_matches() the same way as the
       # labels above.
       ai.sandbox.add-host: "${AI_SANDBOX_ADD_HOST:-}"
+      # Profile-declared mounts (phase-07/001-004): the declared, composed
+      # mount set from the active profiles' `mounts:` fields, before
+      # cross-source dedup and before the ${HOME}/playground skip -- a pure
+      # function of profile content. Read by running_config_matches() so
+      # editing a profile's `mounts:` list is detected as a config change and
+      # prompts a recreate. Deliberately NOT part of ai.sandbox.config below:
+      # mounts is profile-only (no CLI equivalent), so a bare `start`/`enter`
+      # re-resolves the same profile names and re-derives the same mount set
+      # on its own -- see docs/ai-sandbox-profiles-spec.md's "Container
+      # identity: the ai.sandbox.mounts label" section.
+      ai.sandbox.mounts: "${AI_SANDBOX_MOUNTS:-}"
       # Host-detected state captured at create/start time, not a CLI input --
       # recomputed from live host state every invocation (src/index.sh) so
       # these have no config-input JSON record entry and are never restored
