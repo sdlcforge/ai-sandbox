@@ -298,7 +298,7 @@ phases:
             branch: plan/flow-claude-ai-sandbox-09-002
             commit:
                 - 4c7d047
-            merge: null
+            merge: fa572c518fd6e9130a396e652ddc2c798208485f
         - number: 3
           slug: overlay-ownership-integration-coverage
           title: Overlay Ownership Integration Coverage
