@@ -323,6 +323,7 @@ phases:
           path: phase-09-config-overlay-ownership/004-document-config-overlay-ownership.md
           done: false
           tier: sonnet-high
+          digest: Documented phase 9's shipped config-overlay-ownership mechanism (metacopy=on mount ladder, boot-time chown -Rh pass, retry-without-metacopy fallback, non-fatal chown-exit handling, the reown verb and its metacopy=on gate) in both README.md and docs/architecture.md. Added the four known-limitations caveats including the new stale-cached-overlay-size quirk handed off from tasks 002/003, documented as a variant of the existing atomic-rename-replace caveat, plus the --static-playground unfixed-defect statement (followup XZgW). No divergence found between shipped code and the plan's phase summary. make lint clean.
           git:
             branch: plan/flow-claude-ai-sandbox-09-004
             commit:
