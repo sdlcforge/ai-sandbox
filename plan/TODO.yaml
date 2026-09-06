@@ -225,7 +225,7 @@ phases:
           slug: harden-reserved-destination-check
           title: Harden The Reserved-Destination Check Against Filesystem Aliases
           path: phase-07-profile-declared-mounts/007-harden-reserved-destination-check.md
-          done: false
+          done: true
           tier: opus-high
           digest: 'EMPIRICALLY CONFIRMED EXPLOITABLE, and stronger than the review''s medium confidence: reproduced end-to-end through the real docker compose path against a live container. /var/run is a symlink to /run in the real ai-sandbox image; a declared mount at /var/run/ai-sandbox/x is created by runc at the reserved /run/ai-sandbox/x, stacking on top of and shadowing the SSH-agent socket and the phase-6 exec-pid tmpfs, and docker compose does not dedupe the two entries (target strings differ literally) so the bypass survives the real emission path. Hardened bin/profile-installer.js with a CONTAINER_DIR_SYMLINKS table (/var/run->/run, /var/lock->/run/lock) built from an exhaustive audit of the image''s actual directory symlinks (confirmed /var/run is the only one aliasing a reserved path), driving reservedMountDestination(dst) which tests both the literal and symlink-resolved destination against RESERVED_MOUNT_PREFIXES generically (not hardcoded to /run). Added 3 new fixtures/tests, 2 of which fail pre-hardening and pass post-hardening (verified via A/B), 1 negative control confirming /var/run/myapp is still accepted. Also completed the batched docs/architecture.md currency fix (four-source precedence, ai.sandbox.mounts label) and a task-caused-drift update to the spec''s reserved-destinations contract. make build/lint/test.unit all clean (612/0).'
           git:
