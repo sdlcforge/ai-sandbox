@@ -718,3 +718,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'flow-side prerequisite confirmed and sharpened: an in-container flow-claude token-free launch (CLAUDE_SECURESTORAGE_CONFIG_DIR=) authenticates correctly from the bind-mounted file only because transport A2 was chosen over A1 - if the transport is ever revisited, this compatibility is the first thing to re-check.'
+    - title: Task 001's documented status/diff stale-cache
+      id: ZMDN
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:config-overlay-ownership
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Task 001''s documented status/diff stale-cached-size quirk (a metadata-copied-up file''s overlay-side stat size can stay frozen after a later host in-place edit, causing spurious sandbox-volumes status/diff drift) is not addressed by this task (out of its file-scope: only usage()/main()/reown were touched). Recorded in the task doc''s own Status section for task 003/004 to pick up.'
