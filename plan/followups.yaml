@@ -988,3 +988,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: src/help.sh's CLI help text does not mention AI_SANDBOX_CLAUDE_TOKEN_FILE - out of this task's scope (README/architecture only), worth a small follow-up so in-CLI help and README don't drift.
+    - title: Flow-side feedback items (informational hand-
+      id: QvAQ
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:mirror-mode-credentials
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Flow-side feedback items (informational hand-off for the separate flow project''s own plan, not actionable on the ai-sandbox side): (1) flow-claude setup is now a real prerequisite for --sandbox and must be checked/reported clearly; (2) the input contract AI_SANDBOX_CLAUDE_TOKEN_FILE requires in-place writes, contradicting flow-claude''s own account-config.sh mktemp+mv atomic-write convention; (3) ANTHROPIC_API_KEY is passed into every container and outranks the placed credential in headless mode - flow should consider suppressing it for sandbox launches or documenting the precedence loudly.'
