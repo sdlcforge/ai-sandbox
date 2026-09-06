@@ -10,4 +10,9 @@ waves:
           plans:
             ai-sandbox: PLACEHOLDER
     - name: flow-cow-adoption
-      planGroups: []
+      planGroups:
+        - name: Adopt copy_on_write in flow's shipped profile
+          slug: adopt-mounts-cow
+          description: 'Once ai-sandbox ships the mounts: copy_on_write field (wave 1, plan-group mounts-copy-on-write), add copy_on_write: true to src/flow-claude/ai-sandbox/profiles/flow.yaml''s marketplace-source mount entry, re-validate against a real container (mirroring flow-claude-ai-sandbox plan phase 2 task 5''s methodology), and update plan/notes/flow-profile-mounts-contract.md''s Decision 1 to record the closed gap. Resolves the flow-side half of the phase-2 security review finding (security-001) that motivated wave 1.'
+          plans:
+            flow: PLACEHOLDER
