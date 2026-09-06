@@ -164,9 +164,13 @@ with open(p, "w") as f:
       # Clearly-fake, obviously-test-only token (Requirement 4): TESTONLY
       # stays in the literal so no reader of CI logs could mistake this for
       # a real credential, and the random suffix keeps it unique per run.
-      printf 'sk-ant-oat01-TESTONLY-%s\n' \
-        "$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')" > "${token_file}"
-      chmod 600 "${token_file}"
+      # `umask 077` around the write, not a create-then-chmod -- see layer
+      # two's create_with_real_credential() below. This token is synthetic and
+      # worth nothing, but the two helpers should not model two different
+      # habits for the same file.
+      ( umask 077
+        printf 'sk-ant-oat01-TESTONLY-%s\n' \
+          "$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')" > "${token_file}" )
 
       # Subshell: unset/export below must not leak into this shellspec
       # process's own environment (or any sibling Describe block's), only
@@ -311,8 +315,12 @@ with open(p, "w") as f:
       # The real token lives only in this env var and this file -- never in
       # argv (printf is a shell builtin here, not a forked process, so it
       # never appears in `ps`) and never logged.
-      printf '%s\n' "${AI_SANDBOX_TEST_CLAUDE_TOKEN}" > "${token_file}"
-      chmod 600 "${token_file}"
+      #
+      # `umask 077` around the write rather than a create-then-chmod: this
+      # file lands in a SHARED temp directory and holds a real credential, so
+      # it must never exist world-readable at the ambient umask default, not
+      # even for the instant between the redirection and a `chmod`.
+      ( umask 077; printf '%s\n' "${AI_SANDBOX_TEST_CLAUDE_TOKEN}" > "${token_file}" )
 
       # shellcheck disable=SC2030,SC2031 # the subshell IS the isolation --
       # see layer one's identical pattern above for the full rationale.
