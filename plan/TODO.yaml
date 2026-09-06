@@ -201,18 +201,32 @@ phases:
           slug: integration-coverage-declared-mounts
           title: Integration Coverage For Declared Mounts
           path: phase-07-profile-declared-mounts/005-integration-coverage-declared-mounts.md
-          done: false
+          done: true
           tier: sonnet-high
+          digest: 'Added test/integration/declared_mounts_spec.sh, proving the phase-07 mounts: mechanism end-to-end against a real container: presence at destination, a genuine read-write bind (container write visible on host), and kernel-enforced read-only rejection - all 6 examples pass cleanly both standalone and inside a full make test.integration run. The full suite itself does not exit 0, but every one of its 15 failures sits in pre-existing, previously-untouched spec files with an airtight scope argument (this diff adds one file and edits nothing else) plus independent followups.yaml corroboration (AQag and the qecho-pollution entry) that the suite was already broken as a whole before this task. make lint clean.'
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/flow-claude-ai-sandbox-07-005
+            commit:
+                - bc254a7
+            merge: fb1a6e28a067802f9ed5c4b003f306d9debecd7d
         - number: 6
           slug: document-declared-mounts
           title: Document Declared Mounts And Report The Flow Profile Shape
           path: phase-07-profile-declared-mounts/006-document-declared-mounts.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: 'Rewrote README.md''s Declaring additional mounts section to lead with the profile mounts: field, demoting ~/.config/ai-sandbox/volume-maps to the machine-local escape-hatch role and cross-linking the spec''s four-source precedence section. Reconciled docs/ai-sandbox-profiles-spec.md against tasks 002-005''s actual shipped code by direct source inspection and found it already accurate - no spec edit needed. Flow-side hand-off deliverable stated: a Flow profile should declare mounts: [{src: /Users/zane/.local/share/sdlcforge-flow-source}] (read-write, identity destination) since the existing :ro marketplace auto-mount cannot express what 11-flow-tools-provision needs.'
+          git:
+            branch: plan/flow-claude-ai-sandbox-07-006
+            commit:
+                - 868d6eb
+            merge: ca2e3ca3e8f07b7cbb1162fc1d3623c5ec644737
+        - number: 7
+          slug: harden-reserved-destination-check
+          title: Harden The Reserved-Destination Check Against Filesystem Aliases
+          path: phase-07-profile-declared-mounts/007-harden-reserved-destination-check.md
+          done: false
+          tier: opus-high
           git:
             branch: null
             commit: []
@@ -250,11 +264,13 @@ phases:
           slug: credential-lifecycle-and-teardown
           title: Credential Lifecycle And Teardown
           path: phase-08-mirror-mode-credentials/003-credential-lifecycle-and-teardown.md
-          done: false
+          done: true
           tier: sonnet-high
+          digest: 'Resolved both design concerns task 002 flagged. Cross-instance teardown race: solved via a running-instance check (docker ps filtered on ai.sandbox.managed + ai.sandbox.claude-credentials labels, self-excluded) rather than refcounting - Docker''s own running set is the refcount, crash-free with no new host state to leak. Second safety gate: implemented as four gates before removing the credential mount point - marker exists and names an absolute path read FROM the marker (never re-derived from $HOME), still a regular file (not symlink/directory), still zero-length, and no other credentialed instance running. New claude_credentials container-identity dimension (11th config-record field, ai.sandbox.claude-credentials label) so a flagless restart after intake doesn''t trigger a recreate prompt. Verified live end-to-end including a real two-concurrent-instance scenario: instance B started second found the mount point present and wrote no marker; deleting marker-holder A while B ran left the shared mount point intact and only removed A''s own state; deleting B afterward cleanly removed only B''s. make test.unit 653/0 (up from 609/0 baseline - the earlier-tracked 7 failures are already gone on this branch). Clean-slate and mirror-without-credential paths byte-identical to baseline. make lint/build clean.'
           git:
-            branch: null
-            commit: []
+            branch: plan/flow-claude-ai-sandbox-08-003
+            commit:
+                - 04551cc
             merge: null
         - number: 4
           slug: mirror-mode-auth-integration-coverage
@@ -309,22 +325,26 @@ phases:
           slug: overlay-ownership-integration-coverage
           title: Overlay Ownership Integration Coverage
           path: phase-09-config-overlay-ownership/003-overlay-ownership-integration-coverage.md
-          done: false
+          done: true
           tier: sonnet-high
+          digest: Added test/integration/config_overlay_ownership_spec.sh (16 examples), a dedicated-instance integration spec asserting phase 9's behavioral goal (0600/0700/symlinked host ~/.config fixtures read correctly as the mirrored host user) paired with metacopy=on/zero-copy-up mechanism guards, read-through/write-isolation preservation checks, and task 002's reown verb coverage. Confirmed non-vacuous by reverting task 001's fix, rebuilding, and observing the spec fail before restoring and re-confirming a clean pass. No production code touched; container_spec.sh untouched. make test.integration shows only the same pre-existing environmental failures already documented (one fewer than the prior 16-failure baseline). make lint clean.
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/flow-claude-ai-sandbox-09-003
+            commit:
+                - 594d83e
+            merge: caf4735bc132b4c91fc5bc8056f147ea687e56df
         - number: 4
           slug: document-config-overlay-ownership
           title: Document Config Overlay Ownership
           path: phase-09-config-overlay-ownership/004-document-config-overlay-ownership.md
-          done: false
+          done: true
           tier: sonnet-high
+          digest: Documented phase 9's shipped config-overlay-ownership mechanism (metacopy=on mount ladder, boot-time chown -Rh pass, retry-without-metacopy fallback, non-fatal chown-exit handling, the reown verb and its metacopy=on gate) in both README.md and docs/architecture.md. Added the four known-limitations caveats including the new stale-cached-overlay-size quirk handed off from tasks 002/003, documented as a variant of the existing atomic-rename-replace caveat, plus the --static-playground unfixed-defect statement (followup XZgW). No divergence found between shipped code and the plan's phase summary. make lint clean.
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/flow-claude-ai-sandbox-09-004
+            commit:
+                - ff85a92
+            merge: e0eab76b3731fe4335ec244dcd32ac312dd759e1
     - number: 10
       slug: doc-updates
       title: Documentation Updates

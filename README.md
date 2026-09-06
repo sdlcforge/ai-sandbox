@@ -146,8 +146,36 @@ These are mounted into the container with no configuration needed:
 ### Declaring additional mounts
 
 Plugins that store state outside both of the above locations (e.g. under
-`~/.local/share/<name>`, `~/.cache/<name>`, or somewhere bespoke) must be
-declared in `~/.config/ai-sandbox/volume-maps`. Format:
+`~/.local/share/<name>`, `~/.cache/<name>`, or somewhere bespoke) need an
+extra bind mount. There are two ways to declare one:
+
+**A profile's [`mounts:` field](docs/ai-sandbox-profiles-spec.md#mounts-list-of-objects)**
+is the shareable, declarative option, and the one to reach for first: the
+mount travels with the profile, so anyone who composes it gets the same bind
+without a manual local edit. Each entry is read-write by default and defaults
+`dst` to the resolved `src` (an identity mount):
+
+```yaml
+mounts:
+  # Identity mount, read-write by default.
+  - src: ~/.local/share/weird-plugin
+
+  # Explicit dst and read-only mode.
+  - src: fixtures/seed-data
+    dst: /opt/seed-data
+    read_only: true
+```
+
+See [`docs/ai-sandbox-profiles-spec.md`](docs/ai-sandbox-profiles-spec.md#mounts-list-of-objects)
+for the full field reference — `src`/`dst` resolution and expansion, the
+missing-`src`/`optional: true` behavior, and how a declared mount composes
+and dedupes against the container's other automatic mount sources
+(`~/.<plugin>` dot-dirs and `file://` marketplace checkouts).
+
+**`~/.config/ai-sandbox/volume-maps`** is the machine-local escape hatch, for
+a mount a shareable profile can't or shouldn't express — a one-off path
+that's only meaningful on your machine, or a local override that redirects
+what a shared profile declares. Format:
 
 ```
 # One mount per line. Lines starting with '#' and blank lines are ignored.
@@ -159,7 +187,10 @@ $HOME/.custom-state:/opt/custom-state
 ```
 
 `$HOME` and other environment variables in the file are expanded by the
-pre-flight script.
+pre-flight script. `volume-maps` outranks a profile's `mounts:` at the same
+destination, so a `volume-maps` line always wins a collision — see
+[declared mounts and mount-source precedence](docs/ai-sandbox-profiles-spec.md#declared-mounts-and-mount-source-precedence)
+for the full four-source precedence rule.
 
 ### Automatic dev-tooling provisioning: the `flow` plugin
 
@@ -183,9 +214,54 @@ Host `~/.config` is never modified by the sandbox. Mechanics:
 - Host `~/.config` → bind-mounted read-only at `/mnt/ai-sandbox/host-config`.
 - A tmpfs at `/run/ai-sandbox/config-overlay` holds the `upper/` and `work/` dirs.
 - `docker/rootfs/etc/cont-init.d/02-overlay-config` mounts an overlayfs at
-  `${HOME}/.config` inside the container during s6 startup.
+  `${HOME}/.config` inside the container during s6 startup, with the
+  `metacopy=on` option so the ownership pass below copies up file
+  *metadata* only, never file data.
+- Right after the mount, a boot-time `chown -Rh` pass gives every path the
+  host user's uid/gid, so a host file at mode `0600` is both readable
+  inside the container and passes an owning-uid check. This costs
+  ~1.6–1.9 s over a typical 162 MB / 6,248-file `~/.config` — if boot
+  feels slightly slower than before, this is why. On a kernel where
+  `metacopy=on` isn't accepted, the mount retries without it and
+  **skips this pass**: chowning a non-`metacopy` overlay would instead
+  copy the full 162 MB of file data into the tmpfs upper and freeze
+  `~/.config` into a boot-time snapshot, which is worse than leaving
+  ownership as it was.
 - Reads pass through to the host for files the container hasn't touched, so
   host edits during a session are still visible for untouched files.
+
+The underlying reason a fix was needed at all: Docker Desktop's virtiofs
+presents a host-owned file as owned by the uid of whichever process reads
+it, but overlayfs resolves its lower layer under the credentials of the
+process that mounted it — root, for this overlay — so every file needed
+this explicit ownership pass rather than already showing up correctly
+owned. `~/.claude` and the default (non-`--static-playground`)
+`~/playground` bind are plain virtiofs binds with no such indirection, so
+a `0600` host file there already presents your uid and needs no fix.
+
+**Known limitations**, none of them regressions from this fix:
+
+- A host file **created after the boot-time pass** stats as `uid=0` and is
+  unreadable at `0600` until the pass runs again. Recreate the container,
+  or run
+  [`sandbox-volumes reown`](#inspecting-and-syncing-overlay-volumes-sandbox-volumes)
+  to re-run it on demand without a restart.
+- A host-side **atomic rename-replace** write (write-temp-then-`rename`)
+  makes the file vanish inside the container (`No such file or directory`)
+  instead of reading through. This reproduces with no `chown` and no
+  `metacopy` at all on today's shipping configuration, so it predates this
+  fix — it's a consequence of overlayfs's "the lower layer must not change
+  underneath the mount" contract, not something this change introduces.
+- The same contract shows up in a subtler form: once the boot pass has
+  copied a file's metadata up, a later host-side **in-place edit** to that
+  file still reads through correctly (`cat` sees the new content), but the
+  overlay's cached stat *size* for that file can stay frozen at the
+  copy-up-time value. `sandbox-volumes status`/`diff -qr` (below) compares
+  against that cached view, so this can surface as spurious drift for a
+  file whose content hasn't actually changed — a false positive, distinct
+  from real container-side writes.
+- An inode a root process resolved moments earlier can read back as
+  `uid=0` for the duration of the guest virtiofs attribute-cache window.
 
 To opt out and restore the old shared-passthrough behavior (e.g. when a
 plugin writes state under `~/.config` that you want back on the host):
@@ -218,6 +294,10 @@ sandbox-volumes sync --match-host --delete --dry-run ~/.config/gh
 # Copy container → host (uses passwordless sudo to reach the root-only RW mount)
 sandbox-volumes sync --match-container ~/.config/gh
 sandbox-volumes sync --match-container --delete --dry-run ~/.config/gh
+
+# Re-run the boot-time ownership pass on demand (uses passwordless sudo)
+sandbox-volumes reown                             # every qualifying overlay
+sandbox-volumes reown ~/.config/gh                # scope to one subpath
 ```
 
 There is no default bidirectional sync — you always pick a direction.
@@ -227,6 +307,19 @@ remove anything on the destination.
 All paths can be a subpath within an overlay (not just the mount root), so
 you can scope operations tightly. Invalid paths (not under any registered
 volume) are rejected with a clear error.
+
+`reown [<path>]` re-runs the boot-time ownership pass described in
+[Config isolation](#config-isolation) on demand — for a host file created
+under a registered volume after the container already booted, without
+recreating the container. With no `<path>` it walks every registered
+volume; with one, it scopes to that subtree like `status`/`diff`/`sync` do.
+It requires the same passwordless `sudo` `sync --match-container` already
+uses, and it refuses — naming the volume and the reason — on any overlay
+not mounted `metacopy=on`, since chowning one would copy file data into the
+upper and freeze read-through instead of fixing ownership. That gate is
+also why `reown` never touches the `playground` overlay from
+[Playground isolation](#playground-isolation): that overlay isn't mounted
+`metacopy=on`, deliberately (tracked as `ai-sandbox` followup `XZgW`).
 
 From the host you can reach the same tool through the launcher:
 
@@ -268,6 +361,18 @@ overlay upper layer that's discarded with the container. Host
   at `${HOME}/playground` inside the container during s6 startup.
 - Reads pass through to the host for files the container hasn't touched, so
   host edits during a session are still visible for untouched files.
+
+**Known limitation:** the same host-ownership defect
+[Config isolation](#config-isolation) fixes for `~/.config` remains
+**unfixed** here — no boot-time ownership pass runs for
+`--static-playground`, so a host file under `~/playground` can still
+present as `uid=0` inside the container. This is deliberate: a full
+recursive `chown` over a typical `~/playground` tree measured ~11 min cold
+/ ~3.5 min warm over a 25 GB / 2.1M-file tree, with 1.3 GB of overlay
+metadata and tens of thousands of `EIO`/`ESTALE` failures against a live
+tree — disqualifying for an unconditional boot-time pass. Tracked as
+`ai-sandbox` followup `XZgW`; `sandbox-volumes reown` also refuses against
+this overlay, by the same `metacopy=on` gate described above.
 
 ```sh
 ai-sandbox --static-playground
