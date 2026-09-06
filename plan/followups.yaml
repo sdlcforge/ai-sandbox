@@ -948,3 +948,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Naming drift in historical task docs 002/006 (informational only): isReservedMountDestination() was renamed to isReservedContainerPath()/reservedMountDestination() as part of this fix. No live documentation under docs/ names the old function, so nothing user-facing drifted.'
+    - title: make test.integration's full-target exit code
+      id: U7qE
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:mirror-mode-credentials
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'make test.integration''s full-target exit code is non-zero in this dispatch environment, independent of this task: 16 failures/14 warnings across clean_container_spec.sh, docker_proxy_spec.sh (+dropped_profile/+start_drift), container_spec.sh, network_allow_spec.sh, web_search_spec.sh, lan_access_spec.sh, host_access_spec.sh - all pre-existing, none in files this task or tasks 001-003 touch. Same category already flagged repeatedly (no live network egress, no docker-socket-proxy, no SSH agent, no Keychain entry in this environment) rather than a real regression.'
