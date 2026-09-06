@@ -958,3 +958,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'make test.integration''s full-target exit code is non-zero in this dispatch environment, independent of this task: 16 failures/14 warnings across clean_container_spec.sh, docker_proxy_spec.sh (+dropped_profile/+start_drift), container_spec.sh, network_allow_spec.sh, web_search_spec.sh, lan_access_spec.sh, host_access_spec.sh - all pre-existing, none in files this task or tasks 001-003 touch. Same category already flagged repeatedly (no live network egress, no docker-socket-proxy, no SSH agent, no Keychain entry in this environment) rather than a real regression.'
+    - title: 'Layer two (real-completion assertion against '
+      id: kaWm
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:mirror-mode-credentials
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: Layer two (real-completion assertion against a genuine Anthropic account) has never actually been exercised end-to-end by any task so far - the task doc's own Assumptions anticipated this; first opportunity is a future run with AI_SANDBOX_TEST_CLAUDE_TOKEN set.
