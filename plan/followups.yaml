@@ -790,3 +790,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Task 002 input note: this task''s module exports only AI_SANDBOX_CLAUDE_CREDENTIALS_FILE. Task 002 still owns two remaining transport-A2 constraints not implemented here: pre-creating the mount point in the mirrored ~/.claude (else Docker leaves a stray 0644 file on the host) and keeping the mirrored ~/.claude writable (never :ro).'
+    - title: 'Minor, unfixed edge case: if jq fails after v'
+      id: 0gsl
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:mirror-mode-credentials
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Minor, unfixed edge case: if jq fails after validation, the artifact would already have been truncated by the shell redirection. Practically unreachable (inputs are validated, --argjson is program-controlled) but flagged as a real if remote edge on a live bind source.'
