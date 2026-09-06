@@ -147,14 +147,33 @@ The container inherits the host's `~/.claude` directory, so plugins installed
 on the host are already "installed" inside the VM. The open question is where
 each plugin keeps its *state* and whether that path is mounted.
 
-Three layers, in order:
+`~/.config` is mounted wholesale by the base compose file, which covers any
+plugin that follows XDG. On top of that, `generate_volume_override()`
+(`src/volume-override.sh`) adds four mount sources, listed here
+**highest-precedence first**:
 
-1. `~/.config` is mounted wholesale — covers any plugin that follows XDG.
-2. For each entry in `~/.claude/plugins/installed_plugins.json`, if a
-   matching `~/.<plugin-name>` exists, it's auto-mounted at the same path
-   inside the container. This catches conventions like `~/.claude-mem`.
-3. Escape hatch: `~/.config/ai-sandbox/volume-maps` lets the user declare
-   arbitrary mounts (`$HOME`/env vars expanded by the launcher).
+1. `~/.config/ai-sandbox/volume-maps` — the machine-local escape hatch, which
+   lets the user declare arbitrary mounts (`$HOME`/env vars expanded by the
+   launcher). Highest, so a machine-local override always beats a shared
+   profile's declaration.
+2. Profile-declared `mounts:` — explicit entries from the composed profile
+   YAML, carried across the Node boundary in `AI_SANDBOX_MOUNTS`. Explicit, so
+   it outranks both auto-derived sources below.
+3. `~/.<plugin>` dot-dir auto-mounts — for each entry in
+   `~/.claude/plugins/installed_plugins.json`, if a matching `~/.<plugin-name>`
+   exists it's auto-mounted at the same path inside the container. This catches
+   conventions like `~/.claude-mem`.
+4. `file://` marketplace auto-mounts — derived from the composed
+   `marketplaces:` entries, and read-**only**, so a `file://` marketplace
+   living at exactly `~/.<plugin>` resolves in favor of source 3's read-write
+   mount rather than silently downgrading.
+
+Precedence is implemented as "first claim wins" on the normalized destination
+path; a losing entry that differs from the winner is dropped with a warning.
+The full normative rules — the per-source table, the dedup key, and the
+reserved and skipped destinations — are in
+[`docs/ai-sandbox-profiles-spec.md`](ai-sandbox-profiles-spec.md)'s "Declared
+mounts and mount-source precedence" section.
 
 The generator emits a `docker-compose.generated.yaml` overlay each run — no
 baked-in plugin list.
@@ -1144,21 +1163,29 @@ dropping (with a warning) any entry that fails.
 container's labels against the current invocation's freshly-resolved
 effective values across the full derived-config dimension set: image tag,
 `ai.sandbox.profile-hash`, `ai.sandbox.mode`, `ai.sandbox.no-isolate-config`,
-`ai.sandbox.docker-proxy`, `ai.sandbox.clean-slate`, and eight additional
+`ai.sandbox.docker-proxy`, `ai.sandbox.clean-slate`, and nine additional
 derived labels — `ai.sandbox.marketplaces`, `ai.sandbox.plugins`,
 `ai.sandbox.enable-all-plugins`, `ai.sandbox.allow-egress`,
-`ai.sandbox.static-playground`, `ai.sandbox.add-host`, `ai.sandbox.lan-cidr`,
-`ai.sandbox.host-listen-ports` — compared against the effective
+`ai.sandbox.static-playground`, `ai.sandbox.add-host`, `ai.sandbox.mounts`,
+`ai.sandbox.lan-cidr`, `ai.sandbox.host-listen-ports` — compared against the
+effective
 `AI_SANDBOX_MARKETPLACES`/`AI_SANDBOX_PLUGINS`/`AI_SANDBOX_ENABLE_ALL_PLUGINS`/
 `AI_SANDBOX_ALLOW_EGRESS`/`STATIC_PLAYGROUND`/`AI_SANDBOX_ADD_HOST`/
-`AI_SANDBOX_LAN_CIDR`/`AI_SANDBOX_HOST_LISTEN_PORTS` values (the first three
+`AI_SANDBOX_MOUNTS`/`AI_SANDBOX_LAN_CIDR`/`AI_SANDBOX_HOST_LISTEN_PORTS`
+values (the first three
 are the same values the container's `10-plugin-setup` init consumes;
 `AI_SANDBOX_ALLOW_EGRESS` and `AI_SANDBOX_ADD_HOST` are simply
 `CLI_ALLOW_EGRESS`/`CLI_ADD_HOST` joined with `|`, since neither flag has a
 profile-level value to merge in; `ai.sandbox.static-playground` skips that
 derived-env-var indirection entirely and compares directly against the
 plain `STATIC_PLAYGROUND` global, since the flag has no profile-level or
-CLI-merge step of its own; `ai.sandbox.lan-cidr`/`ai.sandbox.host-listen-ports`
+CLI-merge step of its own; `ai.sandbox.mounts` is the odd one out in the
+opposite direction — it is derived purely from profile *content* (the composed
+`mounts:` set, `|`-joined `src:dst:mode`), with no CLI flag feeding it, so
+editing a profile's `mounts:` list is what changes it, and both sides are
+compared in `${...:-}` default form so a container created before the label
+existed compares equal instead of provoking a spurious recreate prompt;
+`ai.sandbox.lan-cidr`/`ai.sandbox.host-listen-ports`
 are covered separately below). An explicit invocation that changes any of
 these (e.g. `enter --add-marketplace NEW`, `enter --allow-egress
 1.2.3.4:443`, `enter --add-host myhost:10.0.0.5`, or `enter

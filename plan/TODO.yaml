@@ -225,12 +225,14 @@ phases:
           slug: harden-reserved-destination-check
           title: Harden The Reserved-Destination Check Against Filesystem Aliases
           path: phase-07-profile-declared-mounts/007-harden-reserved-destination-check.md
-          done: false
+          done: true
           tier: opus-high
+          digest: 'EMPIRICALLY CONFIRMED EXPLOITABLE, and stronger than the review''s medium confidence: reproduced end-to-end through the real docker compose path against a live container. /var/run is a symlink to /run in the real ai-sandbox image; a declared mount at /var/run/ai-sandbox/x is created by runc at the reserved /run/ai-sandbox/x, stacking on top of and shadowing the SSH-agent socket and the phase-6 exec-pid tmpfs, and docker compose does not dedupe the two entries (target strings differ literally) so the bypass survives the real emission path. Hardened bin/profile-installer.js with a CONTAINER_DIR_SYMLINKS table (/var/run->/run, /var/lock->/run/lock) built from an exhaustive audit of the image''s actual directory symlinks (confirmed /var/run is the only one aliasing a reserved path), driving reservedMountDestination(dst) which tests both the literal and symlink-resolved destination against RESERVED_MOUNT_PREFIXES generically (not hardcoded to /run). Added 3 new fixtures/tests, 2 of which fail pre-hardening and pass post-hardening (verified via A/B), 1 negative control confirming /var/run/myapp is still accepted. Also completed the batched docs/architecture.md currency fix (four-source precedence, ai.sandbox.mounts label) and a task-caused-drift update to the spec''s reserved-destinations contract. make build/lint/test.unit all clean (612/0).'
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/flow-claude-ai-sandbox-07-007
+            commit:
+                - 584c2fe
+            merge: 1577a962512f24ae422ddba3f05861ff5100460f
     - number: 8
       slug: mirror-mode-credentials
       title: Mirror-Mode Container Credentials
@@ -276,11 +278,13 @@ phases:
           slug: mirror-mode-auth-integration-coverage
           title: Mirror-Mode Auth Integration Coverage
           path: phase-08-mirror-mode-credentials/004-mirror-mode-auth-integration-coverage.md
-          done: false
+          done: true
           tier: sonnet-high
+          digest: 'Added test/integration/mirror_mode_auth_spec.sh (three-layer coverage: fake-token wire proof via a local in-container HTTP sink, an opt-in real-completion layer gated on AI_SANDBOX_TEST_CLAUDE_TOKEN, and a no-credential regression/stray-file guard) plus its supporting sink script; src/ and docker/ untouched. Standalone and full-suite runs of this file both passed (12/12, 1 expected skip since no real token was available); make lint/build/test.unit all green (657/0). make test.integration''s full-target exit is non-zero due to 16 pre-existing, environment-specific failures in unrelated files (network egress, docker-socket-proxy, Keychain, SSH agent) - none touched by this task.'
           git:
-            branch: null
-            commit: []
+            branch: plan/flow-claude-ai-sandbox-08-004
+            commit:
+                - 841eec9
             merge: null
         - number: 5
           slug: credential-transport-documentation

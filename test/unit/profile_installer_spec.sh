@@ -438,6 +438,41 @@ Describe 'bin/profile-installer.js'
       The stderr should include '/run/ai-sandbox/x'
     End
 
+    # /var/run is a symlink to /run in the container's base image, and Linux
+    # mount(2) resolves a bind-mount target through symlinks in every path
+    # component -- so the alias form claims the reserved destination just as
+    # effectively as the literal one (empirically confirmed against a live
+    # container, phase-07/007).
+    It 'rejects a dst that reaches a reserved prefix through a base-image symlink'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-reserved-prefix-alias
+      }
+      When run run_from_fixtures
+      The status should be failure
+      The stderr should include 'reserved destination'
+      The stderr should include '/var/run/ai-sandbox/x'
+      The stderr should include 'resolves it to "/run/ai-sandbox/x"'
+    End
+
+    It 'rejects a dst that is exactly the symlink-alias form of a reserved prefix'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-reserved-alias-exact
+      }
+      When run run_from_fixtures
+      The status should be failure
+      The stderr should include 'reserved destination'
+      The stderr should include 'resolves it to "/run/ai-sandbox"'
+    End
+
+    It 'still allows an alias-form dst that resolves to a non-reserved path, and emits it as declared'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-alias-nonreserved-ok
+      }
+      When run run_from_fixtures
+      The status should be success
+      The output should include '"dst":"/var/run/myapp"'
+    End
+
     It 'rejects a dst that is exactly HOME/.claude (after HOME expansion)'
       run_from_fixtures() {
         cd "$fixtures" && node "$installer" --output json mnt-reserved-home-claude
