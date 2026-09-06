@@ -38,6 +38,13 @@ Commands:
                                                         uses passwordless sudo)
       [flags]                        --delete     propagate deletions
                                      --dry-run    show without writing
+  reown [<path>]                    Re-run the boot-time ownership pass
+                                     (uses passwordless sudo). Fixes a host
+                                     file created under a registered volume
+                                     after container boot, which the one-shot
+                                     boot pass never saw. With no <path>,
+                                     reowns every volume whose overlay is
+                                     mounted metacopy=on and skips the rest.
 
 <path> may be an absolute path inside the container, under $HOME, or any
 prefix of a registered volume's container path — it's resolved to the
@@ -196,6 +203,23 @@ cmd_diff() {
     [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ]
 }
 
+# Refuse to chown through an overlay that isn't mounted metacopy=on: a chown
+# through a non-metacopy overlay copies file data into the upper and
+# converts the overlay from read-through into a frozen snapshot (the same
+# asymmetry 02-overlay-config's boot-time mount ladder encodes). This is a
+# mount-option test rather than a hardcoded volume-name check so it stays
+# correct if another overlay (e.g. a future metacopy-enabled playground
+# mount) qualifies later, and stays a refusal for one that never does.
+_overlay_is_metacopy() {
+    local target="$1" fstype opts
+    read -r fstype opts < <(findmnt -n --raw -o FSTYPE,OPTIONS --target "$target" 2>/dev/null) || return 1
+    [ "$fstype" = "overlay" ] || return 1
+    case ",${opts}," in
+        *,metacopy=on,*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 cmd_sync() {
     local direction="" rsync_delete="" rsync_dry=""
     while [ $# -gt 0 ]; do
@@ -251,6 +275,72 @@ cmd_sync() {
     $sudo_cmd rsync -a --itemize-changes $rsync_delete $rsync_dry "$src" "$dst"
 }
 
+# On-demand re-run of the boot-time ownership pass (02-overlay-config /
+# 06-overlay-playground's chown -Rh), for the residual case the one-shot
+# boot pass can't cover: a host file created under a registered volume
+# *after* the container booted reads back as uid=0 until something re-runs
+# the chown. Reads through the overlay are unaffected either way -- only the
+# owning-uid check a mirrored-identity caller (e.g. a credential-file gate)
+# performs is broken for such a file.
+cmd_reown() {
+    if [ "${#VOL_NAMES[@]}" -eq 0 ]; then
+        if [ $# -gt 0 ]; then
+            die "no overlay volumes registered"
+        fi
+        echo "no overlay volumes (running with --no-isolate-config?)" >&2
+        return 0
+    fi
+
+    # Computed here, before any sudo escalation below: id -un evaluated on
+    # the sudo side would yield root and silently chown the tree to root --
+    # the exact defect this phase exists to fix. HOST_USER (image ENV) is
+    # preferred; id -un is only a fallback for an environment where it's
+    # somehow unset.
+    local owner
+    owner="${HOST_USER:-$(id -un)}"
+
+    if [ $# -gt 0 ]; then
+        local name rel
+        IFS=$'\t' read -r name rel < <(resolve_path "$1")
+        local cp="${VOL_CP[$name]}"
+        _overlay_is_metacopy "$cp" ||
+            die "volume '$name' ($cp) is not mounted metacopy=on; refusing to chown (would copy file data into the upper and freeze read-through)"
+        local target
+        if [ "$rel" = "." ]; then
+            target="$cp"
+        else
+            target="$cp/$rel"
+        fi
+        # chown -Rh, not bare -R: the tree contains symlinks that must not
+        # be dereferenced. A non-zero exit here is normal against a live
+        # host tree (one unreadable/vanished path fails the whole -R walk),
+        # so it is reported as a warning, not treated as a hard failure --
+        # this script runs under set -e, and a partial chown failure must
+        # not abort the run or be reported as a total failure.
+        if sudo chown -Rh "${owner}:${owner}" "$target"; then
+            printf 'sandbox-volumes: reown %s (%s) -> owner %s\n' "$name" "$target" "$owner"
+        else
+            echo "sandbox-volumes: warn: some paths under $target could not be reowned; continuing" >&2
+        fi
+        return 0
+    fi
+
+    local name cp
+    for name in "${VOL_NAMES[@]}"; do
+        cp="${VOL_CP[$name]}"
+        if ! _overlay_is_metacopy "$cp"; then
+            echo "sandbox-volumes: reown: skipping '$name' ($cp not mounted metacopy=on)" >&2
+            continue
+        fi
+        if sudo chown -Rh "${owner}:${owner}" "$cp"; then
+            printf 'sandbox-volumes: reown %s (%s) -> owner %s\n' "$name" "$cp" "$owner"
+        else
+            echo "sandbox-volumes: warn: some paths under $cp could not be reowned; continuing" >&2
+        fi
+    done
+    return 0
+}
+
 main() {
     [ $# -eq 0 ] && { usage; exit 0; }
     local cmd="$1"; shift
@@ -260,6 +350,7 @@ main() {
         status)              cmd_status "$@" ;;
         diff)                cmd_diff "$@" ;;
         sync)                cmd_sync "$@" ;;
+        reown)               cmd_reown "$@" ;;
         -h|--help|help)      usage ;;
         *)                   die "unknown command: $cmd (try --help)" ;;
     esac
