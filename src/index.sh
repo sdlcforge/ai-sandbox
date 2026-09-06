@@ -9,6 +9,7 @@ source ./volume-override.sh
 source ./tool-versions.sh
 source ./xquartz.sh
 source ./credentials.sh
+source ./claude-credentials.sh
 source ./options.sh
 source ./help.sh
 source ./kill-local.sh
@@ -470,6 +471,37 @@ if [ "${CLEAN_SLATE:-false}" = "true" ] && \
      [ "${CMD}" = "create" ] || [ "${CMD}" = "up" ] || \
      [ "${CMD}" = "fix-ssh" ]; }; then
     ensure_clean_slate_credentials
+fi
+
+# --- Phase: mirror-mode credential intake (start/enter/create/up/fix-ssh only) ---
+# Accept a Claude credential the caller already holds (AI_SANDBOX_CLAUDE_TOKEN_FILE)
+# and stage it as this instance's credential artifact. src/claude-credentials.sh
+# owns the whole mechanism and its header carries the transport constraints;
+# src/credentials.sh (the --clean Keychain path) is untouched by it.
+#
+# This runs HERE, immediately above the compose-assembly phase, for the same
+# reason ensure_clean_slate_credentials() does: COMPOSE_FILES is fixed a few
+# lines below, so a credential decision made any later cannot affect which
+# overlays get selected. The command set matches the clean-slate guard's
+# exactly, including fix-ssh for the same reason spelled out above it --
+# fix_ssh() re-runs `up -d --force-recreate` against COMPOSE_FILES as
+# assembled here, so a fix-ssh that skipped intake would recreate the
+# container with no credential at all.
+#
+# The CLEAN_SLATE gate mirrors the mirror-~/.claude bind's own gate below:
+# clean-slate mode is static and has its own credential path, so intake is
+# skipped there entirely -- but a token supplied alongside --clean is warned
+# about rather than silently dropped. Clean-slate behavior itself is unchanged.
+if [ "${CMD}" = "start" ] || [ "${CMD}" = "enter" ] || \
+   [ "${CMD}" = "create" ] || [ "${CMD}" = "up" ] || \
+   [ "${CMD}" = "fix-ssh" ]; then
+    if [ "${CLEAN_SLATE:-false}" != "true" ]; then
+        # Fail closed: an unusable supplied credential aborts before any
+        # container is started, rather than starting one that dies at /login.
+        ensure_mirror_mode_credentials || exit 1
+    else
+        warn_claude_token_ignored_under_clean_slate
+    fi
 fi
 
 # --- Phase: assemble docker-compose file list ---
