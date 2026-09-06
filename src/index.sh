@@ -884,5 +884,5 @@ else
     # plan/phase-05-exec-argv-passthrough/001-centralize-forwarding-verb-table.md)
     # -- it structurally covers every CMD value none of the arms above name,
     # which is_forwarding_verb() has no fixed member list to enumerate.
-    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} "${ARGS[@]+"${ARGS[@]}"}"
+    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} "${CMD}" "${ARGS[@]+"${ARGS[@]}"}"
 fi

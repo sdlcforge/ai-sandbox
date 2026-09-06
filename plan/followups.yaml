@@ -203,18 +203,6 @@ items:
         - effort:unspecified
         - plan/phase:doc-updates
       text: '[phase-02-doc-updates/001-update-architecture-docs.md] Minor process note: the task doc''s own Metadata lines named role_doc: architect-cloud.md and task-procedure: update-architecture-docs/SKILL.md, differing from the architect-backend.md role and implement-task-only skill chain actually dispatched. The agent additionally consulted the task-doc-named update-architecture-docs/SKILL.md procedure on its own initiative since the task doc''s own Purpose and scope named it. No impact on output quality, but worth checking whether task-doc authoring and dispatch role-derivation are drifting apart for this task type.'
-    - title: 7 pre-existing make test.unit failures (ai_sa
-      id: BV5P
-      date: "2026-07-14"
-      tags:
-        - type:bug
-        - priority:unspecified
-        - effort:unspecified
-        - plan/phase:playground-isolation
-        - plan/phase:add-host-passthrough
-        - plan/phase:concurrent-resource-namespacing
-        - plan/phase:test-isolation-foundation
-      text: '[First confirmed at phase-01-playground-isolation/001-cli-flag-and-config-persistence.md (2026-07-14); most-detailed confirmation at phase-01-add-host-passthrough/002-thread-add-host-extra-hosts.md (2026-07-18); independently re-confirmed at least three more times through phase-02-concurrent-resource-namespacing and phase-01-test-isolation-foundation (2026-07-26)] 7 pre-existing make test.unit failures (ai_sandbox_spec.sh lines 3181,3190,3199,3273,3283,3293,3392 -- teardown/dropped-profile/fix-ssh dispatch regressions, around profile-restore teardown warnings, dropped-profile sidecar proxy-compose-file inclusion, and fix-ssh clean-slate credential preservation) are confirmed present on baseline via repeated independent git-stash A/B comparisons, unrelated to any of the tasks that flagged them. This is the most repeatedly re-discovered item in this log (independently flagged at least six separate times across four phases spanning 2026-07-14 through 2026-07-26) -- make test.unit does not exit 0 in this environment regardless of task diff, which affects how "validation passes" should be interpreted for any task in this repo. Strongly recommend a dedicated fix task rather than continuing to re-flag it per-task.'
     - title: Observed ./bin/ai-sandbox.sh start <name> pro
       id: UoDr
       date: "2026-07-18"
@@ -376,3 +364,647 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: '[Discovered while fixing followup XVBw — sandbox-volumes diff comment/test update] test/integration/container_spec.sh''s file header comment (~lines 4-20) states this repo''s .shellspec lacks `--helperdir test` / `--require spec_helper`, causing spec_helper.sh (and unique_instance_name()) to never auto-load via a plain `shellspec <path>` invocation, and that this file works around it locally via an explicit Include. However, the task agent directly read the current .shellspec and observed it DOES contain both `--helperdir test` and `--require spec_helper`. This suggests the header comment describing the workaround''s rationale may now be stale/inaccurate relative to the current .shellspec config. Needs verification: confirm whether the explicit Include workaround is still necessary given the current .shellspec content, and update or remove the stale comment accordingly.'
+    - title: delete leaks firewall-handshake volume
+      id: M8ya
+      date: "2026-09-04"
+      tags:
+        - type:bug
+        - priority:unspecified
+        - effort:unspecified
+      text: '`ai-sandbox <name> delete` leaks the `<project>_firewall-handshake` Docker volume despite the delete path explicitly running `docker volume rm` for it. Reproduced on two independently-created instances during the flow-claude-ai-sandbox plan''s research (2026-09-04). `delete` should not be assumed to be complete teardown until this is fixed. Independent of that plan''s own scope.'
+    - title: github.com IP outside hardcoded allow-list
+      id: vqQr
+      date: "2026-09-04"
+      tags:
+        - type:bug
+        - priority:unspecified
+        - effort:unspecified
+      text: On at least this host, `github.com` resolves to an IP (e.g. 172.182.252.133) outside ai-sandbox's hardcoded GitHub allow-range (140.82.112.0/20), so all GitHub traffic is blocked by default until the user manually adds `github.com`/its resolved IP to `network.allow`. The hardcoded range should either be widened, or (better) the firewall should resolve and allow the `github.com` hostname dynamically like other `network.allow` hostname entries rather than relying on a static IP range. Found during flow-claude-ai-sandbox plan's research (2026-09-04); independent of that plan's own scope.
+    - title: static-playground overlay UID defect
+      id: XZgW
+      date: "2026-09-04"
+      tags:
+        - type:bug
+        - priority:unspecified
+        - effort:unspecified
+      text: 'The same copy-on-write overlay UID-loss defect fixed for ~/.config in the flow-claude-ai-sandbox plan''s config-overlay-ownership phase also affects --static-playground''s ~/playground overlay, but is out of scope there per that phase''s own scope decision (plan/notes/overlay-fix-scope-decision.md). Measured cost over a realistic ~/playground (25GB, 2.1M files, 2.5M entries): 11m00.9s cold / 3m34.5s warm recursive chown through metacopy=on, vs. 1.5-1.8s for ~/.config (162MB, 6248 files) - roughly 350x. Worse than slow: the cold pass produced 36 ESTALE errors and the warm pass 91,456 I/O errors when concurrent agents churned git worktrees during the persisted-upper test, i.e. metacopy stubs whose lower origin vanished mid-flight. This disqualifies a boot-time (cont-init) fix for --static-playground; if taken up, the recommended shape is a scoped, on-demand `sandbox-volumes`-style verb rather than a boot-time walk. Sizing datum: 214,290 owner-only files under ~/playground vs 64 under ~/.config. Full evidence in the flow-claude-ai-sandbox plan worktree: plan/notes/overlay-ownership-fix-verification.md.'
+    - title: Pre-existing defect (predates this plan, sinc
+      id: edL3
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-argv-passthrough
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Pre-existing defect (predates this plan, since at least ecbf143): src/index.sh''s unrecognized-verb fall-through to docker compose never passes ${CMD} itself, so e.g. ''ai-sandbox <name> logs -f'' produces a dangling ''-f'' with no subcommand, and ''ai-sandbox <name> up'' produces no subcommand at all. Not touched by this task (out of file scope), but directly relevant to task 004''s integration round-trip coverage of the unrecognized-verb leg, which will hit it.'
+    - title: 'Deliberate grammar narrowing: the four presca'
+      id: V8Za
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-argv-passthrough
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Deliberate grammar narrowing: the four prescan flags (--force/--yes|-y/--quiet|-q/--help|-h) are no longer accepted inside the two-word noun grammar (e.g. ''ai-sandbox instances --force ls'' now errors) because the noun grammar has no promotion step to recover a displaced sub-verb. Every other flag already behaved this way there. Documented in src/options.sh''s header and pinned by a test; task 005 should carry this into the published docs as-is unless the manager wants it restored (which would need a new per-branch flag-consuming step).'
+    - title: make test.integration's full run has 16 pre-e
+      id: GA6S
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-argv-passthrough
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'make test.integration''s full run has 16 pre-existing failures and 14 warnings unrelated to argv passthrough, confined to specs this task did not touch: real network egress unavailable to containers on this host (web_search_spec.sh, network_allow_spec.sh, allow_egress_spec.sh, container_spec.sh firewall block), no real host credentials/SSH-agent in the staged-HOME fixture (clean_container_spec.sh credential injection, container_spec.sh SSH-agent-forwarding), and docker-socket-proxy specs failing for an apparent docker-in-docker/proxy-reachability limitation on this host. Inspected each category''s failure output - none mention option parsing, argv, or the forwarding boundary. This looks like a genuine environment-provisioning gap on this particular host rather than a code defect; out of scope to fix here.'
+    - title: Task agent used git stash in worktree
+      id: m6AP
+      date: "2026-09-05"
+      tags:
+        - plan/phase:flow-claude-ai-sandbox
+        - plan/slug:flow-claude-ai-sandbox
+        - type:ambiguity
+        - priority:unspecified
+        - effort:unspecified
+      text: '[fix-unrecognized-verb-cmd-forwarding, ad-hoc simple-task fix] The dispatched agent used `git stash`/`git stash pop` inside its task worktree (worktrees/task/fix-unrecognized-verb-cmd-forw) to establish a pre-change baseline for make test.unit, directly contradicting this repo''s own CLAUDE.md instruction: "Never use git stash inside a task worktree" (shared .git directory across concurrent Flow worktrees means a stash can leak into or be clobbered by a different concurrently-running worktree''s uncommitted WIP). The agent self-reported this deviation. Verified post-hoc by the manager: stash list is empty, the task worktree is clean and committed at fc17527, the plan worktree and main checkout are both clean at their expected tips — no corruption occurred this time, but the risk pattern remains and this project has already suffered at least one real data-loss incident from a similar concurrent-git-worktree race during this same plan''s decomposition phase. Consider reinforcing this instruction more prominently in the implement-task/dispatch-simple-task procedures (e.g. an explicit reminder in the dispatch prompt) so task agents don''t reach for git stash when establishing a baseline comparison.'
+    - title: Two docs orphaned from README link chain
+      id: TfdZ
+      date: "2026-09-05"
+      tags:
+        - plan/phase:phase-05-exec-argv-passthrough
+        - plan/slug:flow-claude-ai-sandbox
+        - type:documentation
+        - priority:unspecified
+        - effort:unspecified
+      text: '[phase-review, phase-05-exec-argv-passthrough, link-chain structural check] Two project docs are not reachable from README.md''s link chain: root-level `next-steps.md` (appears to be an older, possibly-superseded duplicate of `docs/next-steps.md` — last touched by pre-2026 commits like "reorganize code and prep for release") and `profiles/README.md` (already has a separate content-gap followup tracked, but is also structurally unlinked from the main README). Neither predates or was touched by phase 5''s diff. Needs a decision: link them from README.md (if still current/relevant), or remove the stale root `next-steps.md` if it has been fully superseded by `docs/next-steps.md`. Not fixed immediately since it requires an editorial call on which of these files is still authoritative.'
+    - title: Requirement 3's premise in task 004 is empiri
+      id: x1LQ
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-transport-fidelity
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Requirement 3''s premise in task 004 is empirically false: docker CLI puts the host terminal in raw mode during an exec, so a terminal Ctrl-C never reaches the host launcher''s trap at all - gating out-of-band SIGINT on a TTY check would buy nothing and would break the case flow-claude needs (supervisor cancelling a sandboxed session). Task 004''s requirement bullet 4 needs re-reading against the design note before implementation - carrying this forward into task 004''s dispatch.'
+    - title: 'Task 003''s scope grows by one line: LABEL ai.'
+      id: Z7po
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-transport-fidelity
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Task 003''s scope grows by one line: LABEL ai.sandbox.exec-shim="1" in docker/Dockerfile.base, the stale-container detector (inert to running_config_matches(), triggers no recreate prompt); the 126/127-plus-no-pid-file discriminator stays as mandatory backstop (126 = non-executable shim, distinct from 127) - carrying this forward into task 003''s dispatch.'
+    - title: Task 005 has three hard integration-test harn
+      id: m3mX
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-transport-fidelity
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Task 005 has three hard integration-test harness constraints that would otherwise produce false failures: (1) `ai-sandbox ... user-exec ... &` from a non-interactive shell inherits SIGINT as SIG_IGN and can never be trapped - tests must use `set -m` or a PTY; (2) a pgrp-signal test needs the wrapper to actually be a group leader; (3) forwarded SIGQUIT does not terminate zsh -c consistently (SIGHUP yields 1 under a PTY, 129 without) - assert delivery/no-orphans, not a specific disposition. Carrying this forward into task 005''s dispatch.'
+    - title: A materially simpler alternative (discovering
+      id: Xb53
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-transport-fidelity
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: A materially simpler alternative (discovering pid via /proc/*/environ with an env marker, needing no shim/tmpfs/pid-file/rebuild) was measured (~48ms) but not adopted because it requires the discovery exec to run as the same user as the target (no CAP_SYS_PTRACE by default) - documented in the note's appendix as a scope option, not an open question; the shim remains the normative contract.
+    - title: 'Incidental: this host''s cached ai-sandbox ima'
+      id: Kvl8
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-transport-fidelity
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Incidental: this host''s cached ai-sandbox images (profile-*-homed268276c, 5 variants, built ~1h before this task) carry HOST_HOME pointed at the integration suite''s staged test home rather than the operator''s normal HOME - harmless for this spike, informational only.'
+    - title: 'Validation''s cleanup step (ai-sandbox <name> '
+      id: mAgz
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-transport-fidelity
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: Validation's cleanup step (ai-sandbox <name> clean) deleted all pre-existing ai-sandbox:profile-* image tags on this host (5 of them), not just the validation instance's own - this is documented, pre-existing CLI behavior (clean removes all ai-sandbox:* images), not something this task changed, but a real side effect of running real-Docker validation on a shared daemon. No other ai-sandbox container was running at the time; BuildKit layer cache is intact so affected profiles should rebuild quickly, but worth noting for future tasks doing live-Docker validation on this shared host.
+    - title: Task 004's src/index.sh dispatch-arm diff sho
+      id: XXtR
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-transport-fidelity
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: Task 004's src/index.sh dispatch-arm diff should compose cleanly with this task's 3-line addition (term_forward_args call + one wrapped line splicing TERM_FORWARD_ARGS) directly adjacent to the existing docker compose exec line - noted for task 004's dispatch.
+    - title: This task edited test/integration/argv_passth
+      id: ihW6
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-transport-fidelity
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: This task edited test/integration/argv_passthrough_spec.sh's 'claude --help' assertion (re-expressed to check stderr contains 'claude' + exit 127, since the shim now intercepts the OCI exec and changes which layer reports 'not found') but could not verify this against a live container (none exists on this host) - task 005 should confirm this assertion on its first real-container run, since task 005 is the integration-test task that will actually build and run against a live image.
+    - title: While iterating, a shellspec --focus invocati
+      id: zcfP
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-transport-fidelity
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: While iterating, a shellspec --focus invocation was mistyped without a file argument and briefly ran the project's full default spec set (including destructive tests) before being killed ~2 min in - built 3 ai-sandbox:profile-* images (normal cached artifacts) and untagged the destructive suite's own fixture images; no containers left running, no user data touched, but a handful of ai-sandbox-*_firewall-handshake volumes exist that could not be distinguished as pre-existing vs. from this run. Flagging for awareness/cleanup, not urgent.
+    - title: 'Behavior change worth knowing for task 005''s '
+      id: S6yV
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-transport-fidelity
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Behavior change worth knowing for task 005''s integration harness: user-exec with no trailing command now reaches the shim, which prints ''sandbox-exec-shim: no command given'' and exits 2, where previously docker compose exec reported its own arity error - both are errors but text/code differ.'
+    - title: Minor, contract-conformant observation not ac
+      id: Nhw6
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-transport-fidelity
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Minor, contract-conformant observation not acted on: signal delivery and pid-file cleanup use -u root for both user-exec and root-exec per task 001''s explicit contract (needed for root-exec cleanup under the sticky-bit tmpfs); -u ${HOST_USER} would suffice for user-exec specifically, but this was left as designed.'
+    - title: make test.integration does not pass as a whol
+      id: gr6G
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-transport-fidelity
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: make test.integration does not pass as a whole on this host (16 failures + 14 warnings, all pre-existing/environmental - network-egress curl timeouts and clean_container credential-injection, confirmed unrelated via control run) - the same category of pre-existing environment gap already flagged by task 004 in phase 5. Not touched, per scope.
+    - title: Three ai-sandbox:profile-*-homeddb6abe4 image
+      id: oJjY
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-transport-fidelity
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: Three ai-sandbox:profile-*-homeddb6abe4 images present on this host at task start were gone by end of work; nothing this task ran can account for it (no integration spec removes images, no Untagged/Deleted log lines) - likely a concurrent worktree/agent or Docker Desktop builder GC on this shared host. Flagging in case a sibling task reports a surprise rebuild.
+    - title: Pre-existing *_firewall-handshake volumes rem
+      id: kgsa
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-transport-fidelity
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: Pre-existing *_firewall-handshake volumes remain on the host (docker-proxy-88221-1, flow-research-tmp2, multi-capability-93938-1, web-search-4091-1, web-search-98855-1) - present before this task started, not this task's to remove.
+    - title: Deliberately not covered (outside this task's
+      id: FELG
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-transport-fidelity
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Deliberately not covered (outside this task''s Requirements): the user-exec-with-no-trailing-command edge case (shim now yields ''no command given''/exit 2) - confirmed expected per task 004 but not asserted anywhere in the suite.'
+    - title: Existing running instances lose signal forwar
+      id: 3Q5E
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-transport-fidelity
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: Existing running instances lose signal forwarding until rebuilt (the image label bump from '1' to '2' means a pre-hardening container degrades to unshimmed direct-exec with the existing 'rebuild' warning) - this is the phase's own documented upgrade path but is a user-visible consequence worth mentioning in phase 10's doc-updates/release notes.
+    - title: Two of the eight new integration hardening te
+      id: VAEO
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-transport-fidelity
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: Two of the eight new integration hardening test cases (read-wrong-starttime, read-foreign-uid) do not discriminate against the base commit for an unrelated reason (base helper's single-variable read already treats the two-field record as malformed) - still meaningful as regression guards against a future implementation that records the binding but doesn't check it, but flagged for honesty since the task's Validation asked for tests that fail pre-hardening.
+    - title: Full make test.integration was not run; targe
+      id: eWd2
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:exec-transport-fidelity
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: Full make test.integration was not run; targeted exec-transport and argv_passthrough_spec.sh subsets were run against a real live container per the task's own validation wording.
+    - title: 'IMPORTANT for task 003''s dispatch: both this '
+      id: vALj
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:profile-declared-mounts
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'IMPORTANT for task 003''s dispatch: both this task''s original doc and task 003''s doc state the pre-existing cross-source mount collision is one Docker rejects at container create. Empirically this is false - through the Compose path the collision is a silent last-wins drop, and in the volume-maps + file://-marketplace case the survivor is the marketplace''s :ro entry (a silent read-write to read-only downgrade). Task 003''s ''empirically confirm the current failure mode'' requirement should be read as confirming the silent-drop shape, not a create-time error.'
+    - title: Design additions beyond the Requirements' enu
+      id: LIGM
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:profile-declared-mounts
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Design additions beyond the Requirements'' enumerated decisions, approved by the manager for tasks 002/003 to implement: (a) an optional: true per-entry flag (warn-and-skip on missing src rather than hard error); (b) a reserved-destination rejection list in profile-installer.js (/run/ai-sandbox, /mnt/ai-sandbox, /var/lib/ai-sandbox-rw, /var/lib/ai-sandbox-overlay, /var/lib/ai-sandbox-firewall prefixes, plus exact ${HOME}/.claude and ${HOME}/.config) - needed because ${GENERATED_COMPOSE} is appended to COMPOSE_FILES after every base/overlay file, so an unguarded declared mount would silently replace the SSH-agent socket, firewall handshake volume, or ~/.claude/~/.config identity mounts; (c) single-quoted YAML emission in generate_volume_override(), which also fixes a latent pre-existing bug (an unquoted volume-maps/dot-dir/marketplace path containing '' #'' truncates and Compose reinterprets the remainder as an anonymous named volume).'
+    - title: Stale line references found in sibling task d
+      id: Vkzo
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:profile-declared-mounts
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Stale line references found in sibling task docs (not caused by this task, drift from phases 5/6): task 004 cites src/utils.sh:840-862 for running_config_matches() - now at 1195-1238; task 003 cites test/unit/ai_sandbox_spec.sh:3039+/~2987-3150 for generate_volume_override() describes - now at 3879-4010+ (plus a second block in test/unit/plugin_preflight_spec.sh:66+); task 006 cites README.md ''around line 110'' - now at 146. Will be corrected in each task''s dispatch context.'
+    - title: 'Deliberate, documented limitation: ai.sandbox'
+      id: EU72
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:profile-declared-mounts
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Deliberate, documented limitation: ai.sandbox.mounts carries only the declared mounts: set, so drift from the other three sources (a new ~/.<plugin> dir, a hand-edited volume-maps, a changed file:// path) stays outside container identity - unchanged from today''s behavior, now explicitly scoped. Candidate followup if broader identity coverage is wanted later; not required by this phase.'
+    - title: Hand-off input for task 006 / the flow-side p
+      id: IK8y
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:profile-declared-mounts
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Hand-off input for task 006 / the flow-side plan (design-level, task 006 owns the verbatim deliverable): a Flow profile should declare mounts: [{src: /Users/zane/.local/share/sdlcforge-flow-source}] - read-write by default, identity destination, no read_only key - which the existing :ro marketplace auto-mount cannot express, since 11-flow-tools-provision builds flow-mcp into that checkout.'
+    - title: 'New finding for task 002/004: after the boot-'
+      id: 1r97
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:config-overlay-ownership
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'New finding for task 002/004: after the boot-time chown pass has already metadata-copied-up a file, a subsequent host-side in-place edit to that same file is read through correctly by cat/normal reads, but the file''s cached stat size on the overlay side stays frozen at the copy-up-time value (confirmed reproducible: edited a probe file 14->24 bytes on host, cat returned new 24-byte content, but stat -c %s kept reporting 14 indefinitely). Because sandbox-volumes status/diff -qr appears to rely on that stale size for its own comparison, this manifests as sandbox-volumes status reporting spurious ''drift'' for a file whose actual content is unchanged - a false positive distinct from genuine container-side-write drift. Variant of the already-documented ''lower must not change underneath the mount'' overlayfs contract violation (same family as the existing atomic-rename-replace caveat), manifesting as stale metadata rather than a vanished file. Does not cause a false positive in the base case the existing test covers (metadata-only copy-up alone, no subsequent lower-side edit) - only appears once a post-copy-up host edit lands. Out of this task''s one-file scope; flagging for whichever of tasks 002/004 covers sandbox-volumes behavior/documentation.'
+    - title: 'Design judgment call worth a ruling: when a d'
+      id: DFR8
+      date: "2026-09-05"
+      tags:
+        - type:ambiguity
+        - plan/phase:profile-declared-mounts
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Design judgment call worth a ruling: when a destination-keyed merge across composed profiles has a losing duplicate, and the winning (leftmost) entry is later dropped as an optional:true missing-src, the dst is simply absent from output rather than re-opened to the next profile''s competing declaration. Not explicitly addressed by task 001''s spec merge-rule table; documented in this task''s Status section. Worth a one-line ruling in a future spec revision or task 003 if the manager wants the alternative (re-opening to the next profile''s declaration).'
+    - title: 'Task 002 input note: this task''s module expor'
+      id: hpj2
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:mirror-mode-credentials
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Task 002 input note: this task''s module exports only AI_SANDBOX_CLAUDE_CREDENTIALS_FILE. Task 002 still owns two remaining transport-A2 constraints not implemented here: pre-creating the mount point in the mirrored ~/.claude (else Docker leaves a stray 0644 file on the host) and keeping the mirrored ~/.claude writable (never :ro).'
+    - title: 'Minor, unfixed edge case: if jq fails after v'
+      id: 0gsl
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:mirror-mode-credentials
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Minor, unfixed edge case: if jq fails after validation, the artifact would already have been truncated by the shell redirection. Practically unreachable (inputs are validated, --argjson is program-controlled) but flagged as a real if remote edge on a live bind source.'
+    - title: flow-side prerequisite confirmed and sharpene
+      id: hwNZ
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:mirror-mode-credentials
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'flow-side prerequisite confirmed and sharpened: an in-container flow-claude token-free launch (CLAUDE_SECURESTORAGE_CONFIG_DIR=) authenticates correctly from the bind-mounted file only because transport A2 was chosen over A1 - if the transport is ever revisited, this compatibility is the first thing to re-check.'
+    - title: Task 001's documented status/diff stale-cache
+      id: ZMDN
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:config-overlay-ownership
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Task 001''s documented status/diff stale-cached-size quirk (a metadata-copied-up file''s overlay-side stat size can stay frozen after a later host in-place edit, causing spurious sandbox-volumes status/diff drift) is not addressed by this task (out of its file-scope: only usage()/main()/reown were touched). Recorded in the task doc''s own Status section for task 003/004 to pick up.'
+    - title: Unprompted observation on the untouched playg
+      id: TVNd
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:config-overlay-ownership
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Unprompted observation on the untouched playground overlay: a stat-reported uid on one playground file drifted from 0 to the host uid between two checks with no reown command having touched it - consistent with already-documented virtiofs/overlayfs guest attribute-cache non-determinism (plan/notes/config-overlay-uid-root-cause.md), not a defect introduced by this change. Informational only, no action requested.'
+    - title: 'IMPORTANT for task 003''s dispatch: cross-inst'
+      id: 4wGw
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:mirror-mode-credentials
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'IMPORTANT for task 003''s dispatch: cross-instance teardown race - all instances share the one host path ${HOME}/.claude/.credentials.json; the first instance to start creates it and holds the only marker, later instances find it present and write none, so the marker-holder can tear down while another instance is still live. Consequences bounded but needs a deliberate decision in task 003 (a running-instance check or cross-instance refcounting).'
+    - title: 'IMPORTANT for task 003''s dispatch: a second s'
+      id: 0euH
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:mirror-mode-credentials
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'IMPORTANT for task 003''s dispatch: a second safety gate is needed on removal beyond checking the marker - the marker attests ai-sandbox CREATED the file, not that its current content is disposable. Between creation and teardown the user may run claude on the host, writing a real credential to that exact path. Teardown must also require the mount point file is still empty (zero bytes) before removing it, and should read the mountpoint path from the marker rather than re-deriving it from a possibly-different HOME.'
+    - title: Task doc references a non-existent 'Requireme
+      id: a46K
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:mirror-mode-credentials
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: Task doc references a non-existent 'Requirement 8' (Requirement 6 says 'Verify this mechanically (Requirement 8)' but requirements stop at 7) - minor doc correction worth making.
+    - title: 'For task 005 (documentation): ANTHROPIC_API_K'
+      id: Inni
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:mirror-mode-credentials
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'For task 005 (documentation): ANTHROPIC_API_KEY precedence is now stated in the fragment header and warned about at runtime, but not yet in README.md/docs/architecture.md; the fragment header is currently the only place the read-write/EBUSY dependency on Claude Code 2.1.261 is recorded outside src/claude-credentials.sh.'
+    - title: 'Pre-existing, unrelated to this task: 7 faili'
+      id: Bw8c
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:mirror-mode-credentials
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Pre-existing, unrelated to this task: 7 failing unit examples at this worktree''s start-of-task baseline (assert on qecho stdout suppressed by QUIET=1) - this was cut before a concurrent task''s fix for this exact issue merged; will resolve on the next pull-forward. This task''s own new examples deliberately assert only on stderr/docker-argv/filesystem state so they''re unaffected.'
+    - title: 'Environment note, not investigated: first smo'
+      id: lzHw
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:mirror-mode-credentials
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Environment note, not investigated: first smoke-test attempt with a fresh XDG_CACHE_HOME hit a curl 404 re-downloading a build tool (unrelated to this task, a stale tool-version URL); re-running against the staged home''s existing tool cache succeeded.'
+    - title: Task 001/002's documented sandbox-volumes sta
+      id: osD2
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:config-overlay-ownership
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: Task 001/002's documented sandbox-volumes status/diff stale-size quirk is not naturally exercised by this new spec (deliberately never calls status/diff, since that coverage lives in container_spec.sh which this task must not disturb) - no regression-avoiding test added here since it would require touching container_spec.sh's sandbox-volumes Describe, out of this task's one-file scope. Left for task 004 to document.
+    - title: 'The virtiofs/overlayfs guest attribute-cache '
+      id: j8xZ
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:config-overlay-ownership
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: The virtiofs/overlayfs guest attribute-cache non-determinism task 002 flagged surfaced again during the deliberately-vacuous verification check (one assertion passed unexpectedly on the unfixed image's first run, then failed cleanly on a second run) - a pre-existing platform quirk, not a defect in this task's coverage, noted for visibility only.
+    - title: make test.integration does not exit 0 as a wh
+      id: tPCZ
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:profile-declared-mounts
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: make test.integration does not exit 0 as a whole - not new or caused by this task, already tracked in followup AQag (stale CLI grammar vs current dispatch grammar in docker_proxy_spec.sh/clean_container_spec.sh/lifecycle_spec.sh). The new spec's own contribution is fully green.
+    - title: 'New data point for followup AQag''s family of '
+      id: W4df
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:profile-declared-mounts
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'New data point for followup AQag''s family of issues: network_allow_spec.sh''s two ''user-exec --profile .../--add-marketplace ...'' examples now fail with ''sandbox-exec-shim: exec: --profile: not found'' - the spec file is unmodified from phase-03, but its invocation shape places --profile/--add-marketplace AFTER user-exec, which phase 5''s new argv-passthrough boundary now correctly treats as opaque passthrough to the inner command rather than ai-sandbox''s own flags (the old, buggy pre-phase-5 behavior this test apparently relied on). The fix is moving these flags before user-exec in the test''s own invocation - same stale-CLI-grammar category AQag already covers for three other files, just not previously observed for this one.'
+    - title: Flow-side plan hand-off deliverable (informat
+      id: VUIv
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:profile-declared-mounts
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Flow-side plan hand-off deliverable (informational, for flow''s own plan to consume - not actionable on the ai-sandbox side): a Flow-authored profile should declare mounts: [{src: /Users/zane/.local/share/sdlcforge-flow-source}], read-write by default, identity destination - replaces the ~/.config/ai-sandbox/volume-maps manual-edit step the flow-side research assumed was necessary.'
+    - title: detail Mounts shows declared not effective
+      id: fism
+      date: "2026-09-06"
+      tags:
+        - plan/phase:profile-declared-mounts
+        - plan/slug:flow-claude-ai-sandbox
+        - type:bug
+        - priority:unspecified
+        - effort:unspecified
+      text: '[phase-review, phase-07-profile-declared-mounts, correctness lens] `ai-sandbox detail`''s optional ''Mounts:'' section (src/status.sh''s _status_gather_mounts()/_render_status_human()/_render_status_json(), added by task 004) reads the ai.sandbox.mounts container-identity label directly, which per docs/ai-sandbox-profiles-spec.md is deliberately the pre-dedup, pre-playground-skip ''declared, composed'' set (correct for the container-identity/recreate comparison it was designed for). But task 004''s own Requirement asked to ''surface the effective mount set'', so the status display can silently disagree with what generate_volume_override() actually bound: e.g. if a lower-precedence profile mounts: entry loses a destination collision to a higher-precedence volume-maps entry, or a declared mount under ${HOME}/playground is skipped-with-warning at emission time, ai-sandbox detail still shows the declared (not actually-mounted) src/dst/mode. Fix: either reword the section to make clear it shows the declared set (e.g. ''Declared mounts:'' with a note that volume-maps/playground can override), or expose the post-precedence, post-skip winners from generate_volume_override() so do_status() can render what is actually mounted.'
+    - title: docs/architecture.md is now stale in two plac
+      id: PMFk
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:mirror-mode-credentials
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'docs/architecture.md is now stale in two places (deliberately not edited, out of this task''s scope per task 005''s ownership, and to avoid conflicting with a concurrently-dispatched task 005): the config-record field enumeration (currently states ten fields) and the running_config_matches() label list both need claude_credentials/ai.sandbox.claude-credentials added. Note: that label list already separately omits ai.sandbox.mounts from phase-07 task 004, independent of this task.'
+    - title: clean was exercised at dispatch/unit level bu
+      id: 6CUn
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:mirror-mode-credentials
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: clean was exercised at dispatch/unit level but not against live Docker (deliberate - do_clean_images() removes every ai-sandbox:* image on the host, and other worktrees were running concurrently against those images). Its credential teardown uses the same remove_claude_credentials_state() call as delete's.
+    - title: Stray image ai-sandbox:profile-49a9dbc1-home7
+      id: LOPU
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:mirror-mode-credentials
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: Stray image ai-sandbox:profile-49a9dbc1-home74b3707d from the live sweep could not be removed at cleanup since an unrelated concurrent-session container had started from it (no ai.sandbox.* labels) - safe to remove once that container is gone. All of this task's own staged HOME, containers, volumes, and networks were removed.
+    - title: 'Follow-up candidate (noted in the task doc''s '
+      id: x79B
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:mirror-mode-credentials
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Follow-up candidate (noted in the task doc''s Assumptions): delete/clean still leave the per-instance cache directory itself (holding only docker-compose.generated.yaml after credential cleanup) - removing the whole directory looks right but was explicitly out of this task''s scope.'
+    - title: 'Task 005 input: a skipped cross-instance remo'
+      id: nOYH
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:mirror-mode-credentials
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Task 005 input: a skipped cross-instance removal leaves a zero-length 0600 file at ${HOME}/.claude/.credentials.json permanently (the marker is per-instance and goes with the instance) - not a secret, tolerated by Claude Code, reused by the next instance, overwritten by a host claude login. Worth documenting.'
+    - title: SECOND, DISTINCT GAP found and verified, deli
+      id: e2zY
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:profile-declared-mounts
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'SECOND, DISTINCT GAP found and verified, deliberately not fixed (needs a scoping decision, not urgent - lower realistic likelihood than the fixed finding since it requires declaring an entire top-level system directory as dst, not a plausible accidental collision): the reserved-destination check rejects a dst AT OR UNDER a reserved prefix but not one that is an ANCESTOR of it. dst: /run, /var/run, and /var/lib are all still accepted. Empirically verified this replaces the container''s entire /run with a profile-supplied host directory, and Docker then creates the reserved child mountpoints (ssh-auth.sock, exec-pids) INSIDE that host-controlled directory - giving a profile a persistent host-visible foothold in the reserved namespace. Closing this requires deciding which ancestor paths to reject as exact destinations (/, /run, /var/run, /var/lib, /mnt, ${HOME}) without over-broadly restricting legitimate subpaths - a small, scoped follow-up task, not a full spec rewrite.'
+    - title: 'Related, minor: src/volume-override.sh''s _vo_'
+      id: vZba
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:profile-declared-mounts
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Related, minor: src/volume-override.sh''s _vo_normalize_dst() does not resolve symlinks for its cross-source dedup key, so /var/run/myapp and /run/myapp from two different mount sources would both be emitted and silently stack rather than being deduped with a warning. Residual risk is now confined to user-declared (not reserved) mounts given the profile-installer.js fix, so lower severity.'
+    - title: Defense-in-depth decision (manager sign-off r
+      id: NaWj
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:profile-declared-mounts
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Defense-in-depth decision (manager sign-off recorded here): the task evaluated the reviewing lens''s secondary recommendation (a second reserved-destination check in generate_volume_override()) and declined it on ''validate at boundaries, trust within'' grounds - profile-installer.js is the trust boundary where profile YAML enters, and duplicating the alias table in bash would be a drift hazard rather than real redundancy. Manager agrees with this reasoning; no further action needed on this item.'
+    - title: 'Naming drift in historical task docs 002/006 '
+      id: lAj5
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:profile-declared-mounts
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Naming drift in historical task docs 002/006 (informational only): isReservedMountDestination() was renamed to isReservedContainerPath()/reservedMountDestination() as part of this fix. No live documentation under docs/ names the old function, so nothing user-facing drifted.'
+    - title: make test.integration's full-target exit code
+      id: U7qE
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:mirror-mode-credentials
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'make test.integration''s full-target exit code is non-zero in this dispatch environment, independent of this task: 16 failures/14 warnings across clean_container_spec.sh, docker_proxy_spec.sh (+dropped_profile/+start_drift), container_spec.sh, network_allow_spec.sh, web_search_spec.sh, lan_access_spec.sh, host_access_spec.sh - all pre-existing, none in files this task or tasks 001-003 touch. Same category already flagged repeatedly (no live network egress, no docker-socket-proxy, no SSH agent, no Keychain entry in this environment) rather than a real regression.'
+    - title: 'Layer two (real-completion assertion against '
+      id: kaWm
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:mirror-mode-credentials
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: Layer two (real-completion assertion against a genuine Anthropic account) has never actually been exercised end-to-end by any task so far - the task doc's own Assumptions anticipated this; first opportunity is a future run with AI_SANDBOX_TEST_CLAUDE_TOKEN set.
+    - title: Pre-existing, harmless drift noticed in passi
+      id: ykz5
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:mirror-mode-credentials
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Pre-existing, harmless drift noticed in passing (not touched, out of scope): add_host_spec.sh/docker_proxy_spec.sh/host_access_spec.sh carry stale comments claiming .shellspec lacks --helperdir test/--require spec_helper, but the current .shellspec already sets both.'
+    - title: 'src/help.sh''s CLI help text does not mention '
+      id: n7tg
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:mirror-mode-credentials
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: src/help.sh's CLI help text does not mention AI_SANDBOX_CLAUDE_TOKEN_FILE - out of this task's scope (README/architecture only), worth a small follow-up so in-CLI help and README don't drift.
+    - title: Flow-side feedback items (informational hand-
+      id: QvAQ
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:mirror-mode-credentials
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Flow-side feedback items (informational hand-off for the separate flow project''s own plan, not actionable on the ai-sandbox side): (1) flow-claude setup is now a real prerequisite for --sandbox and must be checked/reported clearly; (2) the input contract AI_SANDBOX_CLAUDE_TOKEN_FILE requires in-place writes, contradicting flow-claude''s own account-config.sh mktemp+mv atomic-write convention; (3) ANTHROPIC_API_KEY is passed into every container and outranks the placed credential in headless mode - flow should consider suppressing it for sandbox launches or documenting the precedence loudly.'
+    - title: plan/followups.yaml has diverged between this
+      id: am8y
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:doc-updates
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'plan/followups.yaml has diverged between this plan branch and main: followup XZgW exists on main (added there directly, predating or outside this plan branch''s own history) but not in this plan branch''s copy. This is expected, by-design divergence for an in-progress plan - followups.yaml reconciles naturally at plan close-out when the plan branch merges into main (git merge combines both changesets; the random ID scheme avoids collisions). No action needed now; will resolve at close-out.'

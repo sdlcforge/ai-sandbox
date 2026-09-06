@@ -5505,6 +5505,14 @@ MOCK_DOCKER
       The contents of file "${DISPATCH_DOCKER_LOG}" should include 'exec -u root -e AI_SANDBOX_EXEC_PID_FILE='
       The contents of file "${DISPATCH_DOCKER_LOG}" should not include '-e TERM='
     End
+
+    It 'forwards the unrecognized verb word itself as the docker compose subcommand (regression: CMD dropped from the fall-through arm)'
+      When run script "$PWD/bin/ai-sandbox.sh" dispatchtest logs -f
+      The status should be success
+      The output should eq ''
+      The contents of file "${DISPATCH_DOCKER_LOG}" should include 'compose -p ai-sandbox-dispatchtest'
+      The contents of file "${DISPATCH_DOCKER_LOG}" should include 'logs -f'
+    End
   End
 
   Describe 'command dispatch: teardown commands survive an unresolvable restored profile (regression: profile-restore hard-failure on teardown commands)'
