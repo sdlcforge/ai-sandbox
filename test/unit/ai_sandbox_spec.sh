@@ -4985,7 +4985,15 @@ MOCK_DOCKER
       When run script "$PWD/bin/ai-sandbox.sh" dispatchtest delete
       The status should be success
       The stderr should include "dropping restored profile 'ghost-profile'"
-      The output should include "deleted"
+      # No stdout confirmation-text assertion here: QUIET defaults to 1 for
+      # delete/stop/clean/fix-ssh (src/options.sh parse_options() Phase 5),
+      # so the qecho'd "deleted."/"stopped"/"confirmed."/SSH_AUTH_SOCK lines
+      # legitimately never print under this scenario. The regression this
+      # Describe block protects (profile-restore hard-failure aborting
+      # teardown commands before CMD dispatch) is instead caught by "The
+      # status should be success" above (a hard-abort would exit non-zero)
+      # and the docker-invocation-log assertions below (a hard-abort would
+      # never reach `docker compose ... down/stop`).
       The contents of file "${DISPATCH_DOCKER_LOG}" should include 'compose -p ai-sandbox-dispatchtest'
       The contents of file "${DISPATCH_DOCKER_LOG}" should include ' down'
     End
@@ -4994,7 +5002,8 @@ MOCK_DOCKER
       When run script "$PWD/bin/ai-sandbox.sh" dispatchtest stop
       The status should be success
       The stderr should include "dropping restored profile 'ghost-profile'"
-      The output should include "stopped"
+      # See the "lets delete ..." example above for why there is no stdout
+      # confirmation-text assertion here (QUIET defaults to 1 for this verb).
       The contents of file "${DISPATCH_DOCKER_LOG}" should include 'compose -p ai-sandbox-dispatchtest'
       The contents of file "${DISPATCH_DOCKER_LOG}" should include ' stop'
     End
@@ -5002,7 +5011,8 @@ MOCK_DOCKER
     It 'lets clean (no --profile flag) succeed with a warning instead of hard-aborting on an unresolvable restored profile'
       When run script "$PWD/bin/ai-sandbox.sh" dispatchtest clean
       The status should be success
-      The output should include 'confirmed.'
+      # See the "lets delete ..." example above for why there is no stdout
+      # confirmation-text assertion here (QUIET defaults to 1 for this verb).
       The stderr should include "dropping restored profile 'ghost-profile'"
       The contents of file "${DISPATCH_DOCKER_LOG}" should include 'compose -p ai-sandbox-dispatchtest'
       The contents of file "${DISPATCH_DOCKER_LOG}" should include ' down'
@@ -5077,7 +5087,13 @@ MOCK_DOCKER
       When run script "$PWD/bin/ai-sandbox.sh" dispatchtest delete
       The status should be success
       The stderr should include "dropping restored profile 'ghost-profile'"
-      The output should include "deleted"
+      # No stdout confirmation-text assertion here: QUIET defaults to 1 for
+      # delete/stop/clean (src/options.sh parse_options() Phase 5), so the
+      # qecho'd "deleted."/"stopped"/"confirmed." lines legitimately never
+      # print under this scenario. This test's regression (dropped profile
+      # silently losing the docker capability and orphaning the sidecar) is
+      # caught below by asserting docker-compose.proxy.yaml is present in
+      # the actual docker-invocation log.
       The contents of file "${DISPATCH_DOCKER_LOG}" should include 'compose -p ai-sandbox-dispatchtest'
       The contents of file "${DISPATCH_DOCKER_LOG}" should include 'docker-compose.proxy.yaml'
       The contents of file "${DISPATCH_DOCKER_LOG}" should include ' down'
@@ -5087,7 +5103,8 @@ MOCK_DOCKER
       When run script "$PWD/bin/ai-sandbox.sh" dispatchtest stop
       The status should be success
       The stderr should include "dropping restored profile 'ghost-profile'"
-      The output should include "stopped"
+      # See the "includes docker-compose.proxy.yaml ... for delete" example
+      # above for why there is no stdout confirmation-text assertion here.
       The contents of file "${DISPATCH_DOCKER_LOG}" should include 'compose -p ai-sandbox-dispatchtest'
       The contents of file "${DISPATCH_DOCKER_LOG}" should include 'docker-compose.proxy.yaml'
       The contents of file "${DISPATCH_DOCKER_LOG}" should include ' stop'
@@ -5096,7 +5113,8 @@ MOCK_DOCKER
     It 'includes docker-compose.proxy.yaml in the down call for clean (no --profile flag) despite the dropped profile'
       When run script "$PWD/bin/ai-sandbox.sh" dispatchtest clean
       The status should be success
-      The output should include 'confirmed.'
+      # See the "includes docker-compose.proxy.yaml ... for delete" example
+      # above for why there is no stdout confirmation-text assertion here.
       The stderr should include "dropping restored profile 'ghost-profile'"
       The contents of file "${DISPATCH_DOCKER_LOG}" should include 'compose -p ai-sandbox-dispatchtest'
       The contents of file "${DISPATCH_DOCKER_LOG}" should include 'docker-compose.proxy.yaml'
@@ -5195,7 +5213,13 @@ time.sleep(30)
     It 'includes docker-compose.claude-auth.yaml in the force-recreate compose call so credentials survive'
       When run script "$PWD/bin/ai-sandbox.sh" dispatchtest fix-ssh
       The status should be success
-      The output should include 'Container recreated with SSH_AUTH_SOCK='
+      # No stdout confirmation-text assertion here: QUIET defaults to 1 for
+      # fix-ssh (src/options.sh parse_options() Phase 5), so the qecho'd
+      # "Container recreated with SSH_AUTH_SOCK=..." line legitimately never
+      # prints under this scenario. This test's regression (credentials
+      # lost across --force-recreate on a clean-slate instance) is instead
+      # caught below by asserting docker-compose.claude-auth.yaml and
+      # --force-recreate both appear in the actual docker-invocation log.
       The contents of file "${DISPATCH_DOCKER_LOG}" should include 'docker-compose.claude-auth.yaml'
       The contents of file "${DISPATCH_DOCKER_LOG}" should include 'force-recreate'
     End
