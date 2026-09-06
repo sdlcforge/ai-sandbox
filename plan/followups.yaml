@@ -908,3 +908,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Task 005 input: a skipped cross-instance removal leaves a zero-length 0600 file at ${HOME}/.claude/.credentials.json permanently (the marker is per-instance and goes with the instance) - not a secret, tolerated by Claude Code, reused by the next instance, overwritten by a host claude login. Worth documenting.'
+    - title: SECOND, DISTINCT GAP found and verified, deli
+      id: e2zY
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:profile-declared-mounts
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'SECOND, DISTINCT GAP found and verified, deliberately not fixed (needs a scoping decision, not urgent - lower realistic likelihood than the fixed finding since it requires declaring an entire top-level system directory as dst, not a plausible accidental collision): the reserved-destination check rejects a dst AT OR UNDER a reserved prefix but not one that is an ANCESTOR of it. dst: /run, /var/run, and /var/lib are all still accepted. Empirically verified this replaces the container''s entire /run with a profile-supplied host directory, and Docker then creates the reserved child mountpoints (ssh-auth.sock, exec-pids) INSIDE that host-controlled directory - giving a profile a persistent host-visible foothold in the reserved namespace. Closing this requires deciding which ancestor paths to reject as exact destinations (/, /run, /var/run, /var/lib, /mnt, ${HOME}) without over-broadly restricting legitimate subpaths - a small, scoped follow-up task, not a full spec rewrite.'
