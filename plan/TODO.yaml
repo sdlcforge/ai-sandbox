@@ -153,22 +153,26 @@ phases:
           slug: specify-mounts-field
           title: Specify The Profile Mounts Field
           path: phase-07-profile-declared-mounts/001-specify-mounts-field.md
-          done: false
+          done: true
           tier: opus-high
+          digest: 'Specified the profile mounts: field end to end in docs/ai-sandbox-profiles-spec.md - entry shape {src, dst?, read_only?, optional?}, bounded ~/${HOME}-only expansion, hard-error-on-missing-src with an optional: opt-in, no local:/hash participation, JSON-blob to AI_SANDBOX_MOUNTS transport, ai.sandbox.mounts label, and a destination-keyed precedence rule across all four mount sources (volume-maps > profile mounts > dot-dir > file:// marketplace). Four live Docker/Compose checks grounded the design and corrected a load-bearing premise the plan carried: a same-destination collision does not fail at container create through Compose - it silently drops a mount, last-wins, which in the volume-maps-vs-marketplace case is a silent read-write to read-only downgrade. Three small implementation additions beyond the enumerated decisions (an optional: flag, a reserved-destination denylist, single-quoted YAML emission) flagged for manager approval.'
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/flow-claude-ai-sandbox-07-001
+            commit:
+                - 1bb498d
+            merge: 82d346c31a4949991df9d6fff3906ce3bc80eaf0
         - number: 2
           slug: implement-mounts-in-profile-installer
           title: Implement Mounts In The Profile Installer
           path: phase-07-profile-declared-mounts/002-implement-mounts-in-profile-installer.md
-          done: false
+          done: true
           tier: sonnet-high
+          digest: 'Implemented the mounts: field end-to-end in bin/profile-installer.js per task 001''s finalized spec - schema validation, bounded ~/${HOME} expansion (no eval), src/dst resolution, character restrictions, destination-keyed composition merge with leftmost-wins and warn-on-conflict, missing-src hard-error, local:-detection exclusion, and JSON-blob transport - plus the two manager-approved additions (optional: true skip and the reserved-destination rejection list, including the exact-vs-subpath carve-out for ${HOME}/.claude/${HOME}/.config). Added 18 new unit examples and 20 fixture profiles. make lint and the new/pre-existing profile_installer_spec.sh suite fully green (46 examples, 0 failures); make test.unit carries the same 7 pre-existing, already-tracked failures in an unrelated file, confirmed via A/B swap not caused by this change.'
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/flow-claude-ai-sandbox-07-002
+            commit:
+                - 7a6fd88
+            merge: c6914dea23935f3973b443354add3dc1b36e417f
         - number: 3
           slug: emit-declared-mounts-in-compose-override
           title: Emit Declared Mounts In The Generated Compose Override
@@ -218,11 +222,13 @@ phases:
           slug: token-intake-and-transport-decision
           title: Token Intake And Transport Decision
           path: phase-08-mirror-mode-credentials/001-token-intake-and-transport-decision.md
-          done: false
+          done: true
           tier: opus-high
+          digest: 'Empirically settled mirror-mode credential intake and transport. Requirement 1: confirmed the file-based claude setup-token route works, with the correct claudeAiOauth JSON shape (refreshToken must be null, not empty string, per the logged-out predicate in claude''s own bundle). Requirement 2: chose transport A2 (nested single-file bind at the machine-default ~/.claude/.credentials.json path) over A1 (env-var-relocated CLAUDE_SECURESTORAGE_CONFIG_DIR), because A1 is verified to break under flow-claude''s own credential-isolation mechanism (it deliberately empties/redirects that same env var for token-free and account-branch launches, which would make an in-container flow-claude find no credential). Requirement 4: defined the input contract as AI_SANDBOX_CLAUDE_TOKEN_FILE=<path> (never a raw token in argv/env), validated via awk without ever touching a shell variable, with jq --rawfile writing the artifact. New src/claude-credentials.sh module, wired into src/index.sh''s dispatch (gated on CLEAN_SLATE != true, with a warn-and-skip on --clean). 34 new unit examples, all passing; make lint/build clean; no-input invocation produces byte-identical docker compose config output; fail-closed on malformed/missing token with no docker compose invocation at all.'
           git:
-            branch: null
-            commit: []
+            branch: plan/flow-claude-ai-sandbox-08-001
+            commit:
+                - ff36fe8
             merge: null
         - number: 2
           slug: credential-compose-wiring
@@ -273,12 +279,14 @@ phases:
           slug: metacopy-overlay-ownership
           title: Metacopy Overlay Ownership
           path: phase-09-config-overlay-ownership/001-metacopy-overlay-ownership.md
-          done: false
+          done: true
           tier: sonnet-high
+          digest: 'Implemented the three-arm mount ladder (metacopy=on -> chown -Rh; fallback plain mount -> warn, no chown; both fail -> existing warn-and-continue) in docker/rootfs/etc/cont-init.d/02-overlay-config, per the task doc''s reference procedure. Verified live against a real built image: metacopy=on mounts, presents host uid/gid, keeps the upper at zero bytes, preserves read-through and write isolation, and the fallback arm correctly skips the chown with no copy-up at all. make test.integration''s two named at-risk checks (sandbox-volumes clean-status and container_boot_spec.sh) both passed; the suite''s other 16 failures are pre-existing environmental gaps unrelated to this one-file change. make lint clean.'
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/flow-claude-ai-sandbox-09-001
+            commit:
+                - 18186a6
+            merge: ada1aa346145f283133fd0dd7b3b7b3226c933a0
         - number: 2
           slug: sandbox-volumes-reown-verb
           title: Sandbox Volumes Reown Verb

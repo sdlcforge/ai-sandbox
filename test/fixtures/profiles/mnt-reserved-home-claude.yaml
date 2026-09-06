@@ -1,0 +1,6 @@
+metadata:
+  name: mnt-reserved-home-claude
+  version: "1.0.0"
+mounts:
+  - src: mnt-data/seed.txt
+    dst: "${HOME}/.claude"

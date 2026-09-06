@@ -1,0 +1,7 @@
+metadata:
+  name: mnt-optional-missing
+  version: "1.0.0"
+mounts:
+  - src: mnt-data/does-not-exist-optional.txt
+    dst: /opt/does-not-exist-optional
+    optional: true

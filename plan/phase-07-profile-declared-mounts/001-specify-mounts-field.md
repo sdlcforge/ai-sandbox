@@ -80,3 +80,40 @@ Decide and justify each of the following, recording the decision in
 ## Metadata
 
 architectural_impact: true
+
+## Status
+
+**succeeded** — 2026-09-05.
+
+The `mounts:` design is recorded in `docs/ai-sandbox-profiles-spec.md`, the only file changed. No
+code was modified.
+
+Spec changes: annotated-example `mounts:` block; a `#### mounts (list of objects)` field reference
+(entry shape, read-write default, `src`/`dst` resolution, character restrictions, missing-`src`
+rule); a `mounts` row in both composition tables; a `### mounts does not participate in local
+detection` subsection; a composition-hash exclusion paragraph under "Image tagging by profile"; a
+new `## Declared mounts and mount-source precedence` section (four-source precedence, dedup,
+reserved/skipped destinations, emitted compose output, `AI_SANDBOX_MOUNTS` transport,
+`ai.sandbox.mounts` label, and a decision index table); and `mounts` coverage in the
+`profile-installer.js` responsibilities, JSON-blob example, and exit-code table.
+
+Validation:
+
+- Spec doc updated with a complete field reference, annotated example, and composition-table entries
+  — **passed**. All 19 in-document anchors resolve, all 5 YAML and 1 JSON fenced blocks parse
+  (`js-yaml` / `JSON.parse`), and all Markdown tables are column-consistent.
+- Every decision explicitly stated and justified — **passed**. Each of the eight decisions the
+  Requirements list names has a stated outcome and a written justification, indexed in the spec's
+  `### Decision index` table.
+- No code changes — **passed**. `git diff --stat` shows `docs/ai-sandbox-profiles-spec.md` only.
+
+Four empirical checks were run against live Docker 29.6.1 / Compose v5.3.0 to ground the design;
+they are reported in the task report, and one of them corrects an assumption this task doc and task
+003 carry: a same-destination collision does **not** fail at container create through the Compose
+path — Compose silently dedupes same-target `volumes:` entries, last-wins — so the pre-existing
+cross-source defect is a silent mount drop (and, in the `volume-maps` + `file://` marketplace case, a
+silent read-write→read-only downgrade), not a hard error.
+
+Affected files:
+
+- `docs/ai-sandbox-profiles-spec.md`
