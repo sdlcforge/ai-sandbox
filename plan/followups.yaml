@@ -738,3 +738,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Unprompted observation on the untouched playground overlay: a stat-reported uid on one playground file drifted from 0 to the host uid between two checks with no reown command having touched it - consistent with already-documented virtiofs/overlayfs guest attribute-cache non-determinism (plan/notes/config-overlay-uid-root-cause.md), not a defect introduced by this change. Informational only, no action requested.'
+    - title: 'IMPORTANT for task 003''s dispatch: cross-inst'
+      id: 4wGw
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:mirror-mode-credentials
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'IMPORTANT for task 003''s dispatch: cross-instance teardown race - all instances share the one host path ${HOME}/.claude/.credentials.json; the first instance to start creates it and holds the only marker, later instances find it present and write none, so the marker-holder can tear down while another instance is still live. Consequences bounded but needs a deliberate decision in task 003 (a running-instance check or cross-instance refcounting).'
