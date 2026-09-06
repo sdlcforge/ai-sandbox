@@ -1074,23 +1074,257 @@ Troubleshooting pointer: `ai-sandbox user-exec zsh -c 'ssh-add -l'` inside
 the container should list host keys; a real end-to-end check is `ssh -T
 git@github.com` looking for `successfully authenticated`.
 
+### Mirror-mode Claude credentials
+
+Mirror mode mirrors the host's Claude Code plugin state (`~/.claude`) into the
+container, but it does not mirror the host's live login. `--clean` is the only
+path that authenticates from a copy of the host session
+(`ensure_clean_slate_credentials()`'s Keychain read in `src/credentials.sh`,
+injected via `AI_SANDBOX_CREDENTIALS_JSON_B64` and the container-side writer
+`docker/rootfs/etc/cont-init.d/04-write-credentials`) — a path this mechanism
+deliberately does not touch or extend. Mirror mode instead accepts a token the
+caller already holds and never goes looking for one itself. The boundary is a
+hard requirement, not an implementation detail: Claude Code's `invalid_grant`
+handler wipes the *losing* credential store to empty the moment two
+independent refreshers share one refresh token, so the container's credential
+must be a genuinely separate account from whatever the host is logged in as,
+never a copy of it. `plan/notes/credential-source-decision.md` carries the
+full rationale for requiring a dedicated account.
+
+**Where the credential comes from.** The caller supplies a token via
+`AI_SANDBOX_CLAUDE_TOKEN_FILE=<absolute path>` — a regular, readable file
+whose single non-blank line is a `claude setup-token` value (`sk-ant-oat01-…`,
+validated against `^sk-ant-[A-Za-z0-9_-]+$`, 20–4096 characters). The token
+itself is never an `ai-sandbox` input in any other form: it never appears in
+argv, and it is read straight from the file into `jq --rawfile`, so it never
+becomes a shell variable or crosses a `set -x` trace either. `src/claude-
+credentials.sh` owns this whole path and is deliberately kept separate from
+`src/credentials.sh` — keeping the `--clean` Keychain boundary and the
+mirror-mode intake path in two files is what makes the boundary legible. With
+no input at all, mirror mode's behavior is unchanged from before this
+mechanism existed (no error, no new host state); an input that's present but
+unusable (missing file, multiple non-blank lines, wrong shape) is a
+fail-closed error before any container starts, and it is never silently
+dropped — `--clean` combined with a supplied token warns rather than ignoring
+it silently, since `--clean` has its own, disjoint credential path.
+
+**The per-instance artifact.** `ensure_mirror_mode_credentials()` writes the
+accepted token into a synthesized credential object at
+`${XDG_CACHE_HOME:-$HOME/.cache}/ai-sandbox/<instance>/claude-credentials.json`,
+mode `0600` (created via `umask`, never create-then-`chmod`):
+
+```json
+{
+  "claudeAiOauth": {
+    "accessToken": "<the supplied token>",
+    "refreshToken": null,
+    "expiresAt": 1820187123000,
+    "scopes": ["user:inference"],
+    "subscriptionType": null,
+    "rateLimitTier": null
+  }
+}
+```
+
+`scopes: ["user:inference"]` is load-bearing, not decorative: Claude Code's
+stored-credential arm is the last rung of its auth precedence ladder and gates
+on `lx(r?.scopes) && r?.accessToken`, where `lx()` checks for exactly that
+scope value — the same one the proven `CLAUDE_CODE_OAUTH_TOKEN` env route
+synthesizes for itself. `refreshToken` is `null`, not `""` (Claude Code's own
+"logged out" predicate trips on `""`, not `null`), and it is *never* a real
+refresh token under any circumstances: the input contract accepts a bare
+token string, not a full `claudeAiOauth` object, which structurally rules out
+ever forwarding a real refresh token and duplicating it across host and
+container. `expiresAt` is a far-future sentinel that only suppresses Claude
+Code's local proactive-refresh check; it makes no claim about the token's
+real server-side lifetime, so an actually-expired setup-token still surfaces
+as a plain 401 rather than a friendly "session expired" message.
+
+**Write-in-place is a hard constraint — the opposite of this codebase's usual
+convention.** Every write to the artifact truncates the existing file in
+place (`> file`, preserving its inode) — never `mktemp` + `mv`. This is the
+*opposite* of the atomic-write idiom used elsewhere in this project
+(`src/utils.sh`, `src/status.sh`) and of `flow-claude`'s own deliberate
+`account-config.sh` atomic-write contract. The reason: the artifact is
+bind-mounted into a live container, and a host-side rename-replace of a bind
+source leaves the mount root at `…//deleted` and the container-side path
+permanently `ENOENT` for the rest of the container's life — verified directly
+against Docker Desktop's virtiofs. Any future host-side writer of this file
+(including on the `flow` side, since `flow-claude`'s own token store is what
+feeds this path) must honor the same constraint; it cannot be left implicit.
+
+**The compose fragment and the mirror/clean-slate selection.**
+`docker/docker-compose.claude-credentials.yaml` is a static fragment
+(following the shape of `docker-compose.mirror-claude.yaml`/
+`docker-compose.claude-auth.yaml`) that binds the artifact over
+`${HOST_HOME}/.claude/.credentials.json` — a nested single-file bind stacked
+on top of `docker-compose.mirror-claude.yaml`'s directory bind (Docker
+applies the parent bind first regardless of `-f` order, but `src/index.sh`
+lists the fragment immediately after `mirror-claude.yaml` so a reader sees the
+stacking in file order). This is what turns the historical mirror-vs-clean-
+slate either/or into an additive choice: mirror mode keeps
+`docker-compose.mirror-claude.yaml` and *additionally* gets the credentials
+fragment when a credential artifact exists and is a non-empty regular file
+(checked right at the `COMPOSE_FILES` assembly site, because a missing bind
+source would otherwise make Docker mount a *directory* over the credential
+path). Clean-slate mode's own path — `docker-compose.claude-auth.yaml`,
+gated on `AI_SANDBOX_CREDENTIALS_JSON_B64`, and the container-side writer
+`docker/rootfs/etc/cont-init.d/04-write-credentials` — stays untouched and
+clean-slate-only; the two credential mechanisms remain mutually exclusive
+because the outer `CLEAN_SLATE` branch already partitions them.
+
+Neither this fragment's single-file bind nor `docker-compose.mirror-claude.yaml`'s
+parent directory bind carries `:ro`, and both omissions are load-bearing: a
+refresh write stages `.credentials.json.tmp.<8 hex>` plus two lock files
+(`.storage-write`, `.oauth_refresh.lock`) in the *target's* directory — the
+mirrored host `~/.claude` — and `EROFS` there is rethrown rather than falling
+back, so a `:ro` mirror bind would silently lose a refreshed token to memory
+only.
+
+**Why the design works at all.** `rename()` over a single-file bind mount
+returns `EBUSY`, which is inside Claude Code's own write-fallback set
+(`{EXDEV, EPERM, EEXIST, EBUSY}`), so its normal temp-file-plus-rename
+credential write degrades transparently to an in-place truncate-and-rewrite
+of the bound file. That is a load-bearing dependency on the observed behavior
+of **Claude Code 2.1.261** specifically, not an inferred guarantee of the
+credential file format — a future Claude Code release that changes its write
+algorithm (drops the in-place fallback, or handles `EBUSY` differently) could
+silently break token refresh under this transport. `src/claude-credentials.sh`'s
+own header comment carries the same caveat next to the code it governs, so an
+implementer changing that file sees it in place.
+
+An alternative shape — binding only a directory via
+`CLAUDE_SECURESTORAGE_CONFIG_DIR`, which Claude Code's own path resolution
+(`A_()`) uses to relocate *only* `.credentials.json` while leaving the rest of
+`~/.claude` alone — was verified to work too, and would have avoided the
+nested-bind/`EBUSY` dependency entirely. It was rejected for one decisive
+reason: it is invisible to anything that redirects or clears the variable,
+and `flow-claude` — the primary consumer of this whole path — does exactly
+that (it `unset`s any inherited `CLAUDE_SECURESTORAGE_CONFIG_DIR` on its
+account branch, and sets it to the empty string on its token-free branch to
+pin storage back to the machine default when it redirects `CLAUDE_CONFIG_DIR`
+for its own shadow config). Under that shape an in-container `flow-claude`
+invocation would look for the credential in a directory that has none and die
+at `/login` — precisely the defect this whole mechanism exists to remove. The
+nested single-file bind puts the credential at the *machine-default* path
+instead, so every route finds it: bare `claude`, a redirected
+`CLAUDE_CONFIG_DIR`, and an explicitly emptied `CLAUDE_SECURESTORAGE_CONFIG_DIR`
+alike.
+
+**The mount point and the stray-file hazard.** On a Keychain-only host,
+`~/.claude/.credentials.json` does not exist before the first credentialed
+launch — precisely the case that trips Docker's own bind-mount-point
+creation: left alone, Docker creates the mount point on the host as a
+root-owned, world-readable (`0644`) empty file and leaves it behind after the
+container exits. `ensure_claude_credentials_mount_point()`
+(`src/claude-credentials.sh`) pre-creates it instead — empty, `0600`, owned by
+the invoking user — but only when the path doesn't already exist; a
+pre-existing file, with any content, is never truncated, chmod'ed, or
+removed. It records a two-line marker (`mountpoint=`, `claude_dir_created=`)
+in the per-instance cache directory so teardown can tell what this instance
+is entitled to remove.
+
+**Container identity: presence, never the token.**
+`docker/docker-compose.yaml`'s `ai.sandbox.claude-credentials` label —
+following the `ai.sandbox.add-host`/`ai.sandbox.mounts` precedent — carries a
+boolean **presence** value, compared by `running_config_matches()`
+(`src/utils.sh`) alongside the container's other composition dimensions (see
+[Config persistence and restore](#config-persistence-and-restore) below). It
+is set from exactly the condition that decides whether the credentials
+fragment joins `COMPOSE_FILES`, so the label and the container's actual mount
+set cannot drift apart. It never carries the token, a hash, or a fingerprint:
+under this transport a *rotated* token is picked up live by Claude Code's
+credentials-file mtime-poll watcher (about two seconds, no container
+restart), so token rotation must not — and does not — force a recreate; only
+credential presence/absence changes the container's real composition. The
+dimension also persists as the eleventh, additive field (`claude_credentials`)
+of the `ai.sandbox.config` record (see below), so a later flagless
+`ai-sandbox <name> enter` reproduces a credentialed instance without
+re-supplying the token or triggering a spurious recreate prompt — gated on
+the per-instance artifact still existing, since Docker would otherwise mount
+a directory over a vanished bind source.
+
+**Teardown.** `delete` and `clean` remove the per-instance artifact and its
+marker unconditionally (both are derived from the instance name alone, inside
+a directory `ai-sandbox` created). The shared mount point at
+`${HOME}/.claude/.credentials.json` is different: every mirror-mode instance
+binds its own source over that one host path, so removing it is gated on four
+conditions together — the marker names it (read from the marker, not
+re-derived, so a teardown under a different `$HOME` can't target the wrong
+file), it is still a plain regular file, it is still empty (a host `claude`
+login between creation and teardown writes a real credential there, and that
+is never removed), and no *other* managed instance is currently running with
+a credential (checked via `docker ps --filter label=ai.sandbox.managed=true
+--filter label=ai.sandbox.claude-credentials=true` — Docker's own
+running-container list doubles as the reference count, chosen over a durable
+counter file specifically to avoid leaking state across a crash or a
+`docker rm` outside `ai-sandbox`). Because the marker is per-instance and
+goes with the instance, a teardown that skips removal for the cross-instance
+reason leaves the mount point behind **permanently** — a zero-length `0600`
+file at `${HOME}/.claude/.credentials.json`. This is a deliberate, accepted
+outcome, not a bug: it is not a secret, Claude Code tolerates it (its
+plaintext credential store JSON-parses it and returns `null` on read
+failure), the next instance to start reuses it as-is, and a host-side
+`claude login` overwrites it like any other empty placeholder. `ai-sandbox`
+announces this specific outcome on stderr, since it is the one path that
+leaves credential-mechanism host state behind for good; `stop` removes
+nothing at all, since the same container is started again through the same
+bind.
+
+**The `ANTHROPIC_API_KEY` precedence gotcha.** `docker/docker-compose.yaml`
+passes the host's `ANTHROPIC_API_KEY` into every container unconditionally.
+Claude Code's own precedence ladder puts it *above* the stored credential
+this mechanism places: it wins outright and silently in headless (`-p`) mode
+— the mode `flow-claude` uses most — and prompts for approval interactively.
+A host with that variable exported therefore does not use the credential
+`ai-sandbox` just staged, with nothing on screen to explain why unless
+`warn_anthropic_api_key_precedence()` (`src/claude-credentials.sh`) fires its
+one-line stderr warning, which it does whenever both a staged credential and
+a non-empty host `ANTHROPIC_API_KEY` are present.
+
+**The at-rest security tradeoff** — the plaintext token in the per-instance
+cache directory, the transient `.credentials.json.tmp.<hex>` staging file
+that briefly appears in the real host `~/.claude` during a refresh, and the
+fact that container and host authenticate as different accounts by design —
+is stated for users in
+[README.md's "Claude Code credentials in sandbox mode"
+section](../README.md#claude-code-credentials-in-sandbox-mode).
+
+Every empirical claim above (the `EBUSY` fallback, the nested-bind
+verification, the `CLAUDE_SECURESTORAGE_CONFIG_DIR` relocation scope, the
+refresh-token collision hazard) was established against Claude Code 2.1.261
+specifically; `plan/notes/claude-code-credential-resolution.md` carries the
+full probe-by-probe empirical basis.
+
 ### Config persistence and restore
 
 `docker/docker-compose.yaml` writes a single canonical label,
-`ai.sandbox.config`, capturing every config-changing CLI input as
+`ai.sandbox.config`, capturing every config-changing input as
 base64-encoded JSON: `profiles`, `mode`, `no_isolate_config`, `clean_slate`,
 `marketplaces`, `plugins`, `enable_all_plugins`, `allow_egress`,
-`static_playground`, `add_host`, plus a `version` field (currently always
-`1`, present for future extensibility — no code branches on it today;
-`allow_egress` was added as an additive eighth field, `static_playground` as
-an additive ninth field, and `add_host` as an additive tenth field, none of
-them bumping `version`). `src/index.sh` assembles this JSON after the
-CLI-merge phase (once `PROFILES`/`MODE_OVERRIDE`/`NO_ISOLATE_CONFIG`/
+`static_playground`, `add_host`, `claude_credentials`, plus a `version` field
+(currently always `1`, present for future extensibility — no code branches on
+it today; `allow_egress` was added as an additive eighth field,
+`static_playground` as an additive ninth field, `add_host` as an additive
+tenth field, and `claude_credentials` as an additive eleventh field, none of
+them bumping `version`). The first ten fields are CLI-flag inputs;
+`claude_credentials` is the odd one out — a boolean recording whether this
+instance carries a mirror-mode Claude credential, whose *input* is the
+`AI_SANDBOX_CLAUDE_TOKEN_FILE` environment variable rather than a flag, but
+which persists and restores through this same record — see
+[Mirror-mode Claude credentials](#mirror-mode-claude-credentials) above for
+how it's resolved. `src/index.sh` assembles this JSON after the CLI-merge
+phase (once `PROFILES`/`MODE_OVERRIDE`/`NO_ISOLATE_CONFIG`/
 `CLEAN_SLATE`/`CLI_MARKETPLACES`/`CLI_PLUGINS`/`CLI_ENABLE_ALL`/
-`CLI_ALLOW_EGRESS`/`STATIC_PLAYGROUND`/`CLI_ADD_HOST` are all final) and
-exports it as `AI_SANDBOX_CONFIG_B64`, mirroring the
+`CLI_ALLOW_EGRESS`/`STATIC_PLAYGROUND`/`CLI_ADD_HOST`/`CLAUDE_CREDENTIALS`
+are all final) and exports it as `AI_SANDBOX_CONFIG_B64`, mirroring the
 `AI_SANDBOX_CREDENTIALS_JSON_B64` pattern already used for clean-slate
-credentials (`src/credentials.sh`). Marketplaces, plugins, and allow-egress
+credentials (`src/credentials.sh`). That credential pattern itself now
+covers only the clean-slate path: mirror mode's own, separate-account
+credential is carried by a different mechanism entirely — a bind-mounted
+per-instance file, never a JSON-label passthrough — described in
+[Mirror-mode Claude credentials](#mirror-mode-claude-credentials) above.
+Marketplaces, plugins, and allow-egress
 specs are persisted as the **CLI deltas** (`CLI_MARKETPLACES`/`CLI_PLUGINS`/
 `CLI_ALLOW_EGRESS`), not a profile-merged effective set — for
 marketplaces/plugins, the profile-contributed entries are reproduced for
@@ -1130,7 +1364,10 @@ passed this invocation (the existing `CONFIG_FLAGS_PROVIDED != true` gate)
 and a container (running or stopped) already exists for `SANDBOX_NAME`.
 
 When triggered, this reads only the `ai.sandbox.config` label, base64-decodes
-and extracts each field via `jq`, and rehydrates all ten input globals.
+and extracts each field via `jq`, and rehydrates all eleven input globals
+(including `CLAUDE_CREDENTIALS`, rehydrated from the `claude_credentials`
+field per [Mirror-mode Claude credentials](#mirror-mode-claude-credentials)
+above).
 Each field is only assigned when present, so a missing or empty label is a
 natural no-op. **There is no fallback of any kind** — a container with no
 `ai.sandbox.config` label (including any container created before this label
@@ -1163,24 +1400,32 @@ dropping (with a warning) any entry that fails.
 container's labels against the current invocation's freshly-resolved
 effective values across the full derived-config dimension set: image tag,
 `ai.sandbox.profile-hash`, `ai.sandbox.mode`, `ai.sandbox.no-isolate-config`,
-`ai.sandbox.docker-proxy`, `ai.sandbox.clean-slate`, and nine additional
+`ai.sandbox.docker-proxy`, `ai.sandbox.clean-slate`, and ten additional
 derived labels — `ai.sandbox.marketplaces`, `ai.sandbox.plugins`,
 `ai.sandbox.enable-all-plugins`, `ai.sandbox.allow-egress`,
 `ai.sandbox.static-playground`, `ai.sandbox.add-host`, `ai.sandbox.mounts`,
-`ai.sandbox.lan-cidr`, `ai.sandbox.host-listen-ports` — compared against the
-effective
+`ai.sandbox.claude-credentials`, `ai.sandbox.lan-cidr`,
+`ai.sandbox.host-listen-ports` — compared against the effective
 `AI_SANDBOX_MARKETPLACES`/`AI_SANDBOX_PLUGINS`/`AI_SANDBOX_ENABLE_ALL_PLUGINS`/
 `AI_SANDBOX_ALLOW_EGRESS`/`STATIC_PLAYGROUND`/`AI_SANDBOX_ADD_HOST`/
-`AI_SANDBOX_MOUNTS`/`AI_SANDBOX_LAN_CIDR`/`AI_SANDBOX_HOST_LISTEN_PORTS`
+`AI_SANDBOX_MOUNTS`/`AI_SANDBOX_CLAUDE_CREDENTIALS`/`AI_SANDBOX_LAN_CIDR`/
+`AI_SANDBOX_HOST_LISTEN_PORTS`
 values (the first three
 are the same values the container's `10-plugin-setup` init consumes;
 `AI_SANDBOX_ALLOW_EGRESS` and `AI_SANDBOX_ADD_HOST` are simply
 `CLI_ALLOW_EGRESS`/`CLI_ADD_HOST` joined with `|`, since neither flag has a
-profile-level value to merge in; `ai.sandbox.static-playground` skips that
-derived-env-var indirection entirely and compares directly against the
-plain `STATIC_PLAYGROUND` global, since the flag has no profile-level or
-CLI-merge step of its own; `ai.sandbox.mounts` is the odd one out in the
-opposite direction — it is derived purely from profile *content* (the composed
+profile-level value to merge in; `ai.sandbox.static-playground` and
+`ai.sandbox.claude-credentials` both skip that derived-env-var indirection
+entirely and compare directly against a plain boolean global
+(`STATIC_PLAYGROUND`, `AI_SANDBOX_CLAUDE_CREDENTIALS`) with no profile-level
+or CLI-merge step of its own — the latter is set from exactly the same
+condition that decides whether `docker-compose.claude-credentials.yaml` joins
+`COMPOSE_FILES` (see [Mirror-mode Claude
+credentials](#mirror-mode-claude-credentials) above), with `:-false` defaults
+on both sides so a container created before the label existed compares equal
+rather than false-positiving into a recreate prompt; `ai.sandbox.mounts` is
+the odd one out in the opposite direction — it is derived purely from profile
+*content* (the composed
 `mounts:` set, `|`-joined `src:dst:mode`), with no CLI flag feeding it, so
 editing a profile's `mounts:` list is what changes it, and both sides are
 compared in `${...:-}` default form so a container created before the label
