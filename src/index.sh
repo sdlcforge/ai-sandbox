@@ -386,6 +386,21 @@ AI_SANDBOX_ENABLE_ALL_PLUGINS="$(printf '%s\n' "${PROFILE_JSON}" \
 # join convention as AI_SANDBOX_MARKETPLACES above (see that comment).
 AI_SANDBOX_NETWORK_ALLOW="$(printf '%s\n' "${PROFILE_JSON}" \
   | jq -r '(.network_allow // []) | join("|")')"
+# Declared `mounts:` (phase-07/001's transport encoding): each already-
+# resolved/defaulted {src, dst, read_only} object flattens to a single
+# "<src>:<dst>:<mode>" token, entries joined with '|' (the same convention
+# AI_SANDBOX_MARKETPLACES above uses, and for the same reason -- src/dst are
+# guaranteed free of ':' and '|' by profile-installer.js's character-
+# restriction validation, so a consumer can split unambiguously). mode is
+# always literally "rw" or "ro"; src/dst are already fully resolved by
+# profile-installer.js, so there is no further defaulting for bash to do.
+# generate_volume_override() (src/volume-override.sh) reads this in the same
+# nounset-safe "${AI_SANDBOX_MOUNTS:-}" form it already uses for
+# AI_SANDBOX_MARKETPLACES.
+AI_SANDBOX_MOUNTS="$(printf '%s\n' "${PROFILE_JSON}" \
+  | jq -r '(.mounts // [])
+           | map(.src + ":" + .dst + ":" + (if .read_only then "ro" else "rw" end))
+           | join("|")')"
 # --allow-egress specs (task doc Requirement 4): CLI-only, no profile-level
 # merge equivalent (unlike marketplaces/plugins/enable-all above), so the
 # "effective" value running_config_matches() compares is simply the CLI
@@ -402,7 +417,7 @@ AI_SANDBOX_ALLOW_EGRESS="$(printf '%s\n' "${_cli_allow_egress_json}" \
 AI_SANDBOX_ADD_HOST="$(printf '%s\n' "${_cli_add_host_json}" \
   | jq -r 'join("|")')"
 export AI_SANDBOX_MARKETPLACES AI_SANDBOX_PLUGINS AI_SANDBOX_ENABLE_ALL_PLUGINS \
-  AI_SANDBOX_NETWORK_ALLOW AI_SANDBOX_ALLOW_EGRESS AI_SANDBOX_ADD_HOST
+  AI_SANDBOX_NETWORK_ALLOW AI_SANDBOX_ALLOW_EGRESS AI_SANDBOX_ADD_HOST AI_SANDBOX_MOUNTS
 
 # lan-access capability: host-side LAN CIDR detection (macOS `route get
 # default` + `ipconfig`, see src/utils.sh's compute_lan_cidr()), consumed by
