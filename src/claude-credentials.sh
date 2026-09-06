@@ -588,6 +588,8 @@ function adopt_restored_claude_credentials() {
 #    the presence label this phase adds, so it asks precisely the right
 #    question: is any other instance relying on this shared path RIGHT NOW.
 #
+# A skip says so on stderr (see the gate itself), because it is the one
+# outcome that leaves ai-sandbox-created host state behind for good.
 # The cost of a skip is bounded and known: a zero-length 0600 file is left at
 # ${HOME}/.claude/.credentials.json -- not a secret, tolerated by Claude Code
 # (its plaintext store JSON-parses and returns null on failure), reused as-is
@@ -675,9 +677,17 @@ function remove_claude_credentials_mount_point() {
         return 0
     fi
 
-    # Gate (d): the cross-instance check.
+    # Gate (d): the cross-instance check. Said on stderr rather than through
+    # qecho, unlike gate (c) above: this is the one outcome that leaves
+    # ai-sandbox-CREATED state behind on the host permanently (the marker is
+    # per-instance and goes with the instance, so nothing will claim the
+    # authority to remove this file later). Unannounced host state in
+    # ~/.claude is the exact defect this whole path exists to avoid, so it is
+    # announced at the moment it becomes permanent. Gate (c)'s note stays a
+    # qecho because it reports the opposite: a file ai-sandbox did not create
+    # and left untouched.
     if other_credentialed_instances_running; then
-        qecho "Left the empty credential mount point '${mount_point}' in place: another ai-sandbox instance is running with a Claude credential bound over that shared host path. The file is empty and harmless, and the next instance to start reuses it."
+        echo "note: left the empty Claude credential mount point '${mount_point}' in place -- another ai-sandbox instance is running with a credential bound over that shared host path. It is a zero-length file, not a secret; the next instance to start reuses it, and a host 'claude' login overwrites it like any other empty placeholder. Remove it by hand if you want it gone." 1>&2
         return 0
     fi
 

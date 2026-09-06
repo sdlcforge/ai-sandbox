@@ -6864,6 +6864,9 @@ time.sleep(30)
       # The instance's own state still goes; only the shared host path stays,
       # as a zero-length 0600 file the next instance reuses.
       The output should eq 'mountpoint=yes artifact=no marker=no'
+      # Said out loud: this is the one outcome that leaves ai-sandbox-created
+      # host state behind permanently.
+      The stderr should include 'left the empty Claude credential mount point'
     End
 
     It 'reads the mount-point path from the marker rather than re-deriving it from the current HOME'
@@ -7308,6 +7311,7 @@ time.sleep(30)
       The path "${LIFECYCLE_MOUNT_POINT}" should be file
       The path "${LIFECYCLE_ARTIFACT}" should not be exist
       The path "${LIFECYCLE_MARKER}" should not be exist
+      The stderr should include 'left the empty Claude credential mount point'
     End
 
     It 'stop removes nothing -- the same container is started again through the same bind'

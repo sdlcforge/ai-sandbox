@@ -870,7 +870,9 @@ elif [ "${CMD}" == "clean" ]; then
     # See the `delete` arm above. Placed after the explicit `docker rm -f` so
     # this instance's own container is definitely gone before the
     # cross-instance "is anyone else still bound over the shared mount point"
-    # check runs -- otherwise this instance could count itself.
+    # check runs. That check excludes this instance by container name anyway,
+    # so the ordering is belt-and-braces rather than load-bearing -- but the
+    # cheapest correct order is the one where the question cannot even come up.
     remove_claude_credentials_state
     do_clean_images
 else
