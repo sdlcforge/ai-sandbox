@@ -150,11 +150,15 @@ function validate_claude_token_file() {
             if (n == 1) tok = line
         }
         END {
+            # Shape before length: for anything that is not a token at all
+            # (a stray log line, a path, a JSON blob) "not token-shaped" is
+            # the actionable message, whereas a length complaint about it
+            # would just be confusing.
             if (n == 0)             { print "empty";     exit 1 }
             if (n > 1)              { print "multiline"; exit 1 }
+            if (tok !~ /^sk-ant-[A-Za-z0-9_-]+$/) { print "bad-shape"; exit 1 }
             if (length(tok) < 20)   { print "too-short"; exit 1 }
             if (length(tok) > 4096) { print "too-long";  exit 1 }
-            if (tok !~ /^sk-ant-[A-Za-z0-9_-]+$/) { print "bad-shape"; exit 1 }
         }
     ' "${token_file}"
 }
@@ -170,7 +174,7 @@ function claude_token_file_error_detail() {
         multiline)  printf 'file contains more than one non-blank line; expected exactly one\n' ;;
         too-short)  printf 'value is too short to be a token\n' ;;
         too-long)   printf 'value is too long to be a token\n' ;;
-        bad-shape)  printf "value is not a plausible Claude token; expected a \`claude setup-token\` value matching 'sk-ant-<...>'\n" ;;
+        bad-shape)  printf "value is not a plausible Claude token (it does not match 'sk-ant-<...>')\n" ;;
         *)          printf 'file could not be validated\n' ;;
     esac
 }

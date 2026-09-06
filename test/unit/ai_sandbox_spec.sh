@@ -5491,6 +5491,36 @@ time.sleep(30)
         The status should be success
       End
 
+      It 'strips a CR from a CRLF-terminated token file rather than carrying it into the token'
+        # accessToken is emitted verbatim as an `Authorization: Bearer ...`
+        # header value, so a surviving CR or LF would be a control character
+        # in an HTTP header. Byte-exact equality is the assertion that matters
+        # here, not merely "starts with".
+        printf '%s\r\n' "${FAKE_SETUP_TOKEN}" > "${CRED_TOKEN_FILE}"
+        export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CRED_TOKEN_FILE}"
+        artifact_token_length_and_value() {
+          ensure_mirror_mode_credentials || return 1
+          _tok="$(jq -r '.claudeAiOauth.accessToken' "$(claude_credentials_artifact_path)")"
+          printf '%s|%s\n' "${#_tok}" "${_tok}"
+        }
+        When call artifact_token_length_and_value
+        The output should eq "${#FAKE_SETUP_TOKEN}|${FAKE_SETUP_TOKEN}"
+        The status should be success
+      End
+
+      It 'emits a clean token when the file has several trailing blank lines'
+        printf '%s\n\n\n' "${FAKE_SETUP_TOKEN}" > "${CRED_TOKEN_FILE}"
+        export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CRED_TOKEN_FILE}"
+        artifact_token_exact() {
+          ensure_mirror_mode_credentials || return 1
+          _tok="$(jq -r '.claudeAiOauth.accessToken' "$(claude_credentials_artifact_path)")"
+          printf '%s|%s\n' "${#_tok}" "${_tok}"
+        }
+        When call artifact_token_exact
+        The output should eq "${#FAKE_SETUP_TOKEN}|${FAKE_SETUP_TOKEN}"
+        The status should be success
+      End
+
       It 'rewrites the artifact IN PLACE: a second write leaves the inode unchanged'
         # The load-bearing transport constraint. A host-side rename-replace of
         # this file while a container holds it as a nested bind source leaves
