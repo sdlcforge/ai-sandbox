@@ -778,3 +778,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'For task 005 (documentation): ANTHROPIC_API_KEY precedence is now stated in the fragment header and warned about at runtime, but not yet in README.md/docs/architecture.md; the fragment header is currently the only place the read-write/EBUSY dependency on Claude Code 2.1.261 is recorded outside src/claude-credentials.sh.'
+    - title: 'Pre-existing, unrelated to this task: 7 faili'
+      id: Bw8c
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:mirror-mode-credentials
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Pre-existing, unrelated to this task: 7 failing unit examples at this worktree''s start-of-task baseline (assert on qecho stdout suppressed by QUIET=1) - this was cut before a concurrent task''s fix for this exact issue merged; will resolve on the next pull-forward. This task''s own new examples deliberately assert only on stderr/docker-argv/filesystem state so they''re unaffected.'
