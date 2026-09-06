@@ -226,7 +226,8 @@ phases:
           tier: opus-high
           git:
             branch: plan/flow-claude-ai-sandbox-08-001
-            commit: []
+            commit:
+                - ff36fe8
             merge: null
         - number: 2
           slug: credential-compose-wiring
