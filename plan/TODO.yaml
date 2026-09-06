@@ -316,7 +316,7 @@ phases:
             branch: plan/flow-claude-ai-sandbox-09-003
             commit:
                 - 594d83e
-            merge: null
+            merge: caf4735bc132b4c91fc5bc8056f147ea687e56df
         - number: 4
           slug: document-config-overlay-ownership
           title: Document Config Overlay Ownership
