@@ -229,7 +229,7 @@ phases:
             branch: plan/flow-claude-ai-sandbox-08-001
             commit:
                 - ff36fe8
-            merge: null
+            merge: 7263460eec5594019505754f8f8de14ee8594b6a
         - number: 2
           slug: credential-compose-wiring
           title: Credential Compose Wiring
