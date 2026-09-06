@@ -174,3 +174,86 @@ rather than only in the architecture doc.
   documented.
 - `plan/phase-10-doc-updates/001-update-architecture-docs.md` — the later, system-level pass; its
   phase-9 row names the same sections, so keeping this task's edits precise reduces its work.
+
+## Status
+
+Implementation outcome: **succeeded** (2026-09-05).
+
+Read the merged `docker/rootfs/etc/cont-init.d/02-overlay-config` and
+`docker/rootfs/usr/local/bin/sandbox-volumes` directly (not the plan) before writing, plus tasks
+001–003's own `## Status` sections and the referenced notes. No divergence found between the shipped
+code and what tasks 001/002 documented as shipped — the `metacopy=on` mount ladder, the boot-time
+`chown -Rh "${HOST_USER}:${HOST_USER}"` pass, the retry-without-`metacopy` fallback with no chown on
+that arm, the non-fatal chown-exit handling, and the `reown` verb (with its `metacopy=on` gate,
+pre-`sudo` owner computation, and partial-failure tolerance) all match the merged source exactly as
+described in tasks 001/002.
+
+Sections updated:
+
+- `README.md` — "Config isolation" (mechanics, causal one-liner, the `~/.claude`/default-`~/playground`
+  non-issue statement, and a "Known limitations" list covering all four behaviors below); "Inspecting
+  and syncing overlay volumes: `sandbox-volumes`" (added `reown` to the command list and a descriptive
+  paragraph); "Playground isolation" (added the unfixed-defect statement citing followup `XZgW`).
+- `docs/architecture.md` — `### ~/.config is copy-on-write by default` (full mechanism: metacopy
+  option, ownership pass, retry/fallback asymmetry, non-fatal exit handling, the causal explanation,
+  and the "Known limitations" list); `#### sandbox-volumes: inspecting and syncing overlay state`
+  (added a `reown` mechanism paragraph); `### ~/playground is copy-on-write when --static-playground is
+  set` (added the unfixed-defect statement citing followup `XZgW`).
+
+Sections read and explicitly confirmed still accurate, no edit needed: none in scope — every section
+this task's "Files in scope" list named received at least one addition, since none of them previously
+described `metacopy=on`, the ownership pass, or the `reown` verb.
+
+Divergence from the plan's phase summary: none found. The shipped `02-overlay-config` and
+`sandbox-volumes` match tasks 001/002's own `## Requirements`/`## Procedure` verbatim (confirmed by
+diffing the live file against task 001's reference-shape code block and by reading task 002's
+`cmd_reown()`/`_overlay_is_metacopy()` addition against its own requirements).
+
+The fourth known limitation this task was asked to close out — the boot-chown stale cached
+overlay-side stat *size* surviving a later host-side in-place edit, which can read as spurious
+`sandbox-volumes status`/`diff -qr` drift — was flagged by both task 002's and task 003's own `##
+Status` sections as left for this task to document. It is now documented, in both files, immediately
+alongside the pre-existing atomic-rename-replace caveat (same "lower must not change underneath the
+mount" family), explicitly framed as a variant of that caveat and not a bug.
+
+Validation summary:
+
+- Every mechanical statement was checked line-by-line against the merged `02-overlay-config` and
+  `sandbox-volumes` (read in full above) rather than sourced from the plan or from tasks 001–003's
+  prose.
+- `grep -n 'metacopy' README.md docs/architecture.md` — both files mention it repeatedly; reviewed
+  every `chown` mention by hand and confirmed none describes a plain `chown -R`, a bare `-R` without
+  `-h`, or a numeric uid:gid form (one generic-sounding `chown -R` reference was tightened to
+  `chown -Rh` during self-review to remove any ambiguity, even though it was describing generic
+  recursive-chown exit-status semantics, not this project's actual invocation).
+- `grep -n 'XZgW' README.md docs/architecture.md` — the playground section of each cites the followup
+  (README's "Playground isolation" and architecture.md's `### ~/playground …` section).
+- `grep -n 'root:root\|Config.User' README.md docs/architecture.md` — zero hits in both files; no
+  surviving text attributes the ownership behavior to `:ro` binds or `Config.User`.
+- README's read-through sentence ("Reads pass through to the host for files the container hasn't
+  touched…") is present, unchanged, and still accurate in both its original location and the new
+  "Playground isolation" occurrence; also added as a new bullet to `docs/architecture.md`'s `~/.config`
+  section, which previously lacked it.
+- `grep -rn '#config-isolation|#playground-isolation|#inspecting-and-syncing-overlay-volumes|#sandbox-volumes' README.md docs/`
+  — all pre-existing anchors remain cross-referenced; every new cross-reference added by this task
+  targets one of these same anchors (or the existing `#sandbox-volumes-inspecting-and-syncing-overlay-state`
+  anchor in `docs/architecture.md`); no heading was renamed.
+- Markdown style: sentence-case section titles preserved (no new headings added — new material uses
+  bold lead-ins matching the existing style, e.g. `docs/architecture.md`'s pre-existing
+  "**Base-mount override…**"/"**Registry idempotency.**" pattern); no frontmatter added; no new fenced
+  code blocks introduced (existing ```sh blocks gained lines only); all new internal links are
+  repo-relative anchors/paths (`#anchor` or `../README.md#anchor`), consistent with the existing
+  convention confirmed via `grep`.
+- `make lint`: passed (shellcheck clean; docs-only change, confirmed not to affect it).
+- `git diff --stat`: exactly the two in-scope files changed (`README.md`, `docs/architecture.md`; 76
+  and 96 lines added respectively, 2 lines net removed/replaced), no other file touched.
+
+Assumptions applied: both of this task's stated assumptions held — tasks 001 and 002 are merged in
+this worktree, and task 003's coverage is also present (confirmed via `git log`/file presence), though
+its presence or absence would not have changed this task's approach, which follows the shipped code
+rather than any other task's document.
+
+Affected source files:
+
+- `README.md`
+- `docs/architecture.md`
