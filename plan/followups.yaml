@@ -868,3 +868,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'docs/architecture.md is now stale in two places (deliberately not edited, out of this task''s scope per task 005''s ownership, and to avoid conflicting with a concurrently-dispatched task 005): the config-record field enumeration (currently states ten fields) and the running_config_matches() label list both need claude_credentials/ai.sandbox.claude-credentials added. Note: that label list already separately omits ai.sandbox.mounts from phase-07 task 004, independent of this task.'
+    - title: clean was exercised at dispatch/unit level bu
+      id: 6CUn
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:mirror-mode-credentials
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: clean was exercised at dispatch/unit level but not against live Docker (deliberate - do_clean_images() removes every ai-sandbox:* image on the host, and other worktrees were running concurrently against those images). Its credential teardown uses the same remove_claude_credentials_state() call as delete's.
