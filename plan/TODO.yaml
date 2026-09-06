@@ -241,7 +241,7 @@ phases:
           done: false
           tier: opus-med
           git:
-            branch: null
+            branch: plan/flow-claude-ai-sandbox-08-002
             commit: []
             merge: null
         - number: 3
