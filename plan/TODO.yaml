@@ -291,7 +291,7 @@ phases:
           slug: sandbox-volumes-reown-verb
           title: Sandbox Volumes Reown Verb
           path: phase-09-config-overlay-ownership/002-sandbox-volumes-reown-verb.md
-          done: false
+          done: true
           tier: sonnet-high
           digest: 'Added a sandbox-volumes reown [<path>] verb (_overlay_is_metacopy() gate + cmd_reown(), wired into usage()/main()) to re-run the boot-time ownership pass on demand for the after-boot-file residual case task 001 left open. Verified live end-to-end: no-path and scoped-path reown, out-of-registry refusal, metacopy-gate refusal and skip on --static-playground''s playground overlay, upper-stays-empty, read-through/write-isolation survival, fast idempotent re-run. make test.integration passes unchanged against task 001''s own baseline (16 pre-existing environmental failures, identical set). make lint clean.'
           git:
