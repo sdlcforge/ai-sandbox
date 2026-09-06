@@ -110,6 +110,34 @@ const RESERVED_MOUNT_PREFIXES = [
 // a strict subpath (e.g. ${HOME}/.claude/plugins/x) nests normally and is a
 // legitimate thing to want, per the same spec section.
 
+// Directory symlinks the container's base image ships (docker/Dockerfile.base:
+// FROM ubuntu:latest, plus the standard Debian/Ubuntu base-files FHS layout),
+// as <link, target> pairs. Linux mount(2) resolves a bind-mount target through
+// symlinks in *every* path component including the last, so a `dst` that is not
+// textually under a reserved prefix can still land squarely on one: a mount
+// declared at /var/run/ai-sandbox/x is created by runc at the real
+// /run/ai-sandbox/x, stacking on top of — and shadowing — whatever ai-sandbox's
+// own plumbing mounted there (the SSH-agent socket, the exec-pid tmpfs).
+// Empirically confirmed against a live container in phase-07 task 007; the
+// reserved-destination check below therefore compares the resolved path too,
+// not only the literal one.
+//
+// Audited against the built image (`find / -xdev -type l` resolved to
+// directories): these two are the only symlinks it ships whose target lives in
+// a tree a reserved destination occupies. The rest (/bin, /sbin, /lib →
+// /usr/*, /var/spool/mail → /var/mail, per-package doc and version aliases)
+// point at trees no reserved destination is under and would only matter if
+// RESERVED_MOUNT_PREFIXES grew into them. /var/lock aliases nothing reserved
+// today; it is listed because it is the other base-files alias into /run, so
+// the pair stays complete if a reserved path is ever added under /run/lock.
+//
+// The table must stay flat — no entry's target may sit under another entry's
+// link — so that resolveContainerAliases() below needs only a single pass.
+const CONTAINER_DIR_SYMLINKS = [
+  ['/var/run', '/run'],
+  ['/var/lock', '/run/lock'],
+];
+
 function die(message) {
   process.stderr.write(`profile-installer: ${message}\n`);
   process.exit(1);
@@ -379,10 +407,34 @@ function validateMountToken(value, fieldLabel, name, file) {
   }
 }
 
-function isReservedMountDestination(dst) {
+// Rewrites the leading CONTAINER_DIR_SYMLINKS alias, if any, to the path the
+// kernel actually reaches when it resolves this mount target inside the
+// container. Deliberately not a realpath(): the installer runs on the host and
+// has no view of the container filesystem, so it resolves exactly the aliases
+// the base image is known to ship and nothing else. One pass suffices because
+// the table is flat (see its comment).
+function resolveContainerAliases(dst) {
+  for (const [link, target] of CONTAINER_DIR_SYMLINKS) {
+    if (dst === link || dst.startsWith(`${link}/`)) return target + dst.slice(link.length);
+  }
+  return dst;
+}
+
+function isReservedContainerPath(p) {
   const home = os.homedir();
-  if (dst === `${home}/.claude` || dst === `${home}/.config`) return true;
-  return RESERVED_MOUNT_PREFIXES.some((prefix) => dst === prefix || dst.startsWith(`${prefix}/`));
+  if (p === `${home}/.claude` || p === `${home}/.config`) return true;
+  return RESERVED_MOUNT_PREFIXES.some((prefix) => p === prefix || p.startsWith(`${prefix}/`));
+}
+
+// Returns the reserved destination `dst` would actually claim inside the
+// container — `dst` itself, or the path a base-image symlink resolves it to —
+// or null when it claims none. Both forms are checked so the rule holds
+// whether RESERVED_MOUNT_PREFIXES lists a canonical path or an alias of one.
+function reservedMountDestination(dst) {
+  if (isReservedContainerPath(dst)) return dst;
+  const resolved = resolveContainerAliases(dst);
+  if (resolved !== dst && isReservedContainerPath(resolved)) return resolved;
+  return null;
 }
 
 // Resolves one mount entry to its fully-expanded, fully-defaulted, validated
@@ -411,10 +463,14 @@ function resolveMountEntry(entry, name, file, dir) {
   dst = normalizeContainerPath(dst);
   validateMountToken(dst, 'dst', name, file);
 
-  if (isReservedMountDestination(dst)) {
+  const reserved = reservedMountDestination(dst);
+  if (reserved !== null) {
+    const via =
+      reserved === dst ? '' : `: the container's base image resolves it to "${reserved}"`;
     die(
       `profile "${name}" (${file}): mounts entry (src="${entry.src}") targets reserved destination ` +
-        `"${dst}", which is managed internally by ai-sandbox and cannot be claimed by a declared mount`
+        `"${dst}"${via}, which is managed internally by ai-sandbox and cannot be claimed by a ` +
+        `declared mount`
     );
   }
 
