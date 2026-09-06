@@ -195,3 +195,91 @@ Use `"${owner}:${owner}"` where `owner` is `${HOST_USER}` when set, falling back
 - `README.md`, "Inspecting and syncing overlay volumes: `sandbox-volumes`" (line ~165) and
   `docs/architecture.md`, `#### sandbox-volumes: inspecting and syncing overlay state` (line ~614) —
   the documentation surfaces this verb will appear in. Task 004 edits them; read for context only.
+
+## Status
+
+Implementation outcome: **succeeded** (2026-09-05).
+
+- Verified the premise first, per `## Procedure` step 1, in a live `ai-sandbox` container built with
+  task 001 merged (isolated scratch `$HOME`, mirror/default mode so `AI_SANDBOX_ISOLATE_CONFIG=1`):
+  created a `0600` file under `~/.config` **after** boot, confirmed it stat'ed `uid=0 gid=0` and was
+  unreadable (`Permission denied`) from a `user-exec` session, then ran
+  `sudo chown -Rh "${HOST_USER}:${HOST_USER}" "$HOME/.config"` by hand and confirmed the file then
+  stat'ed as the host uid/gid and its content read back, with the container's overlay upper staying
+  at `0` bytes / `0` files with allocated blocks. Premise held; proceeded to implement.
+- Added `_overlay_is_metacopy()` (a `findmnt -n --raw -o FSTYPE,OPTIONS --target` check requiring both
+  `overlay` fstype and a `metacopy=on` token) and `cmd_reown()` to
+  `docker/rootfs/usr/local/bin/sandbox-volumes`, following `cmd_status()`'s no-argument/one-argument
+  split and `cmd_sync()`'s `sudo`/summary-line shape, plus the `usage()` entry and the `reown)` arm in
+  `main()`'s case. `owner` is computed as `"${HOST_USER:-$(id -un)}"` before any `sudo` escalation.
+  The explicit-path branch `die`s (via the existing `resolve_path()` error, or a metacopy-gate
+  refusal) with a non-zero exit; the no-path branch skips a non-qualifying volume with a one-line
+  stderr note and always returns 0; a partial `chown -Rh` failure on either branch is reported as a
+  stderr warning, never a hard failure, matching `02-overlay-config`'s partial-failure contract.
+  `--dry-run`/`--delete`/depth flags, `06-overlay-playground`, and any host-side `src/` verb were
+  left untouched, per scope.
+
+Validation summary:
+- `make lint`: passed (`shellcheck` clean on the changed file, no new disables needed).
+- `git diff --stat`: exactly one file changed (`docker/rootfs/usr/local/bin/sandbox-volumes`,
+  91 insertions, 0 deletions).
+- `sandbox-volumes --help` and a bare `sandbox-volumes` both list `reown [<path>]` alongside
+  `list`/`status`/`diff`/`sync`.
+- Grep checks: `chown -Rh` appears exactly twice (explicit-path and no-path branches), never bare
+  `-R`; no numeric uid/gid literal anywhere; `owner` is computed (`HOST_USER:-$(id -un)`) before the
+  `sudo chown` lines; every `chown` is gated by `_overlay_is_metacopy` first (no code path reaches a
+  `chown` on a volume whose overlay lacks `metacopy=on`).
+- **Live container verification**, against a freshly built image with task 001 merged (isolated
+  scratch `$HOME`, per-run-unique named instances via `instances create`/`<name> delete`, all
+  containers/networks/volumes/dangling images this run produced removed afterward):
+  - The premise re-verification held end to end through the new verb itself: a fresh after-boot
+    `0600` file went from `uid=0`/unreadable to host-owned/readable after
+    `sandbox-volumes reown` (no-path form).
+  - `sandbox-volumes reown "$HOME/.config/<subdir>"` (host-expanded absolute path, since
+    `sandbox-volumes` does not itself expand `$HOME` in argv) scoped the pass to that subtree only,
+    fixing a second independent after-boot probe file.
+  - `sandbox-volumes reown /etc/passwd` failed via `resolve_path()`'s existing
+    "not under any registered overlay volume" error, non-zero exit, no chown run.
+  - The upper stayed free of file data after every re-run:
+    `find /run/ai-sandbox/config-overlay/upper -type f -printf '%b\n' | awk '$1>0' | wc -l` → `0`.
+  - Read-through and write isolation both survive a `reown` pass: a host in-place edit after
+    `reown` was visible via `cat` in the container, and a container-side write under the reowned
+    subtree never appeared on the host.
+  - On a `--static-playground` instance: `sandbox-volumes reown` with no path reowned `config`,
+    printed `sandbox-volumes: reown: skipping 'playground' (... not mounted metacopy=on)` on
+    stderr, and exited 0; `sandbox-volumes reown "$HOME/playground"` failed with the metacopy-gate
+    message and a non-zero exit. In both cases `du -sh` of the playground overlay's upper stayed at
+    the pre-run `4.0K` (directory-entry metadata only, no file-data copy-up) — the load-bearing
+    proof that no chown reached the playground overlay. One caveat: a `stat`-reported uid on an
+    individual playground file drifted from `0` to the host uid between checks with no `reown`
+    command touching that file in between; this is consistent with the already-documented
+    virtiofs/overlayfs guest attribute-cache non-determinism this phase's own research notes
+    describe (`plan/notes/config-overlay-uid-root-cause.md`'s "actual mechanism" section) rather
+    than anything this verb's (confirmed no-op, by the unchanged upper size) skip path did — flagged
+    below for awareness, not treated as a defect in this change.
+  - A second `reown` immediately after the first completed in well under a second and exited 0.
+- `make test.integration`: full suite, 166 examples, 16 failures / 14 warnings / 3 skips — the same
+  count and the same failing examples (Docker-socket-proxy CLI invocation, firewall/network egress
+  reachability, SSH agent forwarding to `github.com`, Keychain-sourced credential injection) as task
+  001's own baseline run, all pre-existing and independent of this change. The named at-risk checks
+  both passed in full: `container_spec.sh`'s `sandbox-volumes` `Describe` (including `reports clean
+  status on an untouched overlay`) and `container_boot_spec.sh`.
+
+Assumptions applied: both of task doc's `## Assumptions` held as stated (task 001 is merged so the
+config overlay mounts `metacopy=on`; passwordless `sudo` was available for the mirrored host user).
+
+Flagged for the manager (not resolved here, per this task's scope):
+- **Task 001's documented `status`/`diff` stale-size quirk** (a boot-chown metadata-copied-up file's
+  cached overlay-side stat size stays frozen after a later host-side in-place edit, which can read
+  as spurious `sandbox-volumes status`/`diff -qr` drift): this task's scope is the `reown` verb only
+  (`docker/rootfs/usr/local/bin/sandbox-volumes`'s `usage()`/`main()`/new verb), not `status`/`diff`'s
+  existing comparison logic, and no `README.md`/`docs/architecture.md` edits are in scope here either
+  (task 004 owns those) — noted explicitly per the dispatch instructions so it isn't silently dropped;
+  left for task 004 to document (and, if in scope there, for task 003's coverage to account for).
+- The virtiofs/overlayfs attribute-cache non-determinism noted above (a `stat`-reported uid drifting
+  on the *skipped* `playground` overlay with no chown in between) is a pre-existing platform quirk
+  already covered by this phase's research notes, not a new defect; surfaced here only as a factual
+  observation from live testing, not a required follow-up.
+
+Affected source files:
+- `docker/rootfs/usr/local/bin/sandbox-volumes`
