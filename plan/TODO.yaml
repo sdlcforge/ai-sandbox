@@ -179,6 +179,7 @@ phases:
           path: phase-07-profile-declared-mounts/003-emit-declared-mounts-in-compose-override.md
           done: false
           tier: sonnet-high
+          digest: 'Wired AI_SANDBOX_MOUNTS from PROFILE_JSON in src/index.sh, then rewrote generate_volume_override() in src/volume-override.sh to process all four mount sources (volume-maps, profile mounts:, dot-dir auto-mounts, file:// marketplace auto-mounts) in destination-keyed precedence order via two new helpers (_vo_normalize_dst, _vo_claim_mount), fixing the pre-existing silent-collision-drop defect and single-quoting every emitted volumes: entry to close the latent '' #''-truncation bug. Empirically reproduced the pre-fix silent-downgrade shape before writing the fix. Also implemented and tested the spec''s ${HOME}/.config overlay-shadow warning rule (a pickup beyond the explicitly-bulleted Requirements). Added 15 new unit examples; make test.unit and make lint green modulo the (at-the-time-still-present, since-fixed by a concurrent task) 7 pre-existing dispatch-test failures.'
           git:
             branch: plan/flow-claude-ai-sandbox-07-003
             commit:
