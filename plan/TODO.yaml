@@ -268,7 +268,8 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/flow-claude-ai-sandbox-08-003
-            commit: []
+            commit:
+                - 04551cc
             merge: null
         - number: 4
           slug: mirror-mode-auth-integration-coverage
