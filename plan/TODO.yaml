@@ -242,7 +242,8 @@ phases:
           tier: opus-med
           git:
             branch: plan/flow-claude-ai-sandbox-08-002
-            commit: []
+            commit:
+                - 729eddb
             merge: null
         - number: 3
           slug: credential-lifecycle-and-teardown
