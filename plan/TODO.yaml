@@ -292,6 +292,7 @@ phases:
           path: phase-08-mirror-mode-credentials/005-credential-transport-documentation.md
           done: false
           tier: sonnet-high
+          digest: 'Documented phase 8''s shipped mirror-mode credential mechanism: a new README section states the at-rest tradeoff (per-instance plaintext token, separate-accounts-by-design, transient host-side refresh exposure, --clean interaction, ANTHROPIC_API_KEY precedence) and links to a comprehensive docs/architecture.md mechanism section covering intake, artifact shape, write-in-place contract, compose fragment selection, the EBUSY-fallback rationale (pinned to Claude Code 2.1.261), the rejected A1 alternative, the mount-point/stray-file hazard, the container-identity label, the config-record dimension, and the full teardown story including the cross-instance left-behind-permanently outcome. Also corrected the pre-existing ''ten fields''/''nine labels'' enumerations to eleven/ten. make lint clean.'
           git:
             branch: plan/flow-claude-ai-sandbox-08-005
             commit:
