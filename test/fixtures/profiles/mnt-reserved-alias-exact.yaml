@@ -1,0 +1,7 @@
+metadata:
+  name: mnt-reserved-alias-exact
+  version: "1.0.0"
+mounts:
+  # The alias form of the reserved prefix itself, not a path under it.
+  - src: mnt-data/seed.txt
+    dst: /var/run/ai-sandbox

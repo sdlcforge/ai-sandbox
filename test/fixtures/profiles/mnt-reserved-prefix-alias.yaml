@@ -1,0 +1,10 @@
+metadata:
+  name: mnt-reserved-prefix-alias
+  version: "1.0.0"
+mounts:
+  # /var/run is a symlink to /run in the container's base image, and Linux
+  # mount(2) resolves a bind-mount target through symlinks in every path
+  # component -- so this lands on the reserved /run/ai-sandbox/x and must be
+  # rejected exactly as the literal form is (phase-07/007).
+  - src: mnt-data/seed.txt
+    dst: /var/run/ai-sandbox/x

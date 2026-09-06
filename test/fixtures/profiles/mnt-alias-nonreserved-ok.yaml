@@ -1,0 +1,8 @@
+metadata:
+  name: mnt-alias-nonreserved-ok
+  version: "1.0.0"
+mounts:
+  # Resolving /var/run -> /run must not over-reject: /run/myapp is not a
+  # reserved destination, so this alias form stays allowed.
+  - src: mnt-data/seed.txt
+    dst: /var/run/myapp
