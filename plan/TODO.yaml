@@ -191,6 +191,7 @@ phases:
           path: phase-07-profile-declared-mounts/004-add-mounts-to-container-identity.md
           done: false
           tier: sonnet-med
+          digest: 'Added ai.sandbox.mounts as a container-identity dimension: the label is now emitted in docker-compose.yaml, read and compared (with :- defaults on both sides for pre-existing-container compatibility) in running_config_matches(), and confirmed - not assumed - that restore_saved_config() correctly leaves it untouched since mounts is profile-only and re-derives itself on a bare start. Also implemented the task''s optional ask: a Mounts: section in ai-sandbox detail''s human and --json output. Added targeted unit coverage for both the identity-comparison logic and the new status display; make test.unit (591 examples) and make lint both green with zero failures.'
           git:
             branch: plan/flow-claude-ai-sandbox-07-004
             commit:
