@@ -279,7 +279,13 @@ function ensure_mirror_mode_credentials() {
     local cred_file cred_dir expires_at
     cred_file="$(claude_credentials_artifact_path)"
     cred_dir="$(dirname "${cred_file}")"
-    if ! mkdir -p "${cred_dir}"; then
+    # `umask 077` on the DIRECTORY too, not just on the file write below. The
+    # artifact inside it is a plaintext credential; a 0755 enclosing directory
+    # (the usual ambient-umask default) would let any local user traverse into
+    # it and stat the credential's name, size, and mtime even though the file
+    # itself is 0600. Same treatment ensure_claude_credentials_mount_point()
+    # already gives ~/.claude, for the same reason.
+    if ! ( umask 077; mkdir -p "${cred_dir}" ); then
         echo "Error: could not create the per-instance cache directory '${cred_dir}' for the Claude credential artifact." 1>&2
         return 1
     fi
@@ -380,13 +386,52 @@ function ensure_claude_credentials_mount_point() {
     # Created at 0600 via umask, never create-then-chmod: the file must not
     # exist in a world-readable state even briefly, since a refresh write from
     # inside the container could in principle land on it.
-    if ! ( umask 077; : > "${mount_point}" ); then
+    #
+    # `set -o noclobber` closes the TOCTOU window between the existence test
+    # just above and this write. Without it, anything that recreated the path
+    # as a SYMLINK in between would have the `>` redirection follow it, so
+    # ai-sandbox would truncate a file it never checked -- the plain `>` here
+    # is the only place in this module that could clobber a path it did not
+    # verify. With noclobber the redirection opens O_CREAT|O_EXCL and simply
+    # FAILS instead, for a symlink (dangling or not) exactly as for a regular
+    # file. `2>/dev/null` suppresses bash's own "cannot overwrite existing
+    # file" text; the branch below says what matters.
+    if ! ( umask 077; set -o noclobber; : > "${mount_point}" ) 2>/dev/null; then
+        if [ -e "${mount_point}" ] || [ -L "${mount_point}" ]; then
+            # Lost the race: something else put a file (or a symlink) at the
+            # path between the check above and this write. Identical outcome
+            # to finding it already there on entry -- leave it exactly as
+            # found and write no marker, since this run did not create it and
+            # so may never claim the authority to remove it.
+            return 0
+        fi
+
+        # A genuine creation failure. Roll back the ~/.claude THIS call
+        # created moments ago: the marker that authorizes teardown to remove
+        # that directory is only written after the mount point exists, so
+        # returning now without the rmdir would strand an empty,
+        # ai-sandbox-created ~/.claude on the host that nothing is ever
+        # allowed to clean up -- the exact unconsented-host-state defect this
+        # function exists to prevent. `rmdir` succeeds only on an empty
+        # directory, so it can never take anything else with it.
+        if [ "${dir_created}" = 'true' ]; then
+            rmdir "${claude_dir}" 2>/dev/null || true
+        fi
         echo "Error: could not create the Claude credential mount point '${mount_point}'. Without it Docker would create it as a stray root-owned file in your ~/.claude." 1>&2
         return 1
     fi
 
+    # Same symlink-safety treatment for the marker write, with one difference:
+    # the marker is REWRITTEN in the same breath as every creation (see the
+    # marker contract above), and a bare exclusive create would fail against a
+    # stale marker left by an earlier run whose mount point has since been
+    # removed by hand. So unlink first -- `rm -f` removes a symlink itself
+    # rather than following it -- and let noclobber make the create that
+    # follows exclusive.
     if ! ( umask 077
-           printf 'mountpoint=%s\nclaude_dir_created=%s\n' "${mount_point}" "${dir_created}" > "${marker}" ); then
+           rm -f "${marker}"
+           set -o noclobber
+           printf 'mountpoint=%s\nclaude_dir_created=%s\n' "${mount_point}" "${dir_created}" > "${marker}" ) 2>/dev/null; then
         # The mount point is created and usable; only the teardown record
         # failed. Warn rather than abort -- refusing to start a container over
         # a bookkeeping failure would be worse than the stray file it risks.
@@ -559,7 +604,9 @@ function adopt_restored_claude_credentials() {
 #     not that its current content is disposable. Between creation and
 #     teardown the user may have run `claude` on the host, which writes a real
 #     credential to that exact path -- it is the machine default. A file with
-#     any content is never removed.
+#     any content is never removed. Gates (b) and (c) are re-tested a second
+#     time immediately before the unlink, because gate (d) below sits between
+#     the first test and the removal and costs a `docker ps` round trip.
 #  d. No OTHER managed instance may be running with a mirror-mode credential.
 #
 # --- Gate (d): the cross-instance decision --------------------------------
@@ -688,6 +735,19 @@ function remove_claude_credentials_mount_point() {
     # and left untouched.
     if other_credentialed_instances_running; then
         echo "note: left the empty Claude credential mount point '${mount_point}' in place -- another ai-sandbox instance is running with a credential bound over that shared host path. It is a zero-length file, not a secret; the next instance to start reuses it, and a host 'claude' login overwrites it like any other empty placeholder. Remove it by hand if you want it gone." 1>&2
+        return 0
+    fi
+
+    # Gates (b) and (c) again, immediately before the unlink. They were first
+    # evaluated ABOVE gate (d), which is a `docker ps` round trip -- a window
+    # measured in Docker API latency rather than syscalls, and the machine
+    # default credential path is exactly where a host-side `claude login`
+    # lands. Re-testing here shrinks that window to the gap between this test
+    # and the `rm` itself. It does not close it -- POSIX has no atomic
+    # "unlink only if still empty" -- but it removes the part of it that was
+    # large enough to lose a real credential to.
+    if [ -L "${mount_point}" ] || [ ! -f "${mount_point}" ] || [ -s "${mount_point}" ]; then
+        echo "warn: left '${mount_point}' in place: between this teardown's checks and the removal it stopped being the empty regular file ai-sandbox created (a host 'claude' login writes a real credential to that exact path). Nothing was removed." 1>&2
         return 0
     fi
 

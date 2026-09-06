@@ -6069,6 +6069,21 @@ time.sleep(30)
         The status should be success
       End
 
+      It 'creates the enclosing per-instance cache directory at 0700, not at the ambient umask default'
+        # The 0600 on the artifact is only half the story: the directory it
+        # sits in holds nothing but a plaintext credential, and at a typical
+        # 0755 ambient default any other local user could traverse in and
+        # stat its name, size, and mtime.
+        export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CRED_TOKEN_FILE}"
+        cred_dir_mode() {
+          ensure_mirror_mode_credentials || return 1
+          cred_file_mode "$(dirname "$(claude_credentials_artifact_path)")"
+        }
+        When call cred_dir_mode
+        The output should eq '700'
+        The status should be success
+      End
+
       It 'emits a claudeAiOauth wrapper carrying the token and the user:inference scope'
         export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CRED_TOKEN_FILE}"
         artifact_summary() {
@@ -6441,6 +6456,101 @@ time.sleep(30)
         When call claude_credentials_mount_point_marker_path
         The output should eq "${XDG_CACHE_HOME}/ai-sandbox/mptest/claude-credentials-mountpoint.created"
         The status should be success
+      End
+    End
+
+    Describe 'when the path is taken between the existence check and the write (TOCTOU)'
+      # The window between "does the mount point exist?" and the `>` that
+      # creates it is not reachable from outside, so these two examples enter
+      # it deliberately, by shadowing the first command the write subshell
+      # runs (`umask`). That couples them to the write's shape on purpose:
+      # the whole point is to stand inside the window a plain
+      # check-then-truncate would have been vulnerable in. ~/.claude is
+      # pre-created in both so the earlier `( umask 077; mkdir -p ... )` arm
+      # -- which would otherwise trip the shadow first -- is skipped.
+
+      It 'refuses to write through a symlink planted in the window'
+        # Without `set -o noclobber` the redirection would follow the link and
+        # truncate whatever it points at -- a file this function never checked
+        # and has no authority over.
+        mkdir -p "${HOME}/.claude"
+        MP_LINK_TARGET="${MP_WORK_DIR}/host-secret"
+        printf '%s' 'REAL-HOST-CREDENTIAL' > "${MP_LINK_TARGET}"
+        umask() {
+          command umask "$@"
+          if [ ! -L "${HOME}/.claude/.credentials.json" ]; then
+            ln -s "${MP_LINK_TARGET}" "${HOME}/.claude/.credentials.json"
+          fi
+        }
+        raced_symlink() {
+          ensure_claude_credentials_mount_point || return 1
+          printf 'target=%s link=%s marker=%s\n' \
+            "$(cat "${MP_LINK_TARGET}")" \
+            "$([ -L "${HOME}/.claude/.credentials.json" ] && echo yes || echo no)" \
+            "$([ -e "$(claude_credentials_mount_point_marker_path)" ] && echo yes || echo no)"
+        }
+        When call raced_symlink
+        # The link is left exactly as found, its target untouched, and no
+        # marker is written -- this run did not create the path, so it may
+        # never claim the authority to remove it.
+        The output should eq 'target=REAL-HOST-CREDENTIAL link=yes marker=no'
+        The status should be success
+      End
+
+      It 'refuses to truncate a real file planted in the window'
+        mkdir -p "${HOME}/.claude"
+        umask() {
+          command umask "$@"
+          if [ ! -e "${HOME}/.claude/.credentials.json" ]; then
+            printf '%s' '{"claudeAiOauth":{"accessToken":"HOST-LOGIN-MID-CREATE"}}' \
+              > "${HOME}/.claude/.credentials.json"
+          fi
+        }
+        raced_file() {
+          ensure_claude_credentials_mount_point || return 1
+          printf 'content=%s marker=%s\n' \
+            "$(cat "${HOME}/.claude/.credentials.json")" \
+            "$([ -e "$(claude_credentials_mount_point_marker_path)" ] && echo yes || echo no)"
+        }
+        When call raced_file
+        The output should eq 'content={"claudeAiOauth":{"accessToken":"HOST-LOGIN-MID-CREATE"}} marker=no'
+        The status should be success
+      End
+    End
+
+    Describe 'when the mount-point write fails after ~/.claude was just created'
+      # The partial-failure shape: the marker that authorizes teardown to
+      # remove ~/.claude is only written once the mount-point file exists, so
+      # a bare `return 1` here would strand an empty, ai-sandbox-created
+      # ~/.claude on the host that nothing is ever allowed to clean up --
+      # exactly the unconsented-host-state defect this function exists for.
+      # `mkdir` is shadowed to leave the directory it creates unwritable,
+      # which is what makes the write below it fail.
+      It 'rolls the directory back rather than leaving it orphaned and untracked'
+        mkdir() { command mkdir "$@" && command chmod 500 "${HOME}/.claude"; }
+        rollback_state() {
+          ensure_claude_credentials_mount_point && return 1
+          printf 'claudedir=%s marker=%s\n' \
+            "$([ -e "${HOME}/.claude" ] && echo yes || echo no)" \
+            "$([ -e "$(claude_credentials_mount_point_marker_path)" ] && echo yes || echo no)"
+        }
+        When call rollback_state
+        The output should eq 'claudedir=no marker=no'
+        The status should be success
+        The stderr should include 'could not create the Claude credential mount point'
+      End
+
+      It 'leaves a pre-existing ~/.claude alone -- it only ever rolls back what it created itself'
+        mkdir -p "${HOME}/.claude"
+        chmod 500 "${HOME}/.claude"
+        preexisting_dir_kept() {
+          ensure_claude_credentials_mount_point && return 1
+          printf 'claudedir=%s\n' "$([ -e "${HOME}/.claude" ] && echo yes || echo no)"
+        }
+        When call preexisting_dir_kept
+        The output should eq 'claudedir=yes'
+        The status should be success
+        The stderr should include 'could not create the Claude credential mount point'
       End
     End
 
@@ -6837,6 +6947,53 @@ time.sleep(30)
       }
       When call teardown_state
       The output should eq 'mountpoint=yes content={"claudeAiOauth":{"accessToken":"REAL-HOST-LOGIN-SINCE"}} artifact=no'
+    End
+
+    It 'never removes a mount point that gained content DURING the teardown -- gate (c) is re-tested at the unlink'
+      # Gate (c) first runs above gate (d), which is a `docker ps` round trip
+      # -- wide enough to lose a real credential in. Writing from the `docker`
+      # stub is exactly that race: a host-side `claude login` landing after
+      # the emptiness check but before the removal.
+      stage_mount_point
+      docker() {
+        if [ "$1" = "ps" ]; then
+          printf '%s' '{"claudeAiOauth":{"accessToken":"REAL-HOST-LOGIN-MID-TEARDOWN"}}' \
+            > "${TD_MOUNT_POINT}"
+          printf ''
+          return 0
+        fi
+      }
+      teardown_state() {
+        remove_claude_credentials_state || return 1
+        printf 'mountpoint=%s content=%s artifact=%s marker=%s\n' \
+          "$(exists "${TD_MOUNT_POINT}")" "$(cat "${TD_MOUNT_POINT}")" \
+          "$(exists "${TD_ARTIFACT}")" "$(exists "${TD_MARKER}")"
+      }
+      When call teardown_state
+      The output should eq 'mountpoint=yes content={"claudeAiOauth":{"accessToken":"REAL-HOST-LOGIN-MID-TEARDOWN"}} artifact=no marker=no'
+      The stderr should include 'between this teardown'
+    End
+
+    It 'never unlinks a symlink that replaced the mount point DURING the teardown -- gate (b) is re-tested too'
+      stage_mount_point
+      TD_RACE_TARGET="${TD_WORK_DIR}/race-target"
+      printf '%s' 'REAL' > "${TD_RACE_TARGET}"
+      docker() {
+        if [ "$1" = "ps" ]; then
+          rm -f "${TD_MOUNT_POINT}"
+          ln -s "${TD_RACE_TARGET}" "${TD_MOUNT_POINT}"
+          printf ''
+          return 0
+        fi
+      }
+      teardown_state() {
+        remove_claude_credentials_state || return 1
+        printf 'link=%s target=%s\n' \
+          "$([ -L "${TD_MOUNT_POINT}" ] && echo yes || echo no)" "$(exists "${TD_RACE_TARGET}")"
+      }
+      When call teardown_state
+      The output should eq 'link=yes target=yes'
+      The stderr should include 'between this teardown'
     End
 
     It 'never removes a mount point no marker claims -- a file ai-sandbox found already there is user state'

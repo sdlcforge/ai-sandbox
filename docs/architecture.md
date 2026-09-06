@@ -1404,12 +1404,12 @@ effective values across the full derived-config dimension set: image tag,
 derived labels — `ai.sandbox.marketplaces`, `ai.sandbox.plugins`,
 `ai.sandbox.enable-all-plugins`, `ai.sandbox.allow-egress`,
 `ai.sandbox.static-playground`, `ai.sandbox.add-host`, `ai.sandbox.mounts`,
-`ai.sandbox.claude-credentials`, `ai.sandbox.lan-cidr`,
-`ai.sandbox.host-listen-ports` — compared against the effective
+`ai.sandbox.lan-cidr`, `ai.sandbox.host-listen-ports`,
+`ai.sandbox.claude-credentials` — compared against the effective
 `AI_SANDBOX_MARKETPLACES`/`AI_SANDBOX_PLUGINS`/`AI_SANDBOX_ENABLE_ALL_PLUGINS`/
 `AI_SANDBOX_ALLOW_EGRESS`/`STATIC_PLAYGROUND`/`AI_SANDBOX_ADD_HOST`/
-`AI_SANDBOX_MOUNTS`/`AI_SANDBOX_CLAUDE_CREDENTIALS`/`AI_SANDBOX_LAN_CIDR`/
-`AI_SANDBOX_HOST_LISTEN_PORTS`
+`AI_SANDBOX_MOUNTS`/`AI_SANDBOX_LAN_CIDR`/`AI_SANDBOX_HOST_LISTEN_PORTS`/
+`AI_SANDBOX_CLAUDE_CREDENTIALS`
 values (the first three
 are the same values the container's `10-plugin-setup` init consumes;
 `AI_SANDBOX_ALLOW_EGRESS` and `AI_SANDBOX_ADD_HOST` are simply
@@ -1431,7 +1431,13 @@ editing a profile's `mounts:` list is what changes it, and both sides are
 compared in `${...:-}` default form so a container created before the label
 existed compares equal instead of provoking a spurious recreate prompt;
 `ai.sandbox.lan-cidr`/`ai.sandbox.host-listen-ports`
-are covered separately below). An explicit invocation that changes any of
+are covered separately below). The enumeration above is in the `docker
+inspect` format string's own field order, and `ai.sandbox.claude-credentials`
+sits LAST in it deliberately: appending the newest dimension rather than
+slotting it in beside the other booleans leaves every field position ahead of
+it unchanged, so the positional `IFS` read that unpacks the single inspect
+line — and every already-running container's label set — stays aligned.
+An explicit invocation that changes any of
 these (e.g. `enter --add-marketplace NEW`, `enter --allow-egress
 1.2.3.4:443`, `enter --add-host myhost:10.0.0.5`, or `enter
 --static-playground` on a container created without it) is now correctly
