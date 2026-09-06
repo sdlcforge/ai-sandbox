@@ -245,7 +245,7 @@ phases:
             branch: plan/flow-claude-ai-sandbox-08-002
             commit:
                 - 729eddb
-            merge: null
+            merge: 9d6676454d43f07f2ca0300265b42845dc640cd6
         - number: 3
           slug: credential-lifecycle-and-teardown
           title: Credential Lifecycle And Teardown
