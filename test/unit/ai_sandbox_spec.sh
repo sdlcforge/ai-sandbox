@@ -1745,19 +1745,23 @@ Describe 'ai-sandbox.sh'
     # separate single-field calls collapsed into 1 multi-field call, later
     # extended to 10 fields for allow-egress, then to 11 for
     # static-playground, then to 14 for add-host/lan-cidr/host-listen-ports
-    # -- phase-01/003's add-host triad wiring and yS0R gap closure). Field
-    # order matches the function's own `read`: image hash mode no_isolate
-    # proxy clean marketplaces plugins enable_all allow_egress
-    # static_playground add_host lan_cidr host_ports. Uses the same ASCII
-    # Unit Separator (0x1F) as the implementation, not tab/pipe -- see the
-    # implementation comment for why. Existing callers that still pass fewer
-    # than 14 positional args are unaffected: printf leaves an unset
-    # trailing %s empty, which read()s into an empty trailing field -- the
-    # same default AI_SANDBOX_ALLOW_EGRESS/STATIC_PLAYGROUND/
-    # AI_SANDBOX_ADD_HOST/AI_SANDBOX_LAN_CIDR/AI_SANDBOX_HOST_LISTEN_PORTS
-    # has when a test doesn't set it.
+    # -- phase-01/003's add-host triad wiring and yS0R gap closure -- then to
+    # 15 for mounts, phase-07/004). Field order matches the function's own
+    # `read`: image hash mode no_isolate proxy clean marketplaces plugins
+    # enable_all allow_egress static_playground add_host mounts lan_cidr
+    # host_ports. Uses the same ASCII Unit Separator (0x1F) as the
+    # implementation, not tab/pipe -- see the implementation comment for why.
+    # Existing callers that still pass fewer than 15 positional args are
+    # unaffected: printf leaves an unset trailing %s empty, which read()s
+    # into an empty trailing field -- the same default
+    # AI_SANDBOX_ALLOW_EGRESS/STATIC_PLAYGROUND/AI_SANDBOX_ADD_HOST/
+    # AI_SANDBOX_MOUNTS/AI_SANDBOX_LAN_CIDR/AI_SANDBOX_HOST_LISTEN_PORTS has
+    # when a test doesn't set it. Callers that DO set a value in the
+    # lan_cidr/host_ports positions (13th/14th under the old 14-field scheme)
+    # must now pass an explicit mounts value (empty or not) ahead of them, or
+    # those two values silently shift into the wrong fields.
     mock_inspect_line() {
-      printf '%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\n' "$@"
+      printf '%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\n' "$@"
     }
 
     It 'returns 2 when no container is running'
@@ -2136,7 +2140,7 @@ Describe 'ai-sandbox.sh'
             echo "running"
           else
             mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
-              "" "" "false" "" "false" "" "192.168.1.0/24" "22,80"
+              "" "" "false" "" "false" "" "" "192.168.1.0/24" "22,80"
           fi
           return 0
         fi
@@ -2166,7 +2170,7 @@ Describe 'ai-sandbox.sh'
             echo "running"
           else
             mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
-              "" "" "false" "" "false" "" "192.168.1.0/24" "22,80"
+              "" "" "false" "" "false" "" "" "192.168.1.0/24" "22,80"
           fi
           return 0
         fi
@@ -2196,7 +2200,7 @@ Describe 'ai-sandbox.sh'
             echo "running"
           else
             mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
-              "" "" "false" "" "false" "" "192.168.1.0/24" "22,80"
+              "" "" "false" "" "false" "" "" "192.168.1.0/24" "22,80"
           fi
           return 0
         fi
@@ -2226,7 +2230,100 @@ Describe 'ai-sandbox.sh'
             echo "running"
           else
             mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
-              "" "" "false" "" "false" "" "" ""
+              "" "" "false" "" "false" "" "" "" ""
+          fi
+          return 0
+        fi
+      }
+      When call running_config_matches
+      The status should eq 0
+    End
+
+    It 'returns success when the mounts label matches AI_SANDBOX_MOUNTS (phase-07/004)'
+      SANDBOX_NAME="test"
+      AI_SANDBOX_IMAGE_TAG="ai-sandbox:profile-abc"
+      PROFILE_COMPOSITION_HASH="abc"
+      EFFECTIVE_MODE=mirror
+      NO_ISOLATE_CONFIG=false
+      EFFECTIVE_PROXY=false
+      AI_SANDBOX_CLEAN_SLATE=false
+      AI_SANDBOX_MARKETPLACES=""
+      AI_SANDBOX_PLUGINS=""
+      AI_SANDBOX_ENABLE_ALL_PLUGINS=false
+      STATIC_PLAYGROUND=false
+      AI_SANDBOX_ADD_HOST=""
+      AI_SANDBOX_MOUNTS="/host/src:/container/dst:rw|/host/other:/container/other:ro"
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *".State.Status"* ]]; then
+            echo "running"
+          else
+            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+              "" "" "false" "" "false" "" "/host/src:/container/dst:rw|/host/other:/container/other:ro"
+          fi
+          return 0
+        fi
+      }
+      When call running_config_matches
+      The status should eq 0
+    End
+
+    It 'returns failure when the mounts label disagrees with AI_SANDBOX_MOUNTS (e.g. a profile mounts: edit on a container created with a different set)'
+      SANDBOX_NAME="test"
+      AI_SANDBOX_IMAGE_TAG="ai-sandbox:profile-abc"
+      PROFILE_COMPOSITION_HASH="abc"
+      EFFECTIVE_MODE=mirror
+      NO_ISOLATE_CONFIG=false
+      EFFECTIVE_PROXY=false
+      AI_SANDBOX_CLEAN_SLATE=false
+      AI_SANDBOX_MARKETPLACES=""
+      AI_SANDBOX_PLUGINS=""
+      AI_SANDBOX_ENABLE_ALL_PLUGINS=false
+      STATIC_PLAYGROUND=false
+      AI_SANDBOX_ADD_HOST=""
+      AI_SANDBOX_MOUNTS="/host/src:/container/dst:rw"
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *".State.Status"* ]]; then
+            echo "running"
+          else
+            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+              "" "" "false" "" "false" "" ""
+          fi
+          return 0
+        fi
+      }
+      When call running_config_matches
+      The status should eq 1
+    End
+
+    It 'returns success for a pre-existing container missing the ai.sandbox.mounts label entirely when the current invocation declares no mounts (compatibility: no false-positive recreate)'
+      SANDBOX_NAME="test"
+      AI_SANDBOX_IMAGE_TAG="ai-sandbox:profile-abc"
+      PROFILE_COMPOSITION_HASH="abc"
+      EFFECTIVE_MODE=mirror
+      NO_ISOLATE_CONFIG=false
+      EFFECTIVE_PROXY=false
+      AI_SANDBOX_CLEAN_SLATE=false
+      AI_SANDBOX_MARKETPLACES=""
+      AI_SANDBOX_PLUGINS=""
+      AI_SANDBOX_ENABLE_ALL_PLUGINS=false
+      STATIC_PLAYGROUND=false
+      AI_SANDBOX_ADD_HOST=""
+      # AI_SANDBOX_MOUNTS deliberately left unset, mirroring a current
+      # invocation with no profile-declared mounts.
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *".State.Status"* ]]; then
+            echo "running"
+          else
+            # No 13th field at all: simulates `docker inspect` on a
+            # container created before the ai.sandbox.mounts label existed,
+            # where the label key itself is absent (empty string), exactly
+            # like the legacy marketplaces/plugins/enable-all-plugins case
+            # above.
+            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+              "" "" "false" "" "false" ""
           fi
           return 0
         fi
@@ -3611,6 +3708,84 @@ Describe 'ai-sandbox.sh'
       When call do_status
       The status should be success
       The output should not include 'Configuration:'
+    End
+  End
+
+  Describe 'do_status() — Mounts: display (ai.sandbox.mounts label decode, phase-07/004)'
+    setup() {
+      SANDBOX_NAME="test"
+      STATUS_JSON=false
+      STATUS_TEST_CHECK=false
+      AI_SANDBOX_SKIP_PLUGIN_CHECK=1
+    }
+    Before 'setup'
+
+    It 'renders a Mounts: section listing each declared entry (human output)'
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *"ai.sandbox.mounts"* ]]; then
+            echo "/host/src:/container/dst:rw|/host/ro-src:/container/ro-dst:ro"
+          elif [[ "$*" == *"State.Status"* ]]; then
+            echo "running"
+          fi
+          return 0
+        fi
+        return 0
+      }
+      When call do_status
+      The output should include 'Mounts:'
+      The output should include '/host/src -> /container/dst (rw)'
+      The output should include '/host/ro-src -> /container/ro-dst (ro)'
+    End
+
+    It 'omits the Mounts: section entirely when the label is absent or empty (human output)'
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *"State.Status"* ]]; then
+            echo "running"
+          fi
+          return 0
+        fi
+        return 0
+      }
+      When call do_status
+      The output should not include 'Mounts:'
+    End
+
+    It 'includes a "mounts" array of {src, dst, read_only} objects in --json output when the label is present'
+      STATUS_JSON=true
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *"ai.sandbox.mounts"* ]]; then
+            echo "/host/src:/container/dst:rw|/host/ro-src:/container/ro-dst:ro"
+          elif [[ "$*" == *"State.Status"* ]]; then
+            echo "running"
+          fi
+          return 0
+        fi
+        return 0
+      }
+      When call do_status
+      The output should include '"src": "/host/src"'
+      The output should include '"dst": "/container/dst"'
+      The output should include '"read_only": false'
+      The output should include '"src": "/host/ro-src"'
+      The output should include '"read_only": true'
+    End
+
+    It 'includes an empty "mounts" array in --json output when the label is absent'
+      STATUS_JSON=true
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *"State.Status"* ]]; then
+            echo "running"
+          fi
+          return 0
+        fi
+        return 0
+      }
+      When call do_status
+      The output should include '"mounts": []'
     End
   End
 

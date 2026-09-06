@@ -84,6 +84,21 @@ function _status_gather_config() {
 # nothing (and returns 0) when the container isn't running, host-access
 # wasn't active, or resolution succeeded -- all three collapse to "no warning
 # to show", not an error.
+# Read the ai.sandbox.mounts label (phase-07/004): the declared, composed
+# mount set from the active profiles' `mounts:` fields (see
+# docs/ai-sandbox-profiles-spec.md's "Container identity: the
+# ai.sandbox.mounts label" section) -- the same '|'-joined `src:dst:mode`
+# encoding AI_SANDBOX_MOUNTS carries. Works whether the container is running
+# or merely created (label lives on the container, not a live process), same
+# as _status_gather_config() above. Prints the raw label value (possibly
+# empty) on stdout; the caller decides whether an empty value means "no
+# section" or "no mounts declared".
+function _status_gather_mounts() {
+    local ctr_name
+    ctr_name="$(sandbox_container_name)"
+    docker inspect --format='{{index .Config.Labels "ai.sandbox.mounts"}}' "${ctr_name}" 2>/dev/null || true
+}
+
 function _status_gather_host_access() {
     local state="$1" ctr_name marker_dir
     [ "${state}" = "running" ] || return 0
@@ -137,7 +152,7 @@ function _render_config_section() {
 }
 
 function _render_status_human() {
-    local state="$1" images="$2" conflicts_claude="$3" conflicts_workers="$4" config_json="$5" host_access_marker="$6"
+    local state="$1" images="$2" conflicts_claude="$3" conflicts_workers="$4" config_json="$5" host_access_marker="$6" mounts_label="$7"
 
     echo "Container: ${state}"
     echo
@@ -196,10 +211,26 @@ function _render_status_human() {
     if [ -n "${config_json}" ]; then
         _render_config_section "${config_json}"
     fi
+
+    # Omit the Mounts section entirely (not an error, no placeholder) when the
+    # label is absent or empty -- covers "no container", "container predates
+    # the ai.sandbox.mounts label", and "no profile declared any mounts"
+    # alike, none of which need distinguishing here.
+    if [ -n "${mounts_label}" ]; then
+        echo
+        echo "Mounts:"
+        local _mounts_entries _mounts_entry _m_src _m_dst _m_mode
+        IFS='|' read -ra _mounts_entries <<< "${mounts_label}"
+        for _mounts_entry in "${_mounts_entries[@]}"; do
+            [ -z "${_mounts_entry}" ] && continue
+            IFS=':' read -r _m_src _m_dst _m_mode <<< "${_mounts_entry}"
+            echo "  ${_m_src} -> ${_m_dst} (${_m_mode})"
+        done
+    fi
 }
 
 function _render_status_json() {
-    local state="$1" images="$2" conflicts_claude="$3" conflicts_workers="$4" config_json="$5" host_access_marker="$6"
+    local state="$1" images="$2" conflicts_claude="$3" conflicts_workers="$4" config_json="$5" host_access_marker="$6" mounts_label="$7"
 
     local images_json='[]'
     if [ -n "${images}" ]; then
@@ -252,6 +283,24 @@ function _render_status_json() {
         host_access_arg='{"resolved":true}'
     fi
 
+    # mounts_json: array of {src, dst, read_only} objects parsed from the
+    # same '|'-joined `src:dst:mode` ai.sandbox.mounts label the human
+    # renderer above reads -- `[]` when the label is absent/empty (covers "no
+    # container", "predates the label", and "no mounts declared" alike).
+    local mounts_json='[]'
+    if [ -n "${mounts_label}" ]; then
+        local _mounts_entries _entry _src _dst _mode
+        IFS='|' read -ra _mounts_entries <<< "${mounts_label}"
+        mounts_json=$(for _entry in "${_mounts_entries[@]}"; do
+            [ -z "${_entry}" ] && continue
+            IFS=':' read -r _src _dst _mode <<< "${_entry}"
+            local _read_only=false
+            [ "${_mode}" = "ro" ] && _read_only=true
+            jq -n --arg src "${_src}" --arg dst "${_dst}" --argjson read_only "${_read_only}" \
+                '{src:$src, dst:$dst, read_only:$read_only}'
+        done | jq -s '.')
+    fi
+
     jq -n \
         --arg state "${state}" \
         --argjson images "${images_json}" \
@@ -259,17 +308,19 @@ function _render_status_json() {
         --argjson blockers "${blockers_json}" \
         --argjson config "${config_arg}" \
         --argjson host_access "${host_access_arg}" \
-        '{container:{state:$state}, images:$images, runnable:$runnable, blockers:$blockers, config:$config, host_access:$host_access}'
+        --argjson mounts "${mounts_json}" \
+        '{container:{state:$state}, images:$images, runnable:$runnable, blockers:$blockers, config:$config, host_access:$host_access, mounts:$mounts}'
 }
 
 # Main entry point for `ai-sandbox detail` (the CLI-facing command word; this
 # file/function name is unchanged from when the word was called `status`).
 function do_status() {
-    local state images config_json host_access_marker
+    local state images config_json host_access_marker mounts_label
     state="$(_status_container_state)"
     images="$(_status_gather_images)"
     config_json="$(_status_gather_config)"
     host_access_marker="$(_status_gather_host_access "${state}")"
+    mounts_label="$(_status_gather_mounts)"
 
     # Populate _PLUGIN_CONFLICTS_* unless explicitly skipped.
     if [ "${AI_SANDBOX_SKIP_PLUGIN_CHECK:-0}" = "1" ]; then
@@ -305,9 +356,9 @@ function do_status() {
     fi
 
     if [ "${STATUS_JSON}" = "true" ]; then
-        _render_status_json "${state}" "${images}" "${c_claude}" "${c_workers}" "${config_json}" "${host_access_marker}"
+        _render_status_json "${state}" "${images}" "${c_claude}" "${c_workers}" "${config_json}" "${host_access_marker}" "${mounts_label}"
     else
         echo "Sandbox: ${SANDBOX_NAME}"
-        _render_status_human "${state}" "${images}" "${c_claude}" "${c_workers}" "${config_json}" "${host_access_marker}"
+        _render_status_human "${state}" "${images}" "${c_claude}" "${c_workers}" "${config_json}" "${host_access_marker}" "${mounts_label}"
     fi
 }

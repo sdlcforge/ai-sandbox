@@ -1155,7 +1155,8 @@ function restore_saved_config() {
 # / NO_ISOLATE_CONFIG / EFFECTIVE_PROXY / AI_SANDBOX_CLEAN_SLATE /
 # AI_SANDBOX_MARKETPLACES / AI_SANDBOX_PLUGINS / AI_SANDBOX_ENABLE_ALL_PLUGINS /
 # AI_SANDBOX_ALLOW_EGRESS / STATIC_PLAYGROUND / AI_SANDBOX_ADD_HOST /
-# AI_SANDBOX_LAN_CIDR / AI_SANDBOX_HOST_LISTEN_PORTS from caller scope. The
+# AI_SANDBOX_MOUNTS / AI_SANDBOX_LAN_CIDR / AI_SANDBOX_HOST_LISTEN_PORTS from
+# caller scope. The
 # allow-egress-through-add-host group completes the derived-value comparison
 # to the full effective-config dimension set (design note
 # plan/notes/config-persistence-design.md Sec 2.3/2.6): an explicit
@@ -1175,7 +1176,14 @@ function restore_saved_config() {
 # phase-01/003's Requirement 1 for --add-host). STATIC_PLAYGROUND is compared
 # directly (no derived AI_SANDBOX_* value -- it has no profile-level or
 # CLI-merge step of its own, just the plain boolean global set by
-# src/options.sh / restored by restore_saved_config()).
+# src/options.sh / restored by restore_saved_config()). AI_SANDBOX_MOUNTS
+# (phase-07/004) is, unlike allow-egress/add-host, profile-only with no
+# CLI-only shape either -- it's the flattened `mounts:` composition from
+# src/index.sh (see docs/ai-sandbox-profiles-spec.md); it is compared here so
+# a profile edit that changes the declared mount set is detected as a config
+# change, but it carries no ai.sandbox.config entry and is never restored by
+# restore_saved_config(), since a bare `start` re-resolves the same profile
+# names and re-derives the same mount set on its own.
 #
 # AI_SANDBOX_LAN_CIDR / AI_SANDBOX_HOST_LISTEN_PORTS are different in kind
 # from every comparison above: they are not CLI inputs at all, but host-
@@ -1196,7 +1204,7 @@ function running_config_matches() {
     is_container_running || return 2
     local cur_image cur_hash cur_mode cur_no_isolate cur_proxy cur_clean ctr_name
     local cur_marketplaces cur_plugins cur_enable_all cur_allow_egress cur_static_playground
-    local cur_add_host cur_lan_cidr cur_host_ports sep fmt line
+    local cur_add_host cur_mounts cur_lan_cidr cur_host_ports sep fmt line
     ctr_name="$(sandbox_container_name)"
 
     # Single multi-field `docker inspect` call replaces what used to be 9
@@ -1211,11 +1219,11 @@ function running_config_matches() {
     # label values already use '|' as their own internal join delimiter (see
     # AI_SANDBOX_MARKETPLACES in src/index.sh).
     sep=$'\x1f'
-    fmt="{{.Config.Image}}${sep}{{index .Config.Labels \"ai.sandbox.profile-hash\"}}${sep}{{index .Config.Labels \"ai.sandbox.mode\"}}${sep}{{index .Config.Labels \"ai.sandbox.no-isolate-config\"}}${sep}{{index .Config.Labels \"ai.sandbox.docker-proxy\"}}${sep}{{index .Config.Labels \"ai.sandbox.clean-slate\"}}${sep}{{index .Config.Labels \"ai.sandbox.marketplaces\"}}${sep}{{index .Config.Labels \"ai.sandbox.plugins\"}}${sep}{{index .Config.Labels \"ai.sandbox.enable-all-plugins\"}}${sep}{{index .Config.Labels \"ai.sandbox.allow-egress\"}}${sep}{{index .Config.Labels \"ai.sandbox.static-playground\"}}${sep}{{index .Config.Labels \"ai.sandbox.add-host\"}}${sep}{{index .Config.Labels \"ai.sandbox.lan-cidr\"}}${sep}{{index .Config.Labels \"ai.sandbox.host-listen-ports\"}}"
+    fmt="{{.Config.Image}}${sep}{{index .Config.Labels \"ai.sandbox.profile-hash\"}}${sep}{{index .Config.Labels \"ai.sandbox.mode\"}}${sep}{{index .Config.Labels \"ai.sandbox.no-isolate-config\"}}${sep}{{index .Config.Labels \"ai.sandbox.docker-proxy\"}}${sep}{{index .Config.Labels \"ai.sandbox.clean-slate\"}}${sep}{{index .Config.Labels \"ai.sandbox.marketplaces\"}}${sep}{{index .Config.Labels \"ai.sandbox.plugins\"}}${sep}{{index .Config.Labels \"ai.sandbox.enable-all-plugins\"}}${sep}{{index .Config.Labels \"ai.sandbox.allow-egress\"}}${sep}{{index .Config.Labels \"ai.sandbox.static-playground\"}}${sep}{{index .Config.Labels \"ai.sandbox.add-host\"}}${sep}{{index .Config.Labels \"ai.sandbox.mounts\"}}${sep}{{index .Config.Labels \"ai.sandbox.lan-cidr\"}}${sep}{{index .Config.Labels \"ai.sandbox.host-listen-ports\"}}"
     line="$(docker inspect -f "${fmt}" "${ctr_name}" 2>/dev/null || true)"
     IFS="${sep}" read -r cur_image cur_hash cur_mode cur_no_isolate cur_proxy \
         cur_clean cur_marketplaces cur_plugins cur_enable_all cur_allow_egress \
-        cur_static_playground cur_add_host cur_lan_cidr cur_host_ports <<< "${line}"
+        cur_static_playground cur_add_host cur_mounts cur_lan_cidr cur_host_ports <<< "${line}"
 
     [ "${cur_image}" = "${AI_SANDBOX_IMAGE_TAG:-}" ] || return 1
     [ "${cur_hash}" = "${PROFILE_COMPOSITION_HASH:-}" ] || return 1
@@ -1229,6 +1237,14 @@ function running_config_matches() {
     [ "${cur_allow_egress:-}" = "${AI_SANDBOX_ALLOW_EGRESS:-}" ] || return 1
     [ "${cur_static_playground:-false}" = "${STATIC_PLAYGROUND:-false}" ] || return 1
     [ "${cur_add_host:-}" = "${AI_SANDBOX_ADD_HOST:-}" ] || return 1
+    # Declared mount set (phase-07/004): AI_SANDBOX_MOUNTS is derived from
+    # profile content, not a CLI-only input, but it's compared here the same
+    # way as marketplaces/plugins above -- editing a profile's `mounts:` list
+    # must be detected as a config change. `:-` on both sides means a
+    # container created before the ai.sandbox.mounts label existed (no label
+    # at all) compares equal to a current invocation with no declared mounts,
+    # rather than false-positiving a recreate prompt.
+    [ "${cur_mounts:-}" = "${AI_SANDBOX_MOUNTS:-}" ] || return 1
     # Host-detected-state drift comparisons (followup yS0R) -- see the
     # function header comment above for why an intended-recreate here is not
     # a bug.
