@@ -946,10 +946,12 @@ function home_differs_from_canonical_system_home() {
 
 # Restore PROFILES / MODE_OVERRIDE / NO_ISOLATE_CONFIG / CLEAN_SLATE /
 # CLI_MARKETPLACES / CLI_PLUGINS / CLI_ENABLE_ALL / CLI_ALLOW_EGRESS /
-# STATIC_PLAYGROUND / CLI_ADD_HOST -- the complete ten-dimension config-input
+# STATIC_PLAYGROUND / CLI_ADD_HOST / CLAUDE_CREDENTIALS -- the complete
+# eleven-dimension config-input
 # record (see plan/notes/config-persistence-design.md; allow_egress is the
 # eighth dimension, added alongside the original seven, static_playground is
-# the ninth, and add_host is the tenth) -- from the single ai.sandbox.config
+# the ninth, add_host is the tenth, and claude_credentials is the eleventh)
+# -- from the single ai.sandbox.config
 # label saved on the container at `create` time, when the current invocation
 # didn't pass any config-changing flags itself. Called for every CMD except
 # `create` (see should_restore_config()) -- broadened from the original
@@ -963,8 +965,13 @@ function home_differs_from_canonical_system_home() {
 # --profile/--mode/--no-isolate-config/--add-marketplace/--enable-plugin/
 # --enable-all/--clean/--allow-egress/--static-playground/--add-host was
 # explicitly passed this run) or no container exists yet, returns
-# immediately without touching any of the ten globals, so the explicit flags
-# on the current invocation always win.
+# immediately without touching any of the eleven globals, so the explicit
+# flags on the current invocation always win. CLAUDE_CREDENTIALS has no flag
+# of its own (its input is the AI_SANDBOX_CLAUDE_TOKEN_FILE environment
+# variable), so it is not part of CONFIG_FLAGS_PROVIDED; a run that supplies a
+# token still wins, because resolve_claude_credentials_dimension()
+# (src/claude-credentials.sh) gives a freshly-supplied token precedence over
+# whatever this function restored.
 #
 # No fallback of any kind: only the single ai.sandbox.config label is read.
 # When the label is absent or empty -- including on any container created
@@ -972,13 +979,13 @@ function home_differs_from_canonical_system_home() {
 # explicit product decision (design note Sec 2.5/2.6: no external users yet, a
 # single label-based config regime is preferred over supporting two), not a
 # gap to guard against.
-# shellcheck disable=SC2034 # PROFILES/MODE_OVERRIDE/NO_ISOLATE_CONFIG/CLEAN_SLATE/CLI_MARKETPLACES/CLI_PLUGINS/CLI_ENABLE_ALL/CLI_ALLOW_EGRESS/STATIC_PLAYGROUND/CLI_ADD_HOST are globals consumed downstream by src/index.sh (profile-resolution, EFFECTIVE_MODE, and CLI-merge phases), not local to this function
+# shellcheck disable=SC2034 # PROFILES/MODE_OVERRIDE/NO_ISOLATE_CONFIG/CLEAN_SLATE/CLI_MARKETPLACES/CLI_PLUGINS/CLI_ENABLE_ALL/CLI_ALLOW_EGRESS/STATIC_PLAYGROUND/CLI_ADD_HOST/CLAUDE_CREDENTIALS are globals consumed downstream by src/index.sh (profile-resolution, EFFECTIVE_MODE, CLI-merge, and credential-dimension phases), not local to this function
 function restore_saved_config() {
     if [ "${CONFIG_FLAGS_PROVIDED}" != "true" ] && is_container_running_or_stopped; then
         local ctr_name saved_config_b64 saved_config_json
         local saved_profiles saved_mode saved_no_isolate saved_clean
         local saved_marketplaces saved_plugins saved_enable_all saved_allow_egress
-        local saved_static_playground saved_add_host
+        local saved_static_playground saved_add_host saved_claude_credentials
         ctr_name="$(sandbox_container_name)"
         saved_config_b64="$(docker inspect -f \
             '{{index .Config.Labels "ai.sandbox.config"}}' \
@@ -1021,6 +1028,7 @@ function restore_saved_config() {
         saved_allow_egress="$(printf '%s' "${saved_config_json}" | jq -r '(.allow_egress // []) | join("|")' 2>/dev/null || true)"
         saved_static_playground="$(printf '%s' "${saved_config_json}" | jq -r 'if .static_playground == null then "" else (.static_playground | tostring) end' 2>/dev/null || true)"
         saved_add_host="$(printf '%s' "${saved_config_json}" | jq -r '(.add_host // []) | join("|")' 2>/dev/null || true)"
+        saved_claude_credentials="$(printf '%s' "${saved_config_json}" | jq -r 'if .claude_credentials == null then "" else (.claude_credentials | tostring) end' 2>/dev/null || true)"
 
         if [ -n "${saved_profiles}" ]; then
             # Re-validate that each restored profile name still resolves via
@@ -1146,6 +1154,17 @@ function restore_saved_config() {
                 CLI_ADD_HOST=("${_validated_add_host[@]}")
             fi
         fi
+        if [ -n "${saved_claude_credentials}" ]; then
+            # A plain boolean, restored the same way as clean_slate /
+            # static_playground above (no re-validation pass: there is no
+            # spec syntax to check, and every consumer tests it with
+            # `= "true"`, so any other value simply reads as false).
+            # resolve_claude_credentials_dimension()
+            # (src/claude-credentials.sh) is what turns this restored value
+            # into the effective dimension -- notably, it declines to honor
+            # a restored `true` whose per-instance artifact has since gone.
+            CLAUDE_CREDENTIALS="${saved_claude_credentials}"
+        fi
     fi
 }
 
@@ -1155,7 +1174,8 @@ function restore_saved_config() {
 # / NO_ISOLATE_CONFIG / EFFECTIVE_PROXY / AI_SANDBOX_CLEAN_SLATE /
 # AI_SANDBOX_MARKETPLACES / AI_SANDBOX_PLUGINS / AI_SANDBOX_ENABLE_ALL_PLUGINS /
 # AI_SANDBOX_ALLOW_EGRESS / STATIC_PLAYGROUND / AI_SANDBOX_ADD_HOST /
-# AI_SANDBOX_MOUNTS / AI_SANDBOX_LAN_CIDR / AI_SANDBOX_HOST_LISTEN_PORTS from
+# AI_SANDBOX_MOUNTS / AI_SANDBOX_LAN_CIDR / AI_SANDBOX_HOST_LISTEN_PORTS /
+# AI_SANDBOX_CLAUDE_CREDENTIALS from
 # caller scope. The
 # allow-egress-through-add-host group completes the derived-value comparison
 # to the full effective-config dimension set (design note
@@ -1200,11 +1220,27 @@ function restore_saved_config() {
 # instance recreate here is the intended outcome of host-state drift, not an
 # accidental one. Both values are empty when the corresponding capability is
 # inactive, so the comparison is then a no-op `"" = ""`.
+#
+# AI_SANDBOX_CLAUDE_CREDENTIALS (phase-08/003) is the boolean PRESENCE of a
+# mirror-mode Claude credential -- src/index.sh sets it from the same
+# condition that decides whether docker-compose.claude-credentials.yaml joins
+# COMPOSE_FILES, so the label and the container's actual mount set cannot
+# disagree. It is compared here because a container carrying that nested
+# single-file bind is genuinely not interchangeable with one that does not.
+# What is deliberately NOT compared is the token: rotating it rewrites the
+# per-instance artifact in place and Claude Code's credentials-file mtime poll
+# picks the new value up live, so a rotation must not prompt a recreate. Read
+# last (a 16th field appended after host-listen-ports rather than inserted
+# among the config-input labels) so every container created before this label
+# existed keeps its existing field alignment; `:-false` on both sides then
+# makes such a container compare equal to a current invocation with no
+# credential rather than false-positiving a recreate prompt.
 function running_config_matches() {
     is_container_running || return 2
     local cur_image cur_hash cur_mode cur_no_isolate cur_proxy cur_clean ctr_name
     local cur_marketplaces cur_plugins cur_enable_all cur_allow_egress cur_static_playground
-    local cur_add_host cur_mounts cur_lan_cidr cur_host_ports sep fmt line
+    local cur_add_host cur_mounts cur_lan_cidr cur_host_ports cur_claude_credentials
+    local sep fmt line
     ctr_name="$(sandbox_container_name)"
 
     # Single multi-field `docker inspect` call replaces what used to be 9
@@ -1219,11 +1255,12 @@ function running_config_matches() {
     # label values already use '|' as their own internal join delimiter (see
     # AI_SANDBOX_MARKETPLACES in src/index.sh).
     sep=$'\x1f'
-    fmt="{{.Config.Image}}${sep}{{index .Config.Labels \"ai.sandbox.profile-hash\"}}${sep}{{index .Config.Labels \"ai.sandbox.mode\"}}${sep}{{index .Config.Labels \"ai.sandbox.no-isolate-config\"}}${sep}{{index .Config.Labels \"ai.sandbox.docker-proxy\"}}${sep}{{index .Config.Labels \"ai.sandbox.clean-slate\"}}${sep}{{index .Config.Labels \"ai.sandbox.marketplaces\"}}${sep}{{index .Config.Labels \"ai.sandbox.plugins\"}}${sep}{{index .Config.Labels \"ai.sandbox.enable-all-plugins\"}}${sep}{{index .Config.Labels \"ai.sandbox.allow-egress\"}}${sep}{{index .Config.Labels \"ai.sandbox.static-playground\"}}${sep}{{index .Config.Labels \"ai.sandbox.add-host\"}}${sep}{{index .Config.Labels \"ai.sandbox.mounts\"}}${sep}{{index .Config.Labels \"ai.sandbox.lan-cidr\"}}${sep}{{index .Config.Labels \"ai.sandbox.host-listen-ports\"}}"
+    fmt="{{.Config.Image}}${sep}{{index .Config.Labels \"ai.sandbox.profile-hash\"}}${sep}{{index .Config.Labels \"ai.sandbox.mode\"}}${sep}{{index .Config.Labels \"ai.sandbox.no-isolate-config\"}}${sep}{{index .Config.Labels \"ai.sandbox.docker-proxy\"}}${sep}{{index .Config.Labels \"ai.sandbox.clean-slate\"}}${sep}{{index .Config.Labels \"ai.sandbox.marketplaces\"}}${sep}{{index .Config.Labels \"ai.sandbox.plugins\"}}${sep}{{index .Config.Labels \"ai.sandbox.enable-all-plugins\"}}${sep}{{index .Config.Labels \"ai.sandbox.allow-egress\"}}${sep}{{index .Config.Labels \"ai.sandbox.static-playground\"}}${sep}{{index .Config.Labels \"ai.sandbox.add-host\"}}${sep}{{index .Config.Labels \"ai.sandbox.mounts\"}}${sep}{{index .Config.Labels \"ai.sandbox.lan-cidr\"}}${sep}{{index .Config.Labels \"ai.sandbox.host-listen-ports\"}}${sep}{{index .Config.Labels \"ai.sandbox.claude-credentials\"}}"
     line="$(docker inspect -f "${fmt}" "${ctr_name}" 2>/dev/null || true)"
     IFS="${sep}" read -r cur_image cur_hash cur_mode cur_no_isolate cur_proxy \
         cur_clean cur_marketplaces cur_plugins cur_enable_all cur_allow_egress \
-        cur_static_playground cur_add_host cur_mounts cur_lan_cidr cur_host_ports <<< "${line}"
+        cur_static_playground cur_add_host cur_mounts cur_lan_cidr cur_host_ports \
+        cur_claude_credentials <<< "${line}"
 
     [ "${cur_image}" = "${AI_SANDBOX_IMAGE_TAG:-}" ] || return 1
     [ "${cur_hash}" = "${PROFILE_COMPOSITION_HASH:-}" ] || return 1
@@ -1250,6 +1287,9 @@ function running_config_matches() {
     # a bug.
     [ "${cur_lan_cidr:-}" = "${AI_SANDBOX_LAN_CIDR:-}" ] || return 1
     [ "${cur_host_ports:-}" = "${AI_SANDBOX_HOST_LISTEN_PORTS:-}" ] || return 1
+    # Mirror-mode Claude credential presence (phase-08/003) -- see the
+    # function header for why presence, and only presence, is compared.
+    [ "${cur_claude_credentials:-false}" = "${AI_SANDBOX_CLAUDE_CREDENTIALS:-false}" ] || return 1
     return 0
 }
 
