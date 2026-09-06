@@ -204,7 +204,7 @@ phases:
           done: false
           tier: sonnet-high
           git:
-            branch: null
+            branch: plan/flow-claude-ai-sandbox-07-005
             commit: []
             merge: null
         - number: 6
