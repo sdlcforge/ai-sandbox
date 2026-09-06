@@ -436,6 +436,76 @@ running) is not currently enforced — rely on user discipline. See
 [`docs/next-steps.md`](docs/next-steps.md) for the planned lockfile-based
 symmetric enforcement.
 
+## Claude Code credentials in sandbox mode
+
+Mirror mode (the default) shares your host's `~/.claude` directory with the
+container, but it does **not** share your host's live Claude Code login —
+authentication is deliberately kept separate. The mechanism is documented in
+full in [`docs/architecture.md`'s "Mirror-mode Claude credentials"
+section](docs/architecture.md#mirror-mode-claude-credentials); this section
+covers what a user needs to know.
+
+- **How to supply a credential.** Point `AI_SANDBOX_CLAUDE_TOKEN_FILE` at a
+  file whose single line is a `claude setup-token` value:
+
+  ```sh
+  AI_SANDBOX_CLAUDE_TOKEN_FILE=/path/to/token-file ai-sandbox start
+  ```
+
+  `ai-sandbox` never sources or extracts a credential on its own — there is
+  no host Keychain read outside `--clean`'s own, separate credential path
+  (below). The token itself never appears in `ai-sandbox`'s argv or
+  environment; only the file *path* does.
+- **No credential supplied.** Unchanged from every prior release: no error,
+  no warning, no new host state. This is the common case for virtually every
+  existing user.
+- **A credential supplied but unusable** (missing file, more than one
+  non-blank line, not shaped like a token): a hard, fail-closed error before
+  any container starts. `ai-sandbox` never falls back to a host Keychain
+  read and never starts a container that would only die at `/login`.
+- **Where it's stored.** A plaintext copy of the token is written to a
+  per-instance host cache directory
+  (`${XDG_CACHE_HOME:-~/.cache}/ai-sandbox/<instance>/`), mode `0600`, for
+  the life of the instance. `delete`/`clean` remove it.
+- **A different account than your host, by design.** The container
+  authenticates as whichever account the supplied token belongs to — never
+  as a copy of your host's own Claude Code login. This is deliberate, not
+  incidental: Claude Code silently logs out whichever side loses a
+  refresh-token race if host and container ever share one, so keeping them
+  on genuinely independent accounts is what makes this safe. In practice:
+  usage, history, and session state inside the container belong to a
+  different account than the one you use on the host.
+- **A brief host-side exposure during token refresh.** When Claude Code
+  refreshes the credential from inside the container, it briefly stages a
+  `0600` `.credentials.json.tmp.<8 hex>` file in your **real** host
+  `~/.claude` before removing it. The bind's mount point itself
+  (`~/.claude/.credentials.json`) is also a zero-length `0600` file
+  `ai-sandbox` creates there when one doesn't already exist — not a secret,
+  but new host state that in some teardown orderings can outlive the
+  instance that created it (see the architecture doc above for exactly
+  when).
+- **`--clean` has its own, separate credential path** (the pre-existing host
+  Keychain extraction) and ignores `AI_SANDBOX_CLAUDE_TOKEN_FILE` entirely;
+  supplying one alongside `--clean` prints a warning rather than silently
+  doing nothing.
+
+### Security caveat
+
+Two things can silently defeat the credential you supplied:
+
+- **`ANTHROPIC_API_KEY` outranks it.** `ai-sandbox` passes your host's
+  `ANTHROPIC_API_KEY` into every container. Claude Code's own precedence
+  ladder prefers it over the credential this mechanism places — outright
+  and silently in headless (`-p`) mode, with an approval prompt
+  interactively. If that variable is set on your host, the container is not
+  using the credential you think it is. `ai-sandbox` warns on stderr when
+  both are present, but the actual fix is to unset `ANTHROPIC_API_KEY` on
+  the host.
+- **The token is stored in plaintext at rest** (mode `0600`, but not
+  encrypted) in the per-instance cache directory above, for as long as the
+  instance exists. Treat that directory with the same care you'd give a
+  copy of the token itself.
+
 ## SSH agent forwarding
 
 The container reuses the host's `ssh-agent` so `git push`, `ssh`, and any
