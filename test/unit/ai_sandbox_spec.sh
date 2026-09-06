@@ -4045,6 +4045,201 @@ Describe 'ai-sandbox.sh'
     End
   End
 
+  Describe 'generate_volume_override() profile mounts: (AI_SANDBOX_MOUNTS, phase-07/003)' unit
+    # AI_SANDBOX_MOUNTS is set directly here rather than produced via
+    # bin/profile-installer.js, exactly as this block's sibling above sets
+    # AI_SANDBOX_MARKETPLACES directly -- task 003's task doc calls this out
+    # explicitly as the intended coupling: these tests exercise
+    # generate_volume_override()'s consumption of the already-resolved
+    # '|'-joined "<src>:<dst>:<mode>" transport
+    # (docs/ai-sandbox-profiles-spec.md, "Transport from the installer to
+    # bash"), independent of task 002's JSON parsing.
+    setup() {
+      export TMPDIR_MT="$(mktemp -d)"
+      export HOME="${TMPDIR_MT}"
+      export OUT="${TMPDIR_MT}/compose-override.yaml"
+      unset AI_SANDBOX_MARKETPLACES
+      unset AI_SANDBOX_CLEAN_SLATE
+      unset AI_SANDBOX_MOUNTS
+    }
+    cleanup() {
+      rm -rf "${TMPDIR_MT}"
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'adds a read-write bind mount for a declared mounts: entry (default/rw mode)'
+      export AI_SANDBOX_MOUNTS="/host/data:/opt/data:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/data:/opt/data'"
+      The status should be success
+    End
+
+    It 'adds a read-only bind mount for a declared mounts: entry with mode ro'
+      export AI_SANDBOX_MOUNTS="/host/data:/opt/data:ro"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/data:/opt/data:ro'"
+      The status should be success
+    End
+
+    It 'handles multiple pipe-separated declared mount entries'
+      export AI_SANDBOX_MOUNTS="/host/a:/opt/a:rw|/host/b:/opt/b:ro"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/a:/opt/a'"
+      The contents of file "${OUT}" should include "'/host/b:/opt/b:ro'"
+      The status should be success
+    End
+
+    It 'skips (with a warning) a declared mount whose destination resolves under HOME/playground'
+      mkdir -p "${HOME}/playground"
+      export AI_SANDBOX_MOUNTS="/host/data:${HOME}/playground/sub:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should not include "${HOME}/playground/sub"
+      # shellcheck disable=SC2016 # literal '${HOME}/playground' text in the
+      # warning message this assertion matches -- must not expand here.
+      The stderr should include '${HOME}/playground'
+      The status should be success
+    End
+
+    It 'emits a declared mount as a single-quoted YAML scalar, doubling an embedded single quote (task 001 quoting fix)'
+      export AI_SANDBOX_MOUNTS="/host/da'ta:/opt/dst:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "da''ta:/opt/dst"
+      The status should be success
+    End
+
+    It 'emits a declared mount destination containing a literal space and # without truncating it (task 001 latent-defect fix)'
+      # An unquoted ' #' would start a YAML comment mid-scalar and truncate
+      # the entry -- the exact pre-existing defect task 001 flagged and this
+      # task fixes by single-quoting every emitted volumes: entry.
+      export AI_SANDBOX_MOUNTS="/host/data:/opt/we ird # not-a-comment:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/data:/opt/we ird # not-a-comment'"
+      The status should be success
+    End
+  End
+
+  Describe 'generate_volume_override() cross-source dedup and precedence (phase-07/003)' unit
+    # Task 001's empirical finding (carried into this task's doc): a
+    # same-destination collision does not fail at container create through
+    # the Compose path -- Compose silently merges same-target `volumes:`
+    # entries before the container is created, last-wins. This block
+    # reproduces that pre-existing defect against the *unfixed* shape (a
+    # volume-maps entry colliding with a file:// marketplace auto-mount) and
+    # confirms generate_volume_override()'s destination-keyed precedence
+    # rule (volume-maps > profile mounts: > dot-dir auto-mount > file://
+    # marketplace auto-mount, docs/ai-sandbox-profiles-spec.md "Precedence")
+    # now resolves it deterministically, with a warning rather than a silent
+    # drop, whenever the losing entry differs from the winner.
+    setup() {
+      export TMPDIR_XD="$(mktemp -d)"
+      export HOME="${TMPDIR_XD}"
+      export OUT="${TMPDIR_XD}/compose-override.yaml"
+      mkdir -p "${HOME}/.config/ai-sandbox"
+      unset AI_SANDBOX_MARKETPLACES
+      unset AI_SANDBOX_CLEAN_SLATE
+      unset AI_SANDBOX_MOUNTS
+      unset EFFECTIVE_MODE
+      unset NO_ISOLATE_CONFIG
+    }
+    cleanup() {
+      rm -rf "${TMPDIR_XD}"
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'volume-maps beats a colliding file:// marketplace auto-mount at the same destination (regression: pre-existing silent read-write-to-read-only downgrade, phase-07/001 empirical finding)'
+      printf '%s\n' '/host/rw-data:/opt/shared' > "${HOME}/.config/ai-sandbox/volume-maps"
+      export AI_SANDBOX_MARKETPLACES="file:///opt/shared"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/rw-data:/opt/shared'"
+      The contents of file "${OUT}" should not include "/opt/shared:/opt/shared:ro"
+      The stderr should include 'already claimed'
+      The stderr should include 'volume-maps'
+      The status should be success
+    End
+
+    It 'a declared mounts: entry outranks a colliding ~/.<plugin> dot-dir auto-mount (explicit beats inferred)'
+      mkdir -p "${HOME}/.myplugin" "${HOME}/.claude/plugins"
+      printf '{"plugins":{"myplugin@test":{}}}' > "${HOME}/.claude/plugins/installed_plugins.json"
+      export AI_SANDBOX_MOUNTS="/host/declared:${HOME}/.myplugin:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/declared:${HOME}/.myplugin'"
+      The contents of file "${OUT}" should not include "'${HOME}/.myplugin:${HOME}/.myplugin'"
+      The stderr should include 'already claimed'
+      The status should be success
+    End
+
+    It 'a ~/.<plugin> dot-dir auto-mount outranks a colliding file:// marketplace auto-mount (never silently downgrades write access)'
+      mkdir -p "${HOME}/.myplugin" "${HOME}/.claude/plugins"
+      printf '{"plugins":{"myplugin@test":{}}}' > "${HOME}/.claude/plugins/installed_plugins.json"
+      export AI_SANDBOX_MARKETPLACES="file://${HOME}/.myplugin"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'${HOME}/.myplugin:${HOME}/.myplugin'"
+      The contents of file "${OUT}" should not include "${HOME}/.myplugin:${HOME}/.myplugin:ro"
+      The stderr should include 'already claimed'
+      The status should be success
+    End
+
+    It 'silently drops an identical duplicate across two sources (same source path and mode) -- no warning'
+      printf '%s\n' '/host/data:/opt/data' > "${HOME}/.config/ai-sandbox/volume-maps"
+      export AI_SANDBOX_MOUNTS="/host/data:/opt/data:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/data:/opt/data'"
+      The stderr should eq ''
+      The status should be success
+    End
+
+    It 'nested destinations are not a collision -- both a parent and a child mount survive'
+      printf '%s\n' '/host/parent:/opt/parent' > "${HOME}/.config/ai-sandbox/volume-maps"
+      export AI_SANDBOX_MOUNTS="/host/child:/opt/parent/child:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/parent:/opt/parent'"
+      The contents of file "${OUT}" should include "'/host/child:/opt/parent/child'"
+      The stderr should eq ''
+      The status should be success
+    End
+
+    It 'dedup keys on the normalized destination -- a trailing-slash duplicate still collides and yields the higher-precedence winner'
+      printf '%s\n' '/host/data:/opt/data/' > "${HOME}/.config/ai-sandbox/volume-maps"
+      export AI_SANDBOX_MOUNTS="/host/other:/opt/data:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/data:/opt/data/'"
+      The contents of file "${OUT}" should not include "/host/other:/opt/data"
+      The stderr should include 'already claimed'
+      The status should be success
+    End
+
+    It 'warns naming both sources when dropping a differing duplicate at the same destination'
+      printf '%s\n' '/host/data-A:/opt/data' > "${HOME}/.config/ai-sandbox/volume-maps"
+      export AI_SANDBOX_MOUNTS="/host/data-B:/opt/data:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/data-A:/opt/data'"
+      The stderr should include '/host/data-A'
+      The stderr should include '/host/data-B'
+    End
+
+    It 'warns (does not skip) a surviving mount under HOME/.config when the config overlay is active (mirror mode, default)'
+      export AI_SANDBOX_MOUNTS="/host/data:${HOME}/.config/foo:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/data:${HOME}/.config/foo'"
+      # shellcheck disable=SC2016 # literal '${HOME}/.config' text in the
+      # warning message this assertion matches -- must not expand here.
+      The stderr should include '${HOME}/.config'
+      The stderr should include '--no-isolate-config'
+      The status should be success
+    End
+
+    It 'does not warn about the HOME/.config overlay shadow when --no-isolate-config is active'
+      export NO_ISOLATE_CONFIG=true
+      export AI_SANDBOX_MOUNTS="/host/data:${HOME}/.config/foo:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/data:${HOME}/.config/foo'"
+      The stderr should eq ''
+      The status should be success
+    End
+  End
+
   Describe 'is_build_stale()'
     setup() {
       export PROJECT_ROOT="$(mktemp -d)"
