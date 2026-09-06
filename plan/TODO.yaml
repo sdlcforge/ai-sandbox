@@ -271,7 +271,7 @@ phases:
             branch: plan/flow-claude-ai-sandbox-08-003
             commit:
                 - 04551cc
-            merge: null
+            merge: 9c4a1f63e8c2cae2be3209a6dbdfbc1a0e1ae9cf
         - number: 4
           slug: mirror-mode-auth-integration-coverage
           title: Mirror-Mode Auth Integration Coverage
