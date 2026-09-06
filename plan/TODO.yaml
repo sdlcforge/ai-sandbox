@@ -225,11 +225,13 @@ phases:
           slug: harden-reserved-destination-check
           title: Harden The Reserved-Destination Check Against Filesystem Aliases
           path: phase-07-profile-declared-mounts/007-harden-reserved-destination-check.md
-          done: false
+          done: true
           tier: opus-high
+          digest: 'EMPIRICALLY CONFIRMED EXPLOITABLE, and stronger than the review''s medium confidence: reproduced end-to-end through the real docker compose path against a live container. /var/run is a symlink to /run in the real ai-sandbox image; a declared mount at /var/run/ai-sandbox/x is created by runc at the reserved /run/ai-sandbox/x, stacking on top of and shadowing the SSH-agent socket and the phase-6 exec-pid tmpfs, and docker compose does not dedupe the two entries (target strings differ literally) so the bypass survives the real emission path. Hardened bin/profile-installer.js with a CONTAINER_DIR_SYMLINKS table (/var/run->/run, /var/lock->/run/lock) built from an exhaustive audit of the image''s actual directory symlinks (confirmed /var/run is the only one aliasing a reserved path), driving reservedMountDestination(dst) which tests both the literal and symlink-resolved destination against RESERVED_MOUNT_PREFIXES generically (not hardcoded to /run). Added 3 new fixtures/tests, 2 of which fail pre-hardening and pass post-hardening (verified via A/B), 1 negative control confirming /var/run/myapp is still accepted. Also completed the batched docs/architecture.md currency fix (four-source precedence, ai.sandbox.mounts label) and a task-caused-drift update to the spec''s reserved-destinations contract. make build/lint/test.unit all clean (612/0).'
           git:
-            branch: null
-            commit: []
+            branch: plan/flow-claude-ai-sandbox-07-007
+            commit:
+                - 584c2fe
             merge: null
     - number: 8
       slug: mirror-mode-credentials
@@ -264,12 +266,14 @@ phases:
           slug: credential-lifecycle-and-teardown
           title: Credential Lifecycle And Teardown
           path: phase-08-mirror-mode-credentials/003-credential-lifecycle-and-teardown.md
-          done: false
+          done: true
           tier: sonnet-high
+          digest: 'Resolved both design concerns task 002 flagged. Cross-instance teardown race: solved via a running-instance check (docker ps filtered on ai.sandbox.managed + ai.sandbox.claude-credentials labels, self-excluded) rather than refcounting - Docker''s own running set is the refcount, crash-free with no new host state to leak. Second safety gate: implemented as four gates before removing the credential mount point - marker exists and names an absolute path read FROM the marker (never re-derived from $HOME), still a regular file (not symlink/directory), still zero-length, and no other credentialed instance running. New claude_credentials container-identity dimension (11th config-record field, ai.sandbox.claude-credentials label) so a flagless restart after intake doesn''t trigger a recreate prompt. Verified live end-to-end including a real two-concurrent-instance scenario: instance B started second found the mount point present and wrote no marker; deleting marker-holder A while B ran left the shared mount point intact and only removed A''s own state; deleting B afterward cleanly removed only B''s. make test.unit 653/0 (up from 609/0 baseline - the earlier-tracked 7 failures are already gone on this branch). Clean-slate and mirror-without-credential paths byte-identical to baseline. make lint/build clean.'
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/flow-claude-ai-sandbox-08-003
+            commit:
+                - 04551cc
+            merge: 9c4a1f63e8c2cae2be3209a6dbdfbc1a0e1ae9cf
         - number: 4
           slug: mirror-mode-auth-integration-coverage
           title: Mirror-Mode Auth Integration Coverage
