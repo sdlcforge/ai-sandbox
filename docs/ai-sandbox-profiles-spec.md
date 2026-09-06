@@ -381,7 +381,7 @@ Multiple profiles are composed when `ai-sandbox start --profile a --profile b` i
 
 Composing `mirror` (which sets `mode: mirror`) with `static` (which sets `mode: static`) is an error:
 
-```
+```text
 profile-installer: scalar conflict on field "mode":
   profile "mirror" sets mode=mirror
   profile "static" sets mode=static
@@ -411,7 +411,7 @@ A profile is **local** when any `src` path in its `skills`, `hooks`, or `agents`
 
 Profiles installed from `~/.claude/skills/` or `./.claude/skills/` and similar are common examples. `profile-installer` auto-detects this condition when loading a profile and sets `local: true` on the in-memory profile object, emitting a warning:
 
-```
+```text
 warning: profile "my-project" references paths outside its directory and outside
 $XDG_CONFIG_HOME/ai-sandbox/. Setting local=true. This profile may not be usable
 on other machines.
@@ -697,7 +697,7 @@ If any discovered path is outside `$XDG_CONFIG_HOME/ai-sandbox/`, `profiles crea
 
 On success, `profiles create` writes the profile YAML to `--output` and prints the generated file path to stdout:
 
-```
+```text
 Created profile: ./profiles/my-project.yaml
 ```
 
