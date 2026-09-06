@@ -325,7 +325,8 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/flow-claude-ai-sandbox-09-004
-            commit: []
+            commit:
+                - ff85a92
             merge: null
     - number: 10
       slug: doc-updates
