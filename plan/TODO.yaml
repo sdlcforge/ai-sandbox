@@ -201,11 +201,13 @@ phases:
           slug: integration-coverage-declared-mounts
           title: Integration Coverage For Declared Mounts
           path: phase-07-profile-declared-mounts/005-integration-coverage-declared-mounts.md
-          done: false
+          done: true
           tier: sonnet-high
+          digest: 'Added test/integration/declared_mounts_spec.sh, proving the phase-07 mounts: mechanism end-to-end against a real container: presence at destination, a genuine read-write bind (container write visible on host), and kernel-enforced read-only rejection - all 6 examples pass cleanly both standalone and inside a full make test.integration run. The full suite itself does not exit 0, but every one of its 15 failures sits in pre-existing, previously-untouched spec files with an airtight scope argument (this diff adds one file and edits nothing else) plus independent followups.yaml corroboration (AQag and the qecho-pollution entry) that the suite was already broken as a whole before this task. make lint clean.'
           git:
-            branch: null
-            commit: []
+            branch: plan/flow-claude-ai-sandbox-07-005
+            commit:
+                - bc254a7
             merge: null
         - number: 6
           slug: document-declared-mounts
@@ -309,22 +311,26 @@ phases:
           slug: overlay-ownership-integration-coverage
           title: Overlay Ownership Integration Coverage
           path: phase-09-config-overlay-ownership/003-overlay-ownership-integration-coverage.md
-          done: false
+          done: true
           tier: sonnet-high
+          digest: Added test/integration/config_overlay_ownership_spec.sh (16 examples), a dedicated-instance integration spec asserting phase 9's behavioral goal (0600/0700/symlinked host ~/.config fixtures read correctly as the mirrored host user) paired with metacopy=on/zero-copy-up mechanism guards, read-through/write-isolation preservation checks, and task 002's reown verb coverage. Confirmed non-vacuous by reverting task 001's fix, rebuilding, and observing the spec fail before restoring and re-confirming a clean pass. No production code touched; container_spec.sh untouched. make test.integration shows only the same pre-existing environmental failures already documented (one fewer than the prior 16-failure baseline). make lint clean.
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/flow-claude-ai-sandbox-09-003
+            commit:
+                - 594d83e
+            merge: caf4735bc132b4c91fc5bc8056f147ea687e56df
         - number: 4
           slug: document-config-overlay-ownership
           title: Document Config Overlay Ownership
           path: phase-09-config-overlay-ownership/004-document-config-overlay-ownership.md
-          done: false
+          done: true
           tier: sonnet-high
+          digest: Documented phase 9's shipped config-overlay-ownership mechanism (metacopy=on mount ladder, boot-time chown -Rh pass, retry-without-metacopy fallback, non-fatal chown-exit handling, the reown verb and its metacopy=on gate) in both README.md and docs/architecture.md. Added the four known-limitations caveats including the new stale-cached-overlay-size quirk handed off from tasks 002/003, documented as a variant of the existing atomic-rename-replace caveat, plus the --static-playground unfixed-defect statement (followup XZgW). No divergence found between shipped code and the plan's phase summary. make lint clean.
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/flow-claude-ai-sandbox-09-004
+            commit:
+                - ff85a92
+            merge: e0eab76b3731fe4335ec244dcd32ac312dd759e1
     - number: 10
       slug: doc-updates
       title: Documentation Updates

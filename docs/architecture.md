@@ -615,10 +615,48 @@ configuration. The mechanism is overlayfs, not a copy-on-start snapshot:
   `work/`, since overlayfs requires them on the same filesystem).
 - `docker/rootfs/etc/cont-init.d/02-overlay-config` (s6 cont-init stage)
   calls `mount -t overlay` to stack the tmpfs over the read-only lower at
-  `${HOST_HOME}/.config`.
+  `${HOST_HOME}/.config`, with a per-mount `metacopy=on` option — the
+  kernel's `metacopy`/`redirect_dir` module parameters both default off, so
+  this can't be relied on globally and must be set on the mount itself.
 - The service is granted `CAP_SYS_ADMIN` and `apparmor=unconfined` so the
   cont-init mount actually succeeds. Default Docker seccomp allows `mount()`
   once `CAP_SYS_ADMIN` is present, so we don't need `seccomp=unconfined`.
+- Immediately after a successful `metacopy=on` mount, the stage runs
+  `chown -Rh "${HOST_USER}:${HOST_USER}"` through the mount point, giving
+  every path the host user's uid/gid (`-h` so tree symlinks aren't
+  dereferenced). Because `metacopy=on` makes the copy-up metadata-only,
+  this costs ~1.6–1.9 s over a typical 162 MB / 6,248-file `~/.config` and
+  leaves the tmpfs upper at zero allocated blocks — cheap enough to run
+  unconditionally, with no gating, size heuristic, or opt-out.
+- If the `metacopy=on` mount is rejected (older kernel, or overlayfs
+  support that doesn't include it), the stage retries the identical mount
+  without `metacopy=on` and **skips the ownership pass** on that arm
+  rather than running it anyway. A `chown` through a non-`metacopy`
+  overlay would copy all of `~/.config`'s file data (164 MB, measured)
+  into the tmpfs upper and convert the overlay from read-through into a
+  frozen boot-time snapshot — worse than leaving ownership unfixed, which
+  is why the fallback is asymmetric on purpose. Both mount attempts
+  failing keeps the pre-existing warn-and-continue path (two warning
+  lines, `exit 0`).
+- The `chown`'s exit status is consumed, never propagated: `chown -Rh`
+  exits non-zero when *any* path under a live host tree fails, and
+  `S6_BEHAVIOUR_IF_STAGE2_FAILS=2` halts the entire container boot on a
+  non-zero `cont-init.d` exit, so a partial `chown` failure is logged as a
+  warning and the stage still exits 0.
+- Reads pass through to the host for files the container hasn't touched,
+  so host edits during a session are still visible for untouched files.
+
+**Why root-owned files appeared at all.** Docker Desktop's virtiofs
+presents a host-owned file as owned by the uid/gid of *the process making
+the request*, not a fixed numeric mapping. Overlayfs, though, resolves its
+lower layer under the credentials of whichever process *mounted* the
+overlay (`ovl_override_creds()`) — root, for this mount — so every reader
+saw the mount owner's identity rather than their own until the `chown`
+pass above fixed the visible ownership up. `~/.claude` and the default
+(non-`--static-playground`) `~/playground` bind are plain virtiofs binds
+with no such indirection, so they need no equivalent fix — see the
+reader-facing statement of that non-issue in
+[Config isolation](../README.md#config-isolation).
 
 Passing `--no-isolate-config` swaps in `docker-compose.shared-config.yaml`,
 which restores the original read-write passthrough. The two overlay files
@@ -637,6 +675,32 @@ acceptable because the outbound-network firewall is the primary boundary,
 not the capability set — a compromised agent can already run arbitrary code
 inside the container. If that reasoning doesn't hold for a specific
 workload, `--no-isolate-config` drops both the cap and the AppArmor opt-out.
+
+**Known limitations**, none of them regressions introduced by this
+ownership fix:
+
+- A host file **created after the boot-time pass** stats as `uid=0` and is
+  unreadable at `0600` until the pass runs again — recreate the container,
+  or use
+  [`sandbox-volumes reown`](#sandbox-volumes-inspecting-and-syncing-overlay-state)
+  to re-run it on demand.
+- A host-side **atomic rename-replace** write (write-temp-then-`rename`)
+  makes the file vanish inside the container (`No such file or directory`)
+  instead of reading through. This reproduces with no `chown` and no
+  `metacopy=on` at all on today's shipping configuration, so it predates
+  this fix — it's a consequence of overlayfs's "the lower layer must not
+  change underneath the mount" contract, not something introduced here.
+- The same contract also produces a subtler variant: once a file's
+  metadata has been copied up by the boot pass, a later host-side
+  **in-place edit** to that file is still read through correctly by
+  `cat`/normal reads, but the overlay's cached stat *size* for that inode
+  can stay frozen at the copy-up-time value. `sandbox-volumes
+  status`/`diff -qr` (below) rely on that cached view for their own
+  comparison, so this can surface as spurious drift for a file whose
+  content hasn't actually changed from the host's perspective — a false
+  positive, distinct from genuine container-side-write drift.
+- An inode a root process resolved moments earlier can read back as
+  `uid=0` for the duration of the guest virtiofs attribute-cache window.
 
 #### `sandbox-volumes`: inspecting and syncing overlay state
 
@@ -672,6 +736,23 @@ snapshot at container start, "file missing on side X" is ambiguous
 which matches what users actually want (restore from host, or promote from
 container) without the correctness pitfalls of three-way merging.
 
+**`reown [<path>]`** (`cmd_reown()`) re-runs `02-overlay-config`'s
+boot-time `chown -Rh` pass on demand, for a host file created under a
+registered volume after the container already started. It shares
+`resolve_path()` with `status`/`diff`/`sync` for the `<path>` case and,
+with none, walks every registered volume, skipping — rather than
+failing — any that doesn't qualify. A `_overlay_is_metacopy()` helper (a
+`findmnt`-based check for `overlay` fstype plus a `metacopy=on` token, not
+a hardcoded volume name) gates every `chown`: a chown through a
+non-`metacopy` overlay would copy file data into the upper and freeze
+read-through exactly as it would at boot, so `reown` refuses rather than
+performing it. The owner (`HOST_USER`, falling back to `id -un`) is
+computed before escalating with `sudo`, since evaluating it on the `sudo`
+side would resolve to `root` and silently reown the tree to root. Like the
+boot pass, a partial `chown` failure against a live host tree is reported
+as a warning and the command still exits 0; only a genuinely bad `<path>`
+or an explicitly named non-qualifying volume is a hard failure.
+
 ### `~/playground` is copy-on-write when `--static-playground` is set
 
 The opt-in `--static-playground` flag (default **off** — unlike `~/.config`
@@ -690,6 +771,19 @@ never reaches the host.
   calls `mount -t overlay` to stack that volume over the read-only lower at
   `${HOST_HOME}/playground`, mirroring `02-overlay-config`'s shape and its
   warn-and-continue-on-failure behavior.
+
+**Same ownership defect, deliberately unfixed here.**
+`06-overlay-playground` mirrors `02-overlay-config`'s overlay shape but not
+its `metacopy=on` + `chown -Rh` ownership pass — the same host-ownership
+defect fixed above for `~/.config` remains present for `~/playground`,
+tracked as `ai-sandbox` followup `XZgW`. The reason is cost, not oversight:
+the equivalent pass over a typical `~/playground` tree measured ~11 min
+cold / ~3.5 min warm over a 25 GB / 2.1M-file tree, with 1.3 GB of overlay
+metadata and tens of thousands of `EIO`/`ESTALE` failures against a live
+tree — three orders of magnitude past `~/.config`'s ~1.6–1.9 s, and
+disqualifying for an unconditional pass under
+`S6_BEHAVIOUR_IF_STAGE2_FAILS=2`. `sandbox-volumes reown`'s `metacopy=on`
+gate (above) refuses against this overlay for the same reason.
 
 **Base-mount override and its safe failure mode.** Compose replaces
 same-target volume entries — the last `-f` file in the assembled list wins —
