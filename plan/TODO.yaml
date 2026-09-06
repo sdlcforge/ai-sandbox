@@ -203,6 +203,7 @@ phases:
           path: phase-07-profile-declared-mounts/005-integration-coverage-declared-mounts.md
           done: false
           tier: sonnet-high
+          digest: 'Added test/integration/declared_mounts_spec.sh, proving the phase-07 mounts: mechanism end-to-end against a real container: presence at destination, a genuine read-write bind (container write visible on host), and kernel-enforced read-only rejection - all 6 examples pass cleanly both standalone and inside a full make test.integration run. The full suite itself does not exit 0, but every one of its 15 failures sits in pre-existing, previously-untouched spec files with an airtight scope argument (this diff adds one file and edits nothing else) plus independent followups.yaml corroboration (AQag and the qecho-pollution entry) that the suite was already broken as a whole before this task. make lint clean.'
           git:
             branch: plan/flow-claude-ai-sandbox-07-005
             commit:
