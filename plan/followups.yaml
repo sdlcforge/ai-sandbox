@@ -928,3 +928,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Related, minor: src/volume-override.sh''s _vo_normalize_dst() does not resolve symlinks for its cross-source dedup key, so /var/run/myapp and /run/myapp from two different mount sources would both be emitted and silently stack rather than being deduped with a warning. Residual risk is now confined to user-declared (not reserved) mounts given the profile-installer.js fix, so lower severity.'
+    - title: Defense-in-depth decision (manager sign-off r
+      id: NaWj
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:profile-declared-mounts
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Defense-in-depth decision (manager sign-off recorded here): the task evaluated the reviewing lens''s secondary recommendation (a second reserved-destination check in generate_volume_override()) and declined it on ''validate at boundaries, trust within'' grounds - profile-installer.js is the trust boundary where profile YAML enters, and duplicating the alias table in bash would be a drift hazard rather than real redundancy. Manager agrees with this reasoning; no further action needed on this item.'
