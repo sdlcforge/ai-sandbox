@@ -808,3 +808,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: Task 001/002's documented sandbox-volumes status/diff stale-size quirk is not naturally exercised by this new spec (deliberately never calls status/diff, since that coverage lives in container_spec.sh which this task must not disturb) - no regression-avoiding test added here since it would require touching container_spec.sh's sandbox-volumes Describe, out of this task's one-file scope. Left for task 004 to document.
+    - title: 'The virtiofs/overlayfs guest attribute-cache '
+      id: j8xZ
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:config-overlay-ownership
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: The virtiofs/overlayfs guest attribute-cache non-determinism task 002 flagged surfaced again during the deliberately-vacuous verification check (one assertion passed unexpectedly on the unfixed image's first run, then failed cleanly on a second run) - a pre-existing platform quirk, not a defect in this task's coverage, noted for visibility only.
