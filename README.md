@@ -177,7 +177,7 @@ a mount a shareable profile can't or shouldn't express — a one-off path
 that's only meaningful on your machine, or a local override that redirects
 what a shared profile declares. Format:
 
-```
+```text
 # One mount per line. Lines starting with '#' and blank lines are ignored.
 # Absolute path -> identity mount (same path on host and container).
 $HOME/.local/share/weird-plugin

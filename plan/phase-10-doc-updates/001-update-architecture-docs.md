@@ -106,3 +106,129 @@ data-model, frontend, or cloud-topology changes, so the default backend architec
   rationale belongs in the architecture doc, not only in the plan.
 - `plugins/flow/task-procedures/update-architecture-docs/SKILL.md` — the procedure this task
   follows.
+
+## Status
+
+**succeeded** — 2026-09-05.
+
+This is the final, holistic reconciliation pass across phases 5–9, run after each phase's own
+incremental doc-update task (5/005, 6/006 — folded into implementation tasks 003/004/006 rather
+than a dedicated doc task, 7/006 + 7/007, 8/005, 9/004) had already landed. Read, in full, before
+touching anything: `plan/overview.md`; all five phase summaries under `plan/phases/`; every task
+document under `plan/phase-05-exec-argv-passthrough/` through `plan/phase-09-config-overlay-ownership/`
+(all `## Status` sections, not just `## Requirements`); and the three referenced notes
+(`overlay-ownership-fix-verification.md`, `claude-code-credential-resolution.md`,
+`credential-source-decision.md`).
+
+**Finding: the incremental per-phase doc work was already excellent and essentially complete.**
+Each phase's own doc-update task (or, for phase 6, its implementation tasks 003/004/006 directly)
+had already updated `docs/architecture.md`, `docs/ai-sandbox-profiles-spec.md`, and `README.md`
+accurately against its own phase's shipped code — verified independently in this pass by reading
+the current source directly (not trusting the prior tasks' own claims):
+
+- `src/options.sh`'s `parse_options()` boundary (`FORWARDING_VERBS`, `is_argv_passthrough_command()`,
+  the Phase 1 bounded prescan) matches `docs/architecture.md`'s "Command flow" item 1 exactly.
+- `docker/rootfs/etc/cont-init.d/02-overlay-config` (the `metacopy=on` mount, the `findmnt`
+  verification, the `chown -Rh` pass, the retry-without-`metacopy` fallback, the non-fatal `chown`
+  exit handling) matches both `docs/architecture.md`'s and `README.md`'s config-isolation
+  descriptions.
+- `src/utils.sh`'s exec-signal transport (`forward_exec_signal()`'s exit codes 0/3/4/5/6, the
+  `<pid> <start-time>` invocation-binding record, the uid check, `AI_SANDBOX_EXEC_SHIM_LABEL_VALUE`
+  now `"2"`) matches `docs/architecture.md`'s "In-container exec signal shim" and "Host-side exec
+  signal forwarding" sections, including the hardening phase 6 task 006 added.
+- `bin/profile-installer.js`'s `mounts:` validation, `CONTAINER_DIR_SYMLINKS`/
+  `resolveContainerAliases()`/`reservedMountDestination()` (the symlink-alias hardening from phase 7
+  task 007), and the four-source precedence in `src/volume-override.sh` all match
+  `docs/ai-sandbox-profiles-spec.md`'s "Declared mounts and mount-source precedence" section and
+  `docs/architecture.md`'s "Plugin mount generation" section verbatim.
+- `src/index.sh`'s eleven-field `ai.sandbox.config` JSON assembly (`jq -n ... '{version: 1,
+  profiles: ..., claude_credentials: $claude_credentials}'`) and `src/utils.sh`'s
+  `running_config_matches()` fifteen-label enumeration (5 base + 10 additional, ending in
+  `ai.sandbox.claude-credentials`) match `docs/architecture.md`'s "Config persistence and restore"
+  section exactly, including the phase 8 and phase 7 additions.
+- `docs/ai-sandbox-profiles-spec.md` documents `mounts:` completely: the annotated schema example,
+  the `#mounts-list-of-objects` field reference, both composition-rule tables, the transport
+  encoding, the container-identity label, and every installer output format that carries it
+  (shell block, JSON blob, exit codes).
+
+**Every section named in this task's own "Files to review and update" table was read and confirmed
+already accurate** — no edit was needed to any of them: `## Command flow`, `### ~/.config is
+copy-on-write by default`, `### ~/playground is copy-on-write when --static-playground is set`
+(states the unfixed defect and cites followup `XZgW`), `### Config persistence and restore`,
+`### Plugin mount generation`, `### Profile system`, and the exec-signal-shim/rootfs sections
+(`### In-container exec signal shim` / `### Host-side exec signal forwarding`). `README.md`'s CLI
+reference, "Declaring additional mounts" section, and config-isolation section were also read and
+confirmed consistent with the reconciled architecture doc — no contradiction found.
+
+**One deliberate non-edit, recorded rather than silently skipped:** `docs/architecture.md`'s
+"Profile system" section's "Composition model" paragraph lists example list-fields
+(`packages`, `plugins`, `capabilities`, `skills`, `hooks`, `agents`, `network.allow`) without
+naming `mounts`, even though `mounts` is also a composed list field (with destination-keyed dedup
+rather than plain union). Left as-is: the paragraph is illustrative prose in an "architectural
+decisions" summary that explicitly forward-references the profiles spec for the full field list,
+not a claimed-exhaustive enumeration, and `mounts`'s composition semantics are already fully
+covered in this same document's "Plugin mount generation" section (added by phase 7 task 007) and
+in the profiles spec's "Merge rules by field type" table. Adding it here would be a cosmetic
+completeness edit outside what any phase's shipped code actually made inaccurate.
+
+**One in-scope fix made, required by this task's own Validation section.** Four fenced code
+blocks — `README.md`'s `volume-maps` format example, and three plain-message examples in
+`docs/ai-sandbox-profiles-spec.md` (the scalar-conflict error, the `local: true` warning, and the
+`profiles create` success output) — had no language tag on their opening fence, violating this
+task's own explicit Validation criterion ("language tags on code blocks", per
+[`markdown/markdown-style-standards.md`](flow-mcp:d/ZM)). All four pre-date this plan (git-blamed to
+2026-04-14, 2026-06-06 ×2, and 2026-07-08 respectively — none touched by phases 5–9), so they are
+not phase-caused drift, but the task's Validation section names this check against "Markdown"
+generally, not against only the sections phases 5–9 touched, so all four were tagged `text`
+(matching this repo's existing convention of a specific GFM language per fence; no `text`-tagged
+fence existed previously to match, so this is the minimal correct tag for plain output/config-file
+examples). No other markdown-conformance issue was found: all headings are sentence-case, no
+frontmatter exists in any of the three files, and a full internal-link/anchor audit (every
+`](...)` link in all three files, resolved against every file's actual rendered heading anchors)
+found zero dangling links or anchors.
+
+**Flagged for the manager — not a docs defect, a plan/branch-sync gap.** `docs/architecture.md`'s
+`~/playground` section and `README.md`'s "Playground isolation" section both cite `ai-sandbox`
+followup `XZgW` (as this task's own Requirements and Validation sections require). That followup ID
+is real — `git log --all` shows a `plan: add followup [XZgW]` commit — but it exists only on this
+repo's `main` branch, not in this plan branch's (`plan/flow-claude-ai-sandbox`) own
+`plan/followups.yaml`, which has no `XZgW` entry at all as of this task's base commit. The two
+branches have diverged since a common ancestor several dozen commits back (`main` has its own
+independent stream of `plan: add followup [...]` commits not present on this plan branch, and vice
+versa). This task does not and should not touch `plan/followups.yaml` (master plan doc, off-limits
+per this skill's own contract), so the citation is left as the task's Requirements mandate it — but
+the manager should reconcile `main` and this plan branch's followup ledgers before relying on
+`XZgW` being resolvable from this plan branch alone.
+
+Validation summary:
+
+- `docs/architecture.md` names no removed/changed pre-phase-5–9 behavior — confirmed via targeted
+  greps (no surviving "flags are recognized after a forwarding verb" claim; `metacopy`/
+  `static-playground`/`user-exec` mentions across `docs/` and `README.md` all reviewed, zero
+  contradictions) — **passed**.
+- The `~/.config` overlay section matches `docker/rootfs/etc/cont-init.d/02-overlay-config` as
+  merged (`metacopy=on`, the `chown -Rh` pass, the retry-without-`metacopy` fallback), read
+  line-by-line — **passed**.
+- The `~/playground` section states the unfixed defect and cites followup `XZgW` — **passed** (see
+  the branch-sync caveat above).
+- `docs/ai-sandbox-profiles-spec.md` documents `mounts:` in the schema, field reference,
+  composition-rules tables, and every installer output format — **passed**.
+- Every section under "Files to review and update" was read and confirmed either updated (by a
+  prior phase task) or already accurate — see above — **passed**.
+- `grep -rn --include='*.md' 'metacopy|static-playground|user-exec' docs/ README.md` — 61 hits,
+  all reviewed, no contradiction with merged implementation — **passed**.
+- Markdown conformance: sentence-case headings (verified across all three files), no frontmatter,
+  language tags on every code fence (4 fixed, see above), repo-relative internal links, zero
+  dangling internal links/anchors (scripted audit) — **passed**.
+- `make lint` — passed (no shell files touched; docs-only change, confirmed not to affect the
+  shell-lint target, which is the only thing `make lint` wires up in this project).
+
+Affected files:
+
+- `README.md`
+- `docs/ai-sandbox-profiles-spec.md`
+- `plan/phase-10-doc-updates/001-update-architecture-docs.md`
+
+No edit was needed in `docs/architecture.md` itself — every section this task's table named was
+already correct from the incremental phase work; confirmed by direct source cross-check, not by
+trusting the prior tasks' own reports.
