@@ -1,0 +1,370 @@
+slug: flow-claude-ai-sandbox
+version: 1
+title: ""
+phases:
+    - number: 5
+      slug: exec-argv-passthrough
+      title: Opaque Argv Passthrough For Forwarding Verbs
+      diff_base: 923102353cd86b622a6aa4008247a1283a6d86f2
+      tasks:
+        - number: 1
+          slug: centralize-forwarding-verb-table
+          title: Centralize The Forwarding-Verb Table
+          path: phase-05-exec-argv-passthrough/001-centralize-forwarding-verb-table.md
+          done: true
+          tier: sonnet-med
+          digest: Centralized the forwarding-verb set (user-exec, root-exec, plus the unrecognized-verb fall-through) into a new FORWARDING_VERBS table and is_forwarding_verb() predicate in src/options.sh, and refactored src/index.sh's dispatch to consult it, collapsing two separate elif arms into one. Verified zero behavior change via make build/make lint (both clean) and a targeted A/B git worktree comparison against unmodified HEAD for make test.unit, which showed the 7 failing examples are pre-existing and already tracked by followup Trit (a qecho/QUIET output-gating bug unrelated to CMD dispatch routing) - the exec/passthrough dispatch tests this task's change directly touches are all green.
+          git:
+            branch: plan/flow-claude-ai-sandbox-05-001
+            commit:
+                - 95d1226
+            merge: 1dbfc124e6f7885479949930d8fcbf301bea8af0
+        - number: 2
+          slug: restructure-argv-grammar-boundary
+          title: Restructure Option Parsing Around An Argv Passthrough Boundary
+          path: phase-05-exec-argv-passthrough/002-restructure-argv-grammar-boundary.md
+          done: true
+          tier: opus-high
+          digest: 'Restructured parse_options() in src/options.sh around a real argv-passthrough boundary: a new is_argv_passthrough_command() predicate (true for FORWARDING_VERBS members user-exec/root-exec, or any word not in PER_INSTANCE_COMMANDS - the unrecognized-verb docker-compose fall-through) gates all three verb-resolution sites so every token past the boundary is copied byte-for-byte into ARGS, never flag-matched. A literal -- is now a genuine universal end-of-ai-sandbox-options terminator honored in both Phase 1 and Phase 3. The Phase 1 prescan is bounded to --force/--yes|-y/--quiet|-q/--help|-h/--, with those four also accepted in Phase 3. A flag-looking token in the first operand slot now errors naming the violated boundary instead of a misleading invalid-sandbox-name message. 83 new unit examples added (all passing); the 7 pre-existing failures (followup Trit) are byte-identical to the task 001 baseline. make build and make lint both clean. Finalized grammar contract recorded in the task doc''s new Status section for tasks 003/004/005 to consume.'
+          git:
+            branch: plan/flow-claude-ai-sandbox-05-002
+            commit:
+                - c677435
+            merge: 03e663536069852fa5fa361e610c02ab47a7aa98
+        - number: 3
+          slug: unit-coverage-argv-boundary
+          title: Unit Coverage For The Argv Passthrough Boundary
+          path: phase-05-exec-argv-passthrough/003-unit-coverage-argv-boundary.md
+          done: true
+          tier: sonnet-high
+          digest: 'Task 002 already added 83 examples covering most of the argv-passthrough boundary''s contract; read existing coverage first, then re-derived Requirements 1 and 4 independently from task 002''s finalized grammar report and found two real gaps: (1) the full required-token-set proof was only run against user-exec - root-exec and the unrecognized-verb fall-through were only spot-checked, so added full parity tests for both; (2) the parameterized 10-verb matrix claimed coverage of both --quiet/-q and --help/-h short forms but only ever invoked the long forms - added 20 dedicated short-form examples plus -h positional tests, and a -q/-y non-consumption test after a forwarding verb. Verified genuinely-new-behavior tests fail against task 002''s parent commit and pass on current code, while back-compat-preservation tests correctly pass on both. 482 examples total, 7 pre-existing failures unchanged (followup Trit). make build/lint clean.'
+          git:
+            branch: plan/flow-claude-ai-sandbox-05-003
+            commit:
+                - a1871d8
+            merge: 27b2a2dcd3bf761d97d16d33d37477f3c8d81b60
+        - number: 4
+          slug: integration-coverage-argv-round-trip
+          title: Integration Coverage For The End-To-End Argv Round Trip
+          path: phase-05-exec-argv-passthrough/004-integration-coverage-argv-round-trip.md
+          done: true
+          tier: sonnet-high
+          digest: 'Definitive answer for the flow-side plan: YES, flow-claude can pass a normal argv list to ''ai-sandbox <name> user-exec'' (and root-exec), proven end-to-end against a real live container - the single-token zsh -c string marshalling workaround is no longer necessary. New test/integration/argv_passthrough_spec.sh (9 examples, all passing) proves: (1) byte-for-byte argv round trip through user-exec and root-exec for the full silent-swallow flag repertoire plus a literal --, using a bash -c printf probe (the container''s uutils printf treats --help as its own flag, so a bare printf probe would have been unsound); (2) ''ai-sandbox <name> user-exec claude --help'' no longer prints ai-sandbox''s own help and genuinely reaches Docker''s exec layer (claude not on PATH there directly - a separate, already-answered, explicitly out-of-scope zsh/PATH question, confirmed reachable via zsh -lc); (3) the 0/1/7/42/255 exit-status matrix propagates unchanged. make test.integration''s full suite shows 16 pre-existing, environment-caused failures (no live network egress, no real host credentials/SSH-agent in the staged-HOME fixture, no docker-proxy reachability on this host) confirmed unrelated to argv/option-parsing and outside this task''s scope.'
+          git:
+            branch: plan/flow-claude-ai-sandbox-05-004
+            commit:
+                - 551ba5f
+            merge: 31b0d06669e41f8fb44532ba92639e1d73cf3edb
+        - number: 5
+          slug: document-argv-contract
+          title: Document The Argv Passthrough Contract And Breaking Change
+          path: phase-05-exec-argv-passthrough/005-document-argv-contract.md
+          done: true
+          tier: sonnet-high
+          digest: Documented the finalized argv-passthrough grammar contract (forwarding-verb set, byte-for-byte passthrough boundary, universal -- terminator, loud-failure diagnostic, and the deliberate noun-grammar narrowing) in a new README CLI-reference subsection and in docs/architecture.md's Command-flow item 1, with the required explicit breaking-change callout and before/after example; no CHANGELOG file exists so that requirement was a no-op. The docs/architecture.md edit was kept strictly to the Phase 1/Phase 3 parse_options() paragraph per this task's own scope note, verified against phase 10's task doc to avoid overlap.
+          git:
+            branch: plan/flow-claude-ai-sandbox-05-005
+            commit:
+                - 8e65477
+            merge: 357378588ff7618c85fe0680d8d77bbe2d0aa638
+    - number: 6
+      slug: exec-transport-fidelity
+      title: 'Exec Transport Fidelity: Signal And TERM Forwarding'
+      diff_base: 6d8ab3012afa560defbd35bae7d555ff7a4bf7a8
+      tasks:
+        - number: 1
+          slug: signal-forwarding-design-spike
+          title: Design And Validate Signal-Forwarding Mechanics
+          path: phase-06-exec-transport-fidelity/001-signal-forwarding-design-spike.md
+          done: true
+          tier: opus-high
+          digest: 'Empirically settled the signal-forwarding contract against a real running ai-sandbox container: shim /usr/local/bin/sandbox-exec-shim (#!/bin/sh, mode 0755), pid-token via env var AI_SANDBOX_EXEC_PID_FILE (not argv), tmpfs /run/ai-sandbox/exec-pids:mode=1777 in the base compose file (tmpfs lists append across merged compose files - a size= or mode=0755 alternative was verified insufficient), signal delivery targets the process group (kill -sig -<pid>, pid-only orphans forked children) via one docker compose exec -T -u root call per signal with a bounded 100x20ms retry inside that exec, pid-file lifecycle with host-side cleanup and shim-side pruning, and traps for INT/TERM/HUP/QUIT. Full exit-status matrix (0/1/7/42/255/127/130/137), PTY fidelity, piped stdin, single-delivery in-band Ctrl-C, and nine out-of-band signal cases all verified correct with zero orphans against the reference implementation. Total happy-path cost +9ms. Five items flagged for tasks 003/004/005 to incorporate.'
+          git:
+            branch: plan/flow-claude-ai-sandbox-06-001
+            commit:
+                - 7e3d115
+            merge: 1d98bedb15321e03d9eca07d28e915604ff2cc21
+        - number: 2
+          slug: term-forwarding
+          title: Forward Caller TERM On All Exec-Shaped Verbs
+          path: phase-06-exec-transport-fidelity/002-term-forwarding.md
+          done: true
+          tier: sonnet-med
+          digest: Added a shared term_forward_args() helper in src/utils.sh and applied it at both call sites named in the task doc (src/index.sh's user-exec/root-exec dispatch arm, and start_shell(), which backs enter/attach/create), so all four exec-shaped verbs now forward the caller's real TERM when set and degrade silently when it isn't. Discovered and worked around a real bash quirk (an absent $TERM is auto-defaulted to 'dumb' by bash itself at process start, so a genuinely unset $TERM cannot survive an exec boundary) - tests use TERM= (empty) rather than unset for full-script dispatch. Placed enter/attach TERM tests in start_shell()'s existing describe block rather than the exec/passthrough full-script block, since driving enter/attach through the full script triggers real network I/O that block's design explicitly disallows. make test.unit (491 examples, same 7 pre-existing unrelated failures) and make lint both clean, zero regressions.
+          git:
+            branch: plan/flow-claude-ai-sandbox-06-002
+            commit:
+                - a6519af
+            merge: b702918424e05073fae47ed2cc04ac5d95347c4b
+        - number: 3
+          slug: container-exec-signal-shim
+          title: Add In-Container Exec Signal Shim
+          path: phase-06-exec-transport-fidelity/003-container-exec-signal-shim.md
+          done: true
+          tier: sonnet-high
+          digest: 'Implemented the image-side exec signal shim per task 001''s settled design contract: docker/rootfs/usr/local/bin/sandbox-exec-shim (new, #!/bin/sh, 0755), wired into docker/Dockerfile.base''s chmod +x list plus a baked pid-dir fallback and the ai.sandbox.exec-shim="1" stale-container label (verified inert to running_config_matches()), and a mode=1777 tmpfs declaration in the base docker/docker-compose.yaml. Validated against a real Docker build/run on the live daemon: label, mode, tmpfs append-not-replace, pid-recording-equals-exec''d-pid (no wrapper indirection), argv fidelity (including -- and embedded-space args), and exit-code fidelity all confirmed empirically. make build/make lint both clean.'
+          git:
+            branch: plan/flow-claude-ai-sandbox-06-003
+            commit:
+                - 23e35e3
+            merge: 5f23c9ac532c4e9087951f5a13afc92d601186f9
+        - number: 4
+          slug: host-signal-trap-forwarding
+          title: Trap And Forward Signals In The Host Exec Path
+          path: phase-06-exec-transport-fidelity/004-host-signal-trap-forwarding.md
+          done: true
+          tier: opus-high
+          digest: 'Implemented the host half of exec signal forwarding in src/utils.sh (forward_exec and friends) and rewired src/index.sh''s user-exec/root-exec arm to it, per task 001''s settled design note. Two deliberate, reasoned deviations: the task doc''s proposed SIGINT/TTY gate is omitted (task 001 disproved its premise), and a pre-shim container takes a genuinely trap-free foreground exec (exec_direct()) rather than the design note''s reference shape, since installing traps that cannot deliver would swallow the SIGTERM that today aborts the wrapper and turn a clean abort into a hang - a real defect found in the note''s own reference implementation. container_has_exec_shim became a 0/1/2 exec_shim_label_state so the rebuild warning doesn''t fire when the real problem is no container exists. make lint clean; make test.unit adds 21 examples with zero new failures (7 pre-existing unrelated failures unchanged from base commit). No ai-sandbox image existed on this host, so validated load-bearing mechanics (5 out-of-band signal cases, 126/127 backstop, pre-shim fallback, full exit-status matrix) end-to-end under real bash 3.2 with real signals against a scripted docker stand-in - every case delivered exactly once, no orphans, correct propagation. PTY/real-container confirmation remains task 005''s job.'
+          git:
+            branch: plan/flow-claude-ai-sandbox-06-004
+            commit:
+                - ec99202
+            merge: 5953c5f70b791908331c91abcf6971c59d249173
+        - number: 5
+          slug: exec-transport-integration-tests
+          title: Integration Coverage For Exec Transport Fidelity
+          path: phase-06-exec-transport-fidelity/005-exec-transport-integration-tests.md
+          done: true
+          tier: opus-med
+          digest: 'Added test/integration/exec_transport_spec.sh (20 examples) plus a standalone exec-signal-probe.sh harness, validating phase-06 tasks 002/003/004 together against a real, live container. All six signal scenarios ({PTY, no-PTY} x {INT->pid, TERM->pid, INT->pgrp}) deliver exactly once, propagate 130/143, and leave zero live or defunct processes in the in-container process group; the full 0/1/7/42/255/127/130/137 exit-status matrix propagates unchanged; TERM forwards through all four exec-shaped verbs and degrades silently when unset. Task 004''s re-expressed ''claude --help'' assertion (which it could not verify without a container) passes on the first real-container run, unchanged. make test.integration''s 16 pre-existing failures were proven unrelated by a same-tree control run with the new spec excluded, which reproduced them identically. 5 consecutive runs of the new spec: 20/20 passing, no flakiness. make lint clean.'
+          git:
+            branch: plan/flow-claude-ai-sandbox-06-005
+            commit:
+                - 18f2e77
+            merge: 5c8cef3fd7453c09e4b8eac7d69886767b468af8
+        - number: 6
+          slug: harden-pid-file-rendezvous
+          title: Harden The Exec Signal Pid-File Rendezvous
+          path: phase-06-exec-transport-fidelity/006-harden-pid-file-rendezvous.md
+          done: true
+          tier: opus-med
+          digest: 'Hardened the phase-06 exec pid-file rendezvous on both sides, closing both major security findings. The shim now records ''<pid> <start-time>'' under set -C (noclobber/O_EXCL) and refuses an already-occupied path; the always-root delivery helper treats the pid file as untrusted input, requiring a plain regular file, a numeric <pid> <start-time> with pid > 1, a matching /proc start time, AND a process owned by the pid file''s own owner (a uid-equality check added beyond the task''s recommended approach, since start-time alone is forgeable from world-readable /proc - the uid check re-imposes in software the privilege bound that always-root delivery removes). Also guards against pid=1 (kill -sig -1 signals everything). Helper exits 3 (tampered) and 6 (symlink/non-regular) now warn distinctly; the 126/127 backstop''s bare root test -e was replaced with a symlink-guarded probe. Image label bumped to a protocol version (''2'') so pre-hardening containers degrade down the existing pre-shim path rather than failing on every signal. Verified empirically against live containers: 28 exec-transport integration examples (0 failures) including a live A/B proving the pre-hardening helper really did deliver a root SIGTERM to a root-owned process named by a user-owned pid file, and that the hardened code refuses this while still delivering untampered records. make build/lint/test.unit clean, same 7 pre-existing unrelated failures as base.'
+          git:
+            branch: plan/flow-claude-ai-sandbox-06-006
+            commit:
+                - a242229
+            merge: 37ae7bc773f39374ba4b85bd515df331779080cb
+    - number: 7
+      slug: profile-declared-mounts
+      title: Profile-Declared Mounts
+      diff_base: d8920b7af5de637f6308db4e7a701bbd7b84ffb4
+      tasks:
+        - number: 1
+          slug: specify-mounts-field
+          title: Specify The Profile Mounts Field
+          path: phase-07-profile-declared-mounts/001-specify-mounts-field.md
+          done: true
+          tier: opus-high
+          digest: 'Specified the profile mounts: field end to end in docs/ai-sandbox-profiles-spec.md - entry shape {src, dst?, read_only?, optional?}, bounded ~/${HOME}-only expansion, hard-error-on-missing-src with an optional: opt-in, no local:/hash participation, JSON-blob to AI_SANDBOX_MOUNTS transport, ai.sandbox.mounts label, and a destination-keyed precedence rule across all four mount sources (volume-maps > profile mounts > dot-dir > file:// marketplace). Four live Docker/Compose checks grounded the design and corrected a load-bearing premise the plan carried: a same-destination collision does not fail at container create through Compose - it silently drops a mount, last-wins, which in the volume-maps-vs-marketplace case is a silent read-write to read-only downgrade. Three small implementation additions beyond the enumerated decisions (an optional: flag, a reserved-destination denylist, single-quoted YAML emission) flagged for manager approval.'
+          git:
+            branch: plan/flow-claude-ai-sandbox-07-001
+            commit:
+                - 1bb498d
+            merge: 82d346c31a4949991df9d6fff3906ce3bc80eaf0
+        - number: 2
+          slug: implement-mounts-in-profile-installer
+          title: Implement Mounts In The Profile Installer
+          path: phase-07-profile-declared-mounts/002-implement-mounts-in-profile-installer.md
+          done: true
+          tier: sonnet-high
+          digest: 'Implemented the mounts: field end-to-end in bin/profile-installer.js per task 001''s finalized spec - schema validation, bounded ~/${HOME} expansion (no eval), src/dst resolution, character restrictions, destination-keyed composition merge with leftmost-wins and warn-on-conflict, missing-src hard-error, local:-detection exclusion, and JSON-blob transport - plus the two manager-approved additions (optional: true skip and the reserved-destination rejection list, including the exact-vs-subpath carve-out for ${HOME}/.claude/${HOME}/.config). Added 18 new unit examples and 20 fixture profiles. make lint and the new/pre-existing profile_installer_spec.sh suite fully green (46 examples, 0 failures); make test.unit carries the same 7 pre-existing, already-tracked failures in an unrelated file, confirmed via A/B swap not caused by this change.'
+          git:
+            branch: plan/flow-claude-ai-sandbox-07-002
+            commit:
+                - 7a6fd88
+            merge: c6914dea23935f3973b443354add3dc1b36e417f
+        - number: 3
+          slug: emit-declared-mounts-in-compose-override
+          title: Emit Declared Mounts In The Generated Compose Override
+          path: phase-07-profile-declared-mounts/003-emit-declared-mounts-in-compose-override.md
+          done: true
+          tier: sonnet-high
+          digest: 'Wired AI_SANDBOX_MOUNTS from PROFILE_JSON in src/index.sh, then rewrote generate_volume_override() in src/volume-override.sh to process all four mount sources (volume-maps, profile mounts:, dot-dir auto-mounts, file:// marketplace auto-mounts) in destination-keyed precedence order via two new helpers (_vo_normalize_dst, _vo_claim_mount), fixing the pre-existing silent-collision-drop defect and single-quoting every emitted volumes: entry to close the latent '' #''-truncation bug. Empirically reproduced the pre-fix silent-downgrade shape before writing the fix. Also implemented and tested the spec''s ${HOME}/.config overlay-shadow warning rule (a pickup beyond the explicitly-bulleted Requirements). Added 15 new unit examples; make test.unit and make lint green modulo the (at-the-time-still-present, since-fixed by a concurrent task) 7 pre-existing dispatch-test failures.'
+          git:
+            branch: plan/flow-claude-ai-sandbox-07-003
+            commit:
+                - 9313d0b
+            merge: 33abaae0998e210e3001d24ae69a92292f24c7c9
+        - number: 4
+          slug: add-mounts-to-container-identity
+          title: Add The Mount Set To Container Identity
+          path: phase-07-profile-declared-mounts/004-add-mounts-to-container-identity.md
+          done: true
+          tier: sonnet-med
+          digest: 'Added ai.sandbox.mounts as a container-identity dimension: the label is now emitted in docker-compose.yaml, read and compared (with :- defaults on both sides for pre-existing-container compatibility) in running_config_matches(), and confirmed - not assumed - that restore_saved_config() correctly leaves it untouched since mounts is profile-only and re-derives itself on a bare start. Also implemented the task''s optional ask: a Mounts: section in ai-sandbox detail''s human and --json output. Added targeted unit coverage for both the identity-comparison logic and the new status display; make test.unit (591 examples) and make lint both green with zero failures.'
+          git:
+            branch: plan/flow-claude-ai-sandbox-07-004
+            commit:
+                - 78f017b
+            merge: f67dc25c0bbbf8d83bfcd6610fc01266eaa2be23
+        - number: 5
+          slug: integration-coverage-declared-mounts
+          title: Integration Coverage For Declared Mounts
+          path: phase-07-profile-declared-mounts/005-integration-coverage-declared-mounts.md
+          done: true
+          tier: sonnet-high
+          digest: 'Added test/integration/declared_mounts_spec.sh, proving the phase-07 mounts: mechanism end-to-end against a real container: presence at destination, a genuine read-write bind (container write visible on host), and kernel-enforced read-only rejection - all 6 examples pass cleanly both standalone and inside a full make test.integration run. The full suite itself does not exit 0, but every one of its 15 failures sits in pre-existing, previously-untouched spec files with an airtight scope argument (this diff adds one file and edits nothing else) plus independent followups.yaml corroboration (AQag and the qecho-pollution entry) that the suite was already broken as a whole before this task. make lint clean.'
+          git:
+            branch: plan/flow-claude-ai-sandbox-07-005
+            commit:
+                - bc254a7
+            merge: fb1a6e28a067802f9ed5c4b003f306d9debecd7d
+        - number: 6
+          slug: document-declared-mounts
+          title: Document Declared Mounts And Report The Flow Profile Shape
+          path: phase-07-profile-declared-mounts/006-document-declared-mounts.md
+          done: true
+          tier: sonnet-med
+          digest: 'Rewrote README.md''s Declaring additional mounts section to lead with the profile mounts: field, demoting ~/.config/ai-sandbox/volume-maps to the machine-local escape-hatch role and cross-linking the spec''s four-source precedence section. Reconciled docs/ai-sandbox-profiles-spec.md against tasks 002-005''s actual shipped code by direct source inspection and found it already accurate - no spec edit needed. Flow-side hand-off deliverable stated: a Flow profile should declare mounts: [{src: /Users/zane/.local/share/sdlcforge-flow-source}] (read-write, identity destination) since the existing :ro marketplace auto-mount cannot express what 11-flow-tools-provision needs.'
+          git:
+            branch: plan/flow-claude-ai-sandbox-07-006
+            commit:
+                - 868d6eb
+            merge: ca2e3ca3e8f07b7cbb1162fc1d3623c5ec644737
+        - number: 7
+          slug: harden-reserved-destination-check
+          title: Harden The Reserved-Destination Check Against Filesystem Aliases
+          path: phase-07-profile-declared-mounts/007-harden-reserved-destination-check.md
+          done: true
+          tier: opus-high
+          digest: 'EMPIRICALLY CONFIRMED EXPLOITABLE, and stronger than the review''s medium confidence: reproduced end-to-end through the real docker compose path against a live container. /var/run is a symlink to /run in the real ai-sandbox image; a declared mount at /var/run/ai-sandbox/x is created by runc at the reserved /run/ai-sandbox/x, stacking on top of and shadowing the SSH-agent socket and the phase-6 exec-pid tmpfs, and docker compose does not dedupe the two entries (target strings differ literally) so the bypass survives the real emission path. Hardened bin/profile-installer.js with a CONTAINER_DIR_SYMLINKS table (/var/run->/run, /var/lock->/run/lock) built from an exhaustive audit of the image''s actual directory symlinks (confirmed /var/run is the only one aliasing a reserved path), driving reservedMountDestination(dst) which tests both the literal and symlink-resolved destination against RESERVED_MOUNT_PREFIXES generically (not hardcoded to /run). Added 3 new fixtures/tests, 2 of which fail pre-hardening and pass post-hardening (verified via A/B), 1 negative control confirming /var/run/myapp is still accepted. Also completed the batched docs/architecture.md currency fix (four-source precedence, ai.sandbox.mounts label) and a task-caused-drift update to the spec''s reserved-destinations contract. make build/lint/test.unit all clean (612/0).'
+          git:
+            branch: plan/flow-claude-ai-sandbox-07-007
+            commit:
+                - 584c2fe
+            merge: 1577a962512f24ae422ddba3f05861ff5100460f
+    - number: 8
+      slug: mirror-mode-credentials
+      title: Mirror-Mode Container Credentials
+      diff_base: d8920b7af5de637f6308db4e7a701bbd7b84ffb4
+      tasks:
+        - number: 1
+          slug: token-intake-and-transport-decision
+          title: Token Intake And Transport Decision
+          path: phase-08-mirror-mode-credentials/001-token-intake-and-transport-decision.md
+          done: true
+          tier: opus-high
+          digest: 'Empirically settled mirror-mode credential intake and transport. Requirement 1: confirmed the file-based claude setup-token route works, with the correct claudeAiOauth JSON shape (refreshToken must be null, not empty string, per the logged-out predicate in claude''s own bundle). Requirement 2: chose transport A2 (nested single-file bind at the machine-default ~/.claude/.credentials.json path) over A1 (env-var-relocated CLAUDE_SECURESTORAGE_CONFIG_DIR), because A1 is verified to break under flow-claude''s own credential-isolation mechanism (it deliberately empties/redirects that same env var for token-free and account-branch launches, which would make an in-container flow-claude find no credential). Requirement 4: defined the input contract as AI_SANDBOX_CLAUDE_TOKEN_FILE=<path> (never a raw token in argv/env), validated via awk without ever touching a shell variable, with jq --rawfile writing the artifact. New src/claude-credentials.sh module, wired into src/index.sh''s dispatch (gated on CLEAN_SLATE != true, with a warn-and-skip on --clean). 34 new unit examples, all passing; make lint/build clean; no-input invocation produces byte-identical docker compose config output; fail-closed on malformed/missing token with no docker compose invocation at all.'
+          git:
+            branch: plan/flow-claude-ai-sandbox-08-001
+            commit:
+                - ff36fe8
+            merge: 7263460eec5594019505754f8f8de14ee8594b6a
+        - number: 2
+          slug: credential-compose-wiring
+          title: Credential Compose Wiring
+          path: phase-08-mirror-mode-credentials/002-credential-compose-wiring.md
+          done: true
+          tier: opus-med
+          digest: 'Wired task 001''s staged credential into mirror mode as docker/docker-compose.claude-credentials.yaml, a nested single-file bind stacked on mirror-claude.yaml, leaving the clean-slate arm byte-identical. Implemented both constraints task 001 handed forward: ensure_claude_credentials_mount_point() pre-creates the host mount point empty at 0600 (never touching an existing file), and both binds are deliberately read-write (parent dir needed for refresh staging, file needed for the rename-EBUSY-fallback in-place rewrite). Verified end-to-end against a real container under a staged HOME: exactly one path differs in docker compose config, bind lands rw at the machine-default credential path, in-container rewrite lands in the per-instance artifact not the host''s ~/.claude, no token in docker inspect or /proc/1/environ, and after teardown the host holds the pre-created 0600 mount point rather than a Docker-created 0644 stray. 18 new unit examples all pass; make lint/build clean.'
+          git:
+            branch: plan/flow-claude-ai-sandbox-08-002
+            commit:
+                - 729eddb
+            merge: 9d6676454d43f07f2ca0300265b42845dc640cd6
+        - number: 3
+          slug: credential-lifecycle-and-teardown
+          title: Credential Lifecycle And Teardown
+          path: phase-08-mirror-mode-credentials/003-credential-lifecycle-and-teardown.md
+          done: true
+          tier: sonnet-high
+          digest: 'Resolved both design concerns task 002 flagged. Cross-instance teardown race: solved via a running-instance check (docker ps filtered on ai.sandbox.managed + ai.sandbox.claude-credentials labels, self-excluded) rather than refcounting - Docker''s own running set is the refcount, crash-free with no new host state to leak. Second safety gate: implemented as four gates before removing the credential mount point - marker exists and names an absolute path read FROM the marker (never re-derived from $HOME), still a regular file (not symlink/directory), still zero-length, and no other credentialed instance running. New claude_credentials container-identity dimension (11th config-record field, ai.sandbox.claude-credentials label) so a flagless restart after intake doesn''t trigger a recreate prompt. Verified live end-to-end including a real two-concurrent-instance scenario: instance B started second found the mount point present and wrote no marker; deleting marker-holder A while B ran left the shared mount point intact and only removed A''s own state; deleting B afterward cleanly removed only B''s. make test.unit 653/0 (up from 609/0 baseline - the earlier-tracked 7 failures are already gone on this branch). Clean-slate and mirror-without-credential paths byte-identical to baseline. make lint/build clean.'
+          git:
+            branch: plan/flow-claude-ai-sandbox-08-003
+            commit:
+                - 04551cc
+            merge: 9c4a1f63e8c2cae2be3209a6dbdfbc1a0e1ae9cf
+        - number: 4
+          slug: mirror-mode-auth-integration-coverage
+          title: Mirror-Mode Auth Integration Coverage
+          path: phase-08-mirror-mode-credentials/004-mirror-mode-auth-integration-coverage.md
+          done: true
+          tier: sonnet-high
+          digest: 'Added test/integration/mirror_mode_auth_spec.sh (three-layer coverage: fake-token wire proof via a local in-container HTTP sink, an opt-in real-completion layer gated on AI_SANDBOX_TEST_CLAUDE_TOKEN, and a no-credential regression/stray-file guard) plus its supporting sink script; src/ and docker/ untouched. Standalone and full-suite runs of this file both passed (12/12, 1 expected skip since no real token was available); make lint/build/test.unit all green (657/0). make test.integration''s full-target exit is non-zero due to 16 pre-existing, environment-specific failures in unrelated files (network egress, docker-socket-proxy, Keychain, SSH agent) - none touched by this task.'
+          git:
+            branch: plan/flow-claude-ai-sandbox-08-004
+            commit:
+                - 841eec9
+            merge: 3b6972a90789ce10c4a3ec187c1db5e93257e06c
+        - number: 5
+          slug: credential-transport-documentation
+          title: Credential Transport Documentation
+          path: phase-08-mirror-mode-credentials/005-credential-transport-documentation.md
+          done: true
+          tier: sonnet-high
+          digest: 'Documented phase 8''s shipped mirror-mode credential mechanism: a new README section states the at-rest tradeoff (per-instance plaintext token, separate-accounts-by-design, transient host-side refresh exposure, --clean interaction, ANTHROPIC_API_KEY precedence) and links to a comprehensive docs/architecture.md mechanism section covering intake, artifact shape, write-in-place contract, compose fragment selection, the EBUSY-fallback rationale (pinned to Claude Code 2.1.261), the rejected A1 alternative, the mount-point/stray-file hazard, the container-identity label, the config-record dimension, and the full teardown story including the cross-instance left-behind-permanently outcome. Also corrected the pre-existing ''ten fields''/''nine labels'' enumerations to eleven/ten. make lint clean.'
+          git:
+            branch: plan/flow-claude-ai-sandbox-08-005
+            commit:
+                - 9b62275
+            merge: 7c0d0efee6dcac125f7faca57d51bc9d469e3307
+    - number: 9
+      slug: config-overlay-ownership
+      title: Copy-On-Write Overlay Ownership
+      diff_base: d8920b7af5de637f6308db4e7a701bbd7b84ffb4
+      tasks:
+        - number: 1
+          slug: metacopy-overlay-ownership
+          title: Metacopy Overlay Ownership
+          path: phase-09-config-overlay-ownership/001-metacopy-overlay-ownership.md
+          done: true
+          tier: sonnet-high
+          digest: 'Implemented the three-arm mount ladder (metacopy=on -> chown -Rh; fallback plain mount -> warn, no chown; both fail -> existing warn-and-continue) in docker/rootfs/etc/cont-init.d/02-overlay-config, per the task doc''s reference procedure. Verified live against a real built image: metacopy=on mounts, presents host uid/gid, keeps the upper at zero bytes, preserves read-through and write isolation, and the fallback arm correctly skips the chown with no copy-up at all. make test.integration''s two named at-risk checks (sandbox-volumes clean-status and container_boot_spec.sh) both passed; the suite''s other 16 failures are pre-existing environmental gaps unrelated to this one-file change. make lint clean.'
+          git:
+            branch: plan/flow-claude-ai-sandbox-09-001
+            commit:
+                - 18186a6
+            merge: ada1aa346145f283133fd0dd7b3b7b3226c933a0
+        - number: 2
+          slug: sandbox-volumes-reown-verb
+          title: Sandbox Volumes Reown Verb
+          path: phase-09-config-overlay-ownership/002-sandbox-volumes-reown-verb.md
+          done: true
+          tier: sonnet-high
+          digest: 'Added a sandbox-volumes reown [<path>] verb (_overlay_is_metacopy() gate + cmd_reown(), wired into usage()/main()) to re-run the boot-time ownership pass on demand for the after-boot-file residual case task 001 left open. Verified live end-to-end: no-path and scoped-path reown, out-of-registry refusal, metacopy-gate refusal and skip on --static-playground''s playground overlay, upper-stays-empty, read-through/write-isolation survival, fast idempotent re-run. make test.integration passes unchanged against task 001''s own baseline (16 pre-existing environmental failures, identical set). make lint clean.'
+          git:
+            branch: plan/flow-claude-ai-sandbox-09-002
+            commit:
+                - 4c7d047
+            merge: fa572c518fd6e9130a396e652ddc2c798208485f
+        - number: 3
+          slug: overlay-ownership-integration-coverage
+          title: Overlay Ownership Integration Coverage
+          path: phase-09-config-overlay-ownership/003-overlay-ownership-integration-coverage.md
+          done: true
+          tier: sonnet-high
+          digest: Added test/integration/config_overlay_ownership_spec.sh (16 examples), a dedicated-instance integration spec asserting phase 9's behavioral goal (0600/0700/symlinked host ~/.config fixtures read correctly as the mirrored host user) paired with metacopy=on/zero-copy-up mechanism guards, read-through/write-isolation preservation checks, and task 002's reown verb coverage. Confirmed non-vacuous by reverting task 001's fix, rebuilding, and observing the spec fail before restoring and re-confirming a clean pass. No production code touched; container_spec.sh untouched. make test.integration shows only the same pre-existing environmental failures already documented (one fewer than the prior 16-failure baseline). make lint clean.
+          git:
+            branch: plan/flow-claude-ai-sandbox-09-003
+            commit:
+                - 594d83e
+            merge: caf4735bc132b4c91fc5bc8056f147ea687e56df
+        - number: 4
+          slug: document-config-overlay-ownership
+          title: Document Config Overlay Ownership
+          path: phase-09-config-overlay-ownership/004-document-config-overlay-ownership.md
+          done: true
+          tier: sonnet-high
+          digest: Documented phase 9's shipped config-overlay-ownership mechanism (metacopy=on mount ladder, boot-time chown -Rh pass, retry-without-metacopy fallback, non-fatal chown-exit handling, the reown verb and its metacopy=on gate) in both README.md and docs/architecture.md. Added the four known-limitations caveats including the new stale-cached-overlay-size quirk handed off from tasks 002/003, documented as a variant of the existing atomic-rename-replace caveat, plus the --static-playground unfixed-defect statement (followup XZgW). No divergence found between shipped code and the plan's phase summary. make lint clean.
+          git:
+            branch: plan/flow-claude-ai-sandbox-09-004
+            commit:
+                - ff85a92
+            merge: e0eab76b3731fe4335ec244dcd32ac312dd759e1
+    - number: 10
+      slug: doc-updates
+      title: Documentation Updates
+      diff_base: 32479c1aaaac9298e6468617b18712bb3d786ffd
+      tasks:
+        - number: 1
+          slug: update-architecture-docs
+          title: Update Architecture Docs
+          path: phase-10-doc-updates/001-update-architecture-docs.md
+          done: true
+          tier: sonnet-high
+          digest: 'Final holistic reconciliation pass across phases 5-9''s documentation, verified directly against merged source (src/options.sh, src/utils.sh, bin/profile-installer.js, src/index.sh, docker/rootfs/etc/cont-init.d/02-overlay-config) rather than trusting prior task reports. No docs/architecture.md edit was needed - each phase''s own incremental doc task had already updated it accurately and completely. Only in-scope fix: added language tags to 4 pre-existing (pre-plan) code fences missing them, per this task''s own Validation criterion. This is the final task in the entire ai-sandbox side of the federated flow-claude-ai-sandbox plan (phases 5-10 complete).'
+          git:
+            branch: plan/flow-claude-ai-sandbox-10-001
+            commit:
+                - "8186273"
+            merge: eb365729eaed67f5e570375e54e615f26ce07579

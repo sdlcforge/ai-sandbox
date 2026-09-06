@@ -1,0 +1,7 @@
+metadata:
+  name: mnt-dst-ro
+  version: "1.0.0"
+mounts:
+  - src: mnt-data/seed.txt
+    dst: /opt/seed-data
+    read_only: true

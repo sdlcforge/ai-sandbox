@@ -57,6 +57,33 @@ a clearly commented block in `src/index.sh` and only runs when it applies:
    gone: `--no-chromium`, `--no-docker`/`-D`, and `--docker` now hard-error at
    parse time, redirecting the caller to the [profile system](#profile-system)
    below (`--profile chromium` / `--profile docker`).
+
+   Internally, `parse_options()` scans left to right in phases. **Phase 1** is
+   a bounded prescan that stops at the first token that is not one of its own
+   recognized flags (`--force`, `--yes`/`-y`, `--quiet`/`-q`, `--help`/`-h`,
+   or `--`) — for a per-instance invocation, that is `<name>`. Phase 2 (verb
+   resolution and `cmd_defaulted` promotion) is unaffected by this boundary.
+   **Phase 3** is the post-command flat scan; it accepts the same four
+   relocated flags so every *non-forwarding* verb keeps its full flag surface
+   (`mybox stop --profile x`, `mybox delete --force`, ...), but the very
+   first thing it checks, ahead of any flag match, is whether `CMD` has
+   resolved to a **forwarding verb** — `user-exec`, `root-exec`, or an
+   unrecognized verb falling through to `docker compose <word>`. Once it has,
+   every remaining token is copied byte-for-byte into `ARGS` and Phase 3
+   never flag-scans it again, however it is spelled (`--help`, `-q`, `--json`,
+   `--profile x`, a bare command word, ...) — that byte-for-byte guarantee is
+   the fix for the defect this restructuring targeted (flags meant for a
+   forwarded command no longer collide with `ai-sandbox`'s own flag names). A
+   literal `--` is a second, universal boundary honored in both Phase 1 and
+   Phase 3: `ai-sandbox` consumes it and treats everything after it as opaque
+   the same way. A flag-looking token where `ai-sandbox` expects a sandbox
+   name or command word is now a loud, named parse error rather than a
+   silently misread name. This is a breaking change with no deprecation
+   period; the README's
+   [passthrough boundary and the end-of-options marker](../README.md#passthrough-boundary-and-the-end-of-options-marker)
+   section carries the full contract, the before/after example, and the one
+   deliberate narrowing (the four relocated flags no longer work inside the
+   two-word `instances`/`profiles` grammar).
 2. **Short-circuits** — a name that resolves to a profile short-circuits
    immediately to `detail`/`delete` (the only profile-appropriate verbs, gated
    by the per-name resolve-then-verb-gate mechanism described in step 10
@@ -120,14 +147,33 @@ The container inherits the host's `~/.claude` directory, so plugins installed
 on the host are already "installed" inside the VM. The open question is where
 each plugin keeps its *state* and whether that path is mounted.
 
-Three layers, in order:
+`~/.config` is mounted wholesale by the base compose file, which covers any
+plugin that follows XDG. On top of that, `generate_volume_override()`
+(`src/volume-override.sh`) adds four mount sources, listed here
+**highest-precedence first**:
 
-1. `~/.config` is mounted wholesale — covers any plugin that follows XDG.
-2. For each entry in `~/.claude/plugins/installed_plugins.json`, if a
-   matching `~/.<plugin-name>` exists, it's auto-mounted at the same path
-   inside the container. This catches conventions like `~/.claude-mem`.
-3. Escape hatch: `~/.config/ai-sandbox/volume-maps` lets the user declare
-   arbitrary mounts (`$HOME`/env vars expanded by the launcher).
+1. `~/.config/ai-sandbox/volume-maps` — the machine-local escape hatch, which
+   lets the user declare arbitrary mounts (`$HOME`/env vars expanded by the
+   launcher). Highest, so a machine-local override always beats a shared
+   profile's declaration.
+2. Profile-declared `mounts:` — explicit entries from the composed profile
+   YAML, carried across the Node boundary in `AI_SANDBOX_MOUNTS`. Explicit, so
+   it outranks both auto-derived sources below.
+3. `~/.<plugin>` dot-dir auto-mounts — for each entry in
+   `~/.claude/plugins/installed_plugins.json`, if a matching `~/.<plugin-name>`
+   exists it's auto-mounted at the same path inside the container. This catches
+   conventions like `~/.claude-mem`.
+4. `file://` marketplace auto-mounts — derived from the composed
+   `marketplaces:` entries, and read-**only**, so a `file://` marketplace
+   living at exactly `~/.<plugin>` resolves in favor of source 3's read-write
+   mount rather than silently downgrading.
+
+Precedence is implemented as "first claim wins" on the normalized destination
+path; a losing entry that differs from the winner is dropped with a warning.
+The full normative rules — the per-source table, the dedup key, and the
+reserved and skipped destinations — are in
+[`docs/ai-sandbox-profiles-spec.md`](ai-sandbox-profiles-spec.md)'s "Declared
+mounts and mount-source precedence" section.
 
 The generator emits a `docker-compose.generated.yaml` overlay each run — no
 baked-in plugin list.
@@ -588,10 +634,48 @@ configuration. The mechanism is overlayfs, not a copy-on-start snapshot:
   `work/`, since overlayfs requires them on the same filesystem).
 - `docker/rootfs/etc/cont-init.d/02-overlay-config` (s6 cont-init stage)
   calls `mount -t overlay` to stack the tmpfs over the read-only lower at
-  `${HOST_HOME}/.config`.
+  `${HOST_HOME}/.config`, with a per-mount `metacopy=on` option — the
+  kernel's `metacopy`/`redirect_dir` module parameters both default off, so
+  this can't be relied on globally and must be set on the mount itself.
 - The service is granted `CAP_SYS_ADMIN` and `apparmor=unconfined` so the
   cont-init mount actually succeeds. Default Docker seccomp allows `mount()`
   once `CAP_SYS_ADMIN` is present, so we don't need `seccomp=unconfined`.
+- Immediately after a successful `metacopy=on` mount, the stage runs
+  `chown -Rh "${HOST_USER}:${HOST_USER}"` through the mount point, giving
+  every path the host user's uid/gid (`-h` so tree symlinks aren't
+  dereferenced). Because `metacopy=on` makes the copy-up metadata-only,
+  this costs ~1.6–1.9 s over a typical 162 MB / 6,248-file `~/.config` and
+  leaves the tmpfs upper at zero allocated blocks — cheap enough to run
+  unconditionally, with no gating, size heuristic, or opt-out.
+- If the `metacopy=on` mount is rejected (older kernel, or overlayfs
+  support that doesn't include it), the stage retries the identical mount
+  without `metacopy=on` and **skips the ownership pass** on that arm
+  rather than running it anyway. A `chown` through a non-`metacopy`
+  overlay would copy all of `~/.config`'s file data (164 MB, measured)
+  into the tmpfs upper and convert the overlay from read-through into a
+  frozen boot-time snapshot — worse than leaving ownership unfixed, which
+  is why the fallback is asymmetric on purpose. Both mount attempts
+  failing keeps the pre-existing warn-and-continue path (two warning
+  lines, `exit 0`).
+- The `chown`'s exit status is consumed, never propagated: `chown -Rh`
+  exits non-zero when *any* path under a live host tree fails, and
+  `S6_BEHAVIOUR_IF_STAGE2_FAILS=2` halts the entire container boot on a
+  non-zero `cont-init.d` exit, so a partial `chown` failure is logged as a
+  warning and the stage still exits 0.
+- Reads pass through to the host for files the container hasn't touched,
+  so host edits during a session are still visible for untouched files.
+
+**Why root-owned files appeared at all.** Docker Desktop's virtiofs
+presents a host-owned file as owned by the uid/gid of *the process making
+the request*, not a fixed numeric mapping. Overlayfs, though, resolves its
+lower layer under the credentials of whichever process *mounted* the
+overlay (`ovl_override_creds()`) — root, for this mount — so every reader
+saw the mount owner's identity rather than their own until the `chown`
+pass above fixed the visible ownership up. `~/.claude` and the default
+(non-`--static-playground`) `~/playground` bind are plain virtiofs binds
+with no such indirection, so they need no equivalent fix — see the
+reader-facing statement of that non-issue in
+[Config isolation](../README.md#config-isolation).
 
 Passing `--no-isolate-config` swaps in `docker-compose.shared-config.yaml`,
 which restores the original read-write passthrough. The two overlay files
@@ -610,6 +694,32 @@ acceptable because the outbound-network firewall is the primary boundary,
 not the capability set — a compromised agent can already run arbitrary code
 inside the container. If that reasoning doesn't hold for a specific
 workload, `--no-isolate-config` drops both the cap and the AppArmor opt-out.
+
+**Known limitations**, none of them regressions introduced by this
+ownership fix:
+
+- A host file **created after the boot-time pass** stats as `uid=0` and is
+  unreadable at `0600` until the pass runs again — recreate the container,
+  or use
+  [`sandbox-volumes reown`](#sandbox-volumes-inspecting-and-syncing-overlay-state)
+  to re-run it on demand.
+- A host-side **atomic rename-replace** write (write-temp-then-`rename`)
+  makes the file vanish inside the container (`No such file or directory`)
+  instead of reading through. This reproduces with no `chown` and no
+  `metacopy=on` at all on today's shipping configuration, so it predates
+  this fix — it's a consequence of overlayfs's "the lower layer must not
+  change underneath the mount" contract, not something introduced here.
+- The same contract also produces a subtler variant: once a file's
+  metadata has been copied up by the boot pass, a later host-side
+  **in-place edit** to that file is still read through correctly by
+  `cat`/normal reads, but the overlay's cached stat *size* for that inode
+  can stay frozen at the copy-up-time value. `sandbox-volumes
+  status`/`diff -qr` (below) rely on that cached view for their own
+  comparison, so this can surface as spurious drift for a file whose
+  content hasn't actually changed from the host's perspective — a false
+  positive, distinct from genuine container-side-write drift.
+- An inode a root process resolved moments earlier can read back as
+  `uid=0` for the duration of the guest virtiofs attribute-cache window.
 
 #### `sandbox-volumes`: inspecting and syncing overlay state
 
@@ -645,6 +755,23 @@ snapshot at container start, "file missing on side X" is ambiguous
 which matches what users actually want (restore from host, or promote from
 container) without the correctness pitfalls of three-way merging.
 
+**`reown [<path>]`** (`cmd_reown()`) re-runs `02-overlay-config`'s
+boot-time `chown -Rh` pass on demand, for a host file created under a
+registered volume after the container already started. It shares
+`resolve_path()` with `status`/`diff`/`sync` for the `<path>` case and,
+with none, walks every registered volume, skipping — rather than
+failing — any that doesn't qualify. A `_overlay_is_metacopy()` helper (a
+`findmnt`-based check for `overlay` fstype plus a `metacopy=on` token, not
+a hardcoded volume name) gates every `chown`: a chown through a
+non-`metacopy` overlay would copy file data into the upper and freeze
+read-through exactly as it would at boot, so `reown` refuses rather than
+performing it. The owner (`HOST_USER`, falling back to `id -un`) is
+computed before escalating with `sudo`, since evaluating it on the `sudo`
+side would resolve to `root` and silently reown the tree to root. Like the
+boot pass, a partial `chown` failure against a live host tree is reported
+as a warning and the command still exits 0; only a genuinely bad `<path>`
+or an explicitly named non-qualifying volume is a hard failure.
+
 ### `~/playground` is copy-on-write when `--static-playground` is set
 
 The opt-in `--static-playground` flag (default **off** — unlike `~/.config`
@@ -663,6 +790,19 @@ never reaches the host.
   calls `mount -t overlay` to stack that volume over the read-only lower at
   `${HOST_HOME}/playground`, mirroring `02-overlay-config`'s shape and its
   warn-and-continue-on-failure behavior.
+
+**Same ownership defect, deliberately unfixed here.**
+`06-overlay-playground` mirrors `02-overlay-config`'s overlay shape but not
+its `metacopy=on` + `chown -Rh` ownership pass — the same host-ownership
+defect fixed above for `~/.config` remains present for `~/playground`,
+tracked as `ai-sandbox` followup `XZgW`. The reason is cost, not oversight:
+the equivalent pass over a typical `~/playground` tree measured ~11 min
+cold / ~3.5 min warm over a 25 GB / 2.1M-file tree, with 1.3 GB of overlay
+metadata and tens of thousands of `EIO`/`ESTALE` failures against a live
+tree — three orders of magnitude past `~/.config`'s ~1.6–1.9 s, and
+disqualifying for an unconditional pass under
+`S6_BEHAVIOUR_IF_STAGE2_FAILS=2`. `sandbox-volumes reown`'s `metacopy=on`
+gate (above) refuses against this overlay for the same reason.
 
 **Base-mount override and its safe failure mode.** Compose replaces
 same-target volume entries — the last `-f` file in the assembled list wins —
@@ -723,6 +863,185 @@ subpath here too — an unscoped recursive diff across a 19GB+ multi-repo tree
 (with `.git` internals and `node_modules`) is a real, currently unmitigated
 performance risk.
 
+### In-container exec signal shim (`sandbox-exec-shim`)
+
+`user-exec`/`root-exec` runs each command through a small shim,
+`/usr/local/bin/sandbox-exec-shim`
+(`docker/rootfs/usr/local/bin/sandbox-exec-shim`), so that a signal sent to
+the host-side `ai-sandbox` process (Ctrl-C, a supervisor's `SIGTERM`, etc.)
+can be forwarded to the actual in-container process rather than being
+swallowed by `docker exec`, which has no `--sig-proxy` equivalent. This
+section covers the image-side half of that mechanism (the shim, its pid
+directory, and the stale-container label);
+[Host-side exec signal forwarding](#host-side-exec-signal-forwarding) below
+covers the host half that drives it.
+
+- The shim (`#!/bin/sh`, mode `0755` so it's executable by the unprivileged
+  `${HOST_USER}`, not just root) is added to the `chmod +x` list in
+  `docker/Dockerfile.base` alongside `sandbox-volumes`. It takes the
+  caller's command as `"$@"`, records its own `$$` to a per-invocation pid
+  file, then `exec "$@"`s — it never forks, so the recorded pid *is* the
+  final process for the command's whole lifetime, with no wrapper-process
+  indirection to account for and no change to the caller's argv.
+- **The record is `<pid> <start-time>`, and the write is symlink-safe.** The
+  pid directory is world-writable (below), so a bare pid would be only a
+  *plausible number*: any co-resident same-uid process could overwrite it and
+  redirect the host's root-privileged `kill` at a process of its choosing.
+  The start time (`/proc/<pid>/stat` field 22) is assigned by the kernel at
+  fork and survives `execve`, so pairing it with the pid names one specific
+  process *instance*, which the delivery helper re-checks before signalling
+  anything. The write itself runs under `set -C` (noclobber, i.e. `O_EXCL`)
+  and is skipped outright if anything already occupies the path: the host
+  mints a fresh path per invocation, so an occupied one is never legitimate,
+  and under `root-exec` the shim runs as root — following a planted symlink
+  there would be a root-privileged create-or-truncate of an attacker-chosen
+  file. That case is the shim's one loud failure; every other recording
+  failure (missing token, unwritable directory, unreadable `/proc`) stays
+  silent and still runs the caller's command.
+- The pid-file path is passed via the `AI_SANDBOX_EXEC_PID_FILE`
+  environment variable (`docker compose exec -e`), not an argv position —
+  that keeps `"$@"` exactly the caller's argv, preserving the opacity
+  guarantee `user-exec`/`root-exec` argv passthrough depends on.
+- Pid files live on a tmpfs, `/run/ai-sandbox/exec-pids` (mode `1777`),
+  declared in the base `docker/docker-compose.yaml` so forwarding works
+  regardless of which capability overlays are active; `docker/Dockerfile.base`
+  also bakes the directory (`mkdir -p ... && chmod 1777`) as a fallback for
+  running the image without that compose file. Nothing survives cleanup of
+  the shim process itself, so the pid file's lifecycle is host-driven
+  (removed only when a signal was actually forwarded) plus an opportunistic
+  in-shim prune once the directory holds more than 64 entries — see
+  `plan/notes/exec-signal-forwarding-design.md` for the full lifecycle and
+  the sticky-bit rationale (a `user-exec` shim can't prune a `root-exec`
+  leftover and vice versa).
+- `docker/Dockerfile.base` also carries `LABEL ai.sandbox.exec-shim="2"`.
+  The host reads this with a single `docker inspect` (~15ms) to detect a
+  container still running a pre-shim image before relying on the shim,
+  which is far cheaper than a full `docker compose exec` pre-probe (~70ms)
+  on every call. The value is the shim's *protocol* version, not a boolean,
+  and moves in lockstep with `AI_SANDBOX_EXEC_SHIM_LABEL_VALUE`
+  (`src/utils.sh`) whenever the pid-file record format changes: `"2"` is the
+  `<pid> <start-time>` record, `"1"` was the bare pid that the current
+  verifying delivery helper refuses. That makes a container still running a
+  `"1"` image degrade down the same documented path as a genuinely pre-shim
+  one, rather than failing verification on every forwarded signal. This label
+  is deliberately inert to `running_config_matches()` (`src/utils.sh`), which
+  checks an explicit list of `ai.sandbox.*` labels that does not include it —
+  so upgrading the image never forces an unwanted recreate prompt on a
+  running container. A container whose image predates the current value (or
+  whose exec genuinely fails with `126`/`127` and leaves no pid file behind)
+  falls back to running the command without the shim, with a one-time
+  warning.
+
+### Host-side exec signal forwarding
+
+`forward_exec()` (`src/utils.sh`) owns the whole `user-exec`/`root-exec`
+transport: it is what `src/index.sh`'s forwarding-verb dispatch arm calls
+instead of a bare `docker compose exec`. Its contract, and the reason each
+piece is shaped the way it is:
+
+- **Backgrounded, but with stdin explicitly preserved.** The compose exec runs
+  as `exec 3<&0` followed by `docker compose exec ... <&3 &`, so the host shell
+  keeps running its own traps while the client is in flight. The `3<&0`
+  indirection is not optional: with job control off, bash redirects an
+  asynchronous list's stdin from `/dev/null`, which makes an interactive exec
+  fail outright (`cannot attach stdin to a TTY-enabled container`) and silently
+  empties piped stdin. `set -m` is not an alternative — it would move the
+  client into its own process group and break the terminal-ownership
+  relationship the Ctrl-C behavior below depends on.
+- **`INT`, `TERM`, `HUP`, and `QUIT` are trapped and forwarded
+  unconditionally.** There is no TTY gate, and no risk of double-delivering a
+  typed Ctrl-C: the docker CLI puts the host terminal into raw mode (`-isig`)
+  for the exec's duration, so `0x03` is passed through to the *container's*
+  line discipline and never becomes a host-side SIGINT at all. The host trap
+  therefore only ever fires for an out-of-band signal — a supervisor's `kill`
+  — which is exactly the case that must be forwarded. The handler also never
+  checks whether the compose client still looks alive before forwarding: a
+  process-group signal can kill the client before the handler runs, and
+  skipping delivery in that case is precisely what orphans the in-container
+  process.
+- **Delivery is one `docker compose exec -T -u root` round trip per signal,
+  targeting the process *group*.** `-u root` is used uniformly for both
+  `user-exec` and `root-exec`, not matched to the launching user: `root-exec`'s
+  root-owned targets require root to signal at all, and a single code path was
+  preferred over branching per verb. The pid-file cleanup exec below is
+  `-u root` for the same reason. The recorded pid is always a session and
+  process-group leader, and the forwarded command routinely forks (a
+  `zsh -c '...; sleep ...'` shape does), so `kill -<sig> -<pid>` — with a
+  bare-pid fallback — is what actually stops the whole job instead of leaving
+  children reparented to pid 1. The bounded wait for a pid file that has not
+  been written yet (~2s, 100 × 20ms) runs *inside* that same exec rather than
+  as a host-side poll, which would cost a ~72ms round trip per iteration.
+  `</dev/null` on the delivery exec is mandatory, not defensive: without it
+  the forwarding exec attaches the caller's stdin and eats bytes destined for
+  the real command.
+- **The delivery helper treats the pid file as untrusted input.** It runs as
+  root for every session — `user-exec` included — against a file in a
+  world-writable directory, so before it signals anything it requires: a
+  plain regular file (never a symlink, which as root would otherwise be an
+  arbitrary-file read); a `<pid> <start-time>` record with both fields
+  numeric and `pid > 1` (`kill -<sig> -1` means "every process I can
+  signal", so a forged `1` would escalate one Ctrl-C into a container-wide
+  kill); a `/proc/<pid>` start time still equal to the recorded one; and a
+  target process owned by the *same uid as the pid file itself*. That last
+  check is what re-imposes the privilege bound the always-root delivery
+  otherwise removes — a `${HOST_USER}`-owned pid file can only ever get a
+  `${HOST_USER}`-owned process group signalled, which that user could have
+  done directly. A same-uid process can still point its own pid file at
+  another of its own process groups; that is a signal it was already
+  entitled to send.
+- **A refused delivery says so.** The helper's exit codes are `0` delivered,
+  `3` the record failed verification, `4` nothing alive left to signal, `5`
+  the pid file never appeared within the bound, `6` the path is not a
+  regular file. Only `4` is silent — a process that finished first is a
+  normal race, not a failure. `3` and `6` are the tampering-shaped outcomes
+  and each gets its own warning, distinct from `5`'s benign "did not record
+  a pid in time", so a signal that was correctly refused never looks like a
+  signal that was delivered.
+- **The host waits for the in-container process, and re-waits across trap
+  interruptions.** A trap-interrupted `wait` returns `128+sig` *without*
+  reaping the child, so a second `wait` on the same pid is what recovers the
+  command's real exit status. That re-wait is guarded by `kill -0` on the
+  client, because re-waiting an already-reaped pid makes bash report `not a
+  child of this shell` and return `127`, corrupting the status.
+- **The pid file is removed only when a signal channel was actually opened.**
+  Cleaning up unconditionally would add a full compose-exec round trip (~17% of
+  the ~420ms end-to-end call) to every `user-exec` to delete four bytes; the
+  shim's own opportunistic prune and the per-container tmpfs lifetime bound the
+  leftovers instead.
+- **A pre-shim container degrades to today's direct exec.** `user-exec` does
+  not recreate containers, so an instance still running an older image is the
+  expected upgrade path. The image label is checked first (one `docker
+  inspect`, ~15ms); when it is missing, the command runs unshimmed with a
+  warning naming `ai-sandbox <name> build` (suppressed when the inspect failed
+  outright — almost always "no such container", where the warning would only
+  talk over the real error), and the traps are *not* installed —
+  a trap that cannot deliver would swallow the SIGTERM that currently aborts
+  the wrapper, turning a clean abort into a hang. A backstop covers the
+  label-lies case: exit `126`/`127` **and** no pid file means the OCI runtime
+  failed before the shim ran, so the command never started and re-running it
+  unshimmed is safe. A command that genuinely exits `126`/`127` always leaves a
+  pid file behind, which is what makes that discriminator exact. The backstop
+  asks with a `[ -L ]`-guarded probe script rather than a bare `test -e`,
+  because its answer decides whether the command runs a *second* time: run as
+  root, `test -e` follows a planted symlink and would answer about some other
+  file entirely — reporting "absent" for a command that did run. "Not a
+  regular file" is therefore its own answer, and the response to it is a
+  warning and no re-run.
+
+One limitation is inherent to the caller's shell and cannot be fixed here:
+bash sets SIGINT and SIGQUIT to `SIG_IGN` for an asynchronous list when job
+control is off, and a signal ignored on entry to a shell cannot be trapped. A
+supervisor that launches `ai-sandbox <name> user-exec ... &` from an ordinary
+non-interactive script therefore hands `ai-sandbox` a process in which
+`trap ... INT` silently does nothing. SIGTERM is the reliable out-of-band abort
+for that launch shape; SIGHUP and the PTY case are unaffected. This is
+documented rather than warned about, because a warning would fire on every
+backgrounded invocation regardless of whether anyone ever sends SIGINT.
+
+`plan/notes/exec-signal-forwarding-design.md` carries the probe-by-probe
+empirical basis for every decision above, including the measured cost (+9ms on
+the happy path) and the alternatives that were rejected.
+
 ### SSH agent forwarding is decoupled from the host path
 
 The container needs the host's `ssh-agent` — without it, `git push` over SSH
@@ -755,23 +1074,257 @@ Troubleshooting pointer: `ai-sandbox user-exec zsh -c 'ssh-add -l'` inside
 the container should list host keys; a real end-to-end check is `ssh -T
 git@github.com` looking for `successfully authenticated`.
 
+### Mirror-mode Claude credentials
+
+Mirror mode mirrors the host's Claude Code plugin state (`~/.claude`) into the
+container, but it does not mirror the host's live login. `--clean` is the only
+path that authenticates from a copy of the host session
+(`ensure_clean_slate_credentials()`'s Keychain read in `src/credentials.sh`,
+injected via `AI_SANDBOX_CREDENTIALS_JSON_B64` and the container-side writer
+`docker/rootfs/etc/cont-init.d/04-write-credentials`) — a path this mechanism
+deliberately does not touch or extend. Mirror mode instead accepts a token the
+caller already holds and never goes looking for one itself. The boundary is a
+hard requirement, not an implementation detail: Claude Code's `invalid_grant`
+handler wipes the *losing* credential store to empty the moment two
+independent refreshers share one refresh token, so the container's credential
+must be a genuinely separate account from whatever the host is logged in as,
+never a copy of it. `plan/notes/credential-source-decision.md` carries the
+full rationale for requiring a dedicated account.
+
+**Where the credential comes from.** The caller supplies a token via
+`AI_SANDBOX_CLAUDE_TOKEN_FILE=<absolute path>` — a regular, readable file
+whose single non-blank line is a `claude setup-token` value (`sk-ant-oat01-…`,
+validated against `^sk-ant-[A-Za-z0-9_-]+$`, 20–4096 characters). The token
+itself is never an `ai-sandbox` input in any other form: it never appears in
+argv, and it is read straight from the file into `jq --rawfile`, so it never
+becomes a shell variable or crosses a `set -x` trace either. `src/claude-
+credentials.sh` owns this whole path and is deliberately kept separate from
+`src/credentials.sh` — keeping the `--clean` Keychain boundary and the
+mirror-mode intake path in two files is what makes the boundary legible. With
+no input at all, mirror mode's behavior is unchanged from before this
+mechanism existed (no error, no new host state); an input that's present but
+unusable (missing file, multiple non-blank lines, wrong shape) is a
+fail-closed error before any container starts, and it is never silently
+dropped — `--clean` combined with a supplied token warns rather than ignoring
+it silently, since `--clean` has its own, disjoint credential path.
+
+**The per-instance artifact.** `ensure_mirror_mode_credentials()` writes the
+accepted token into a synthesized credential object at
+`${XDG_CACHE_HOME:-$HOME/.cache}/ai-sandbox/<instance>/claude-credentials.json`,
+mode `0600` (created via `umask`, never create-then-`chmod`):
+
+```json
+{
+  "claudeAiOauth": {
+    "accessToken": "<the supplied token>",
+    "refreshToken": null,
+    "expiresAt": 1820187123000,
+    "scopes": ["user:inference"],
+    "subscriptionType": null,
+    "rateLimitTier": null
+  }
+}
+```
+
+`scopes: ["user:inference"]` is load-bearing, not decorative: Claude Code's
+stored-credential arm is the last rung of its auth precedence ladder and gates
+on `lx(r?.scopes) && r?.accessToken`, where `lx()` checks for exactly that
+scope value — the same one the proven `CLAUDE_CODE_OAUTH_TOKEN` env route
+synthesizes for itself. `refreshToken` is `null`, not `""` (Claude Code's own
+"logged out" predicate trips on `""`, not `null`), and it is *never* a real
+refresh token under any circumstances: the input contract accepts a bare
+token string, not a full `claudeAiOauth` object, which structurally rules out
+ever forwarding a real refresh token and duplicating it across host and
+container. `expiresAt` is a far-future sentinel that only suppresses Claude
+Code's local proactive-refresh check; it makes no claim about the token's
+real server-side lifetime, so an actually-expired setup-token still surfaces
+as a plain 401 rather than a friendly "session expired" message.
+
+**Write-in-place is a hard constraint — the opposite of this codebase's usual
+convention.** Every write to the artifact truncates the existing file in
+place (`> file`, preserving its inode) — never `mktemp` + `mv`. This is the
+*opposite* of the atomic-write idiom used elsewhere in this project
+(`src/utils.sh`, `src/status.sh`) and of `flow-claude`'s own deliberate
+`account-config.sh` atomic-write contract. The reason: the artifact is
+bind-mounted into a live container, and a host-side rename-replace of a bind
+source leaves the mount root at `…//deleted` and the container-side path
+permanently `ENOENT` for the rest of the container's life — verified directly
+against Docker Desktop's virtiofs. Any future host-side writer of this file
+(including on the `flow` side, since `flow-claude`'s own token store is what
+feeds this path) must honor the same constraint; it cannot be left implicit.
+
+**The compose fragment and the mirror/clean-slate selection.**
+`docker/docker-compose.claude-credentials.yaml` is a static fragment
+(following the shape of `docker-compose.mirror-claude.yaml`/
+`docker-compose.claude-auth.yaml`) that binds the artifact over
+`${HOST_HOME}/.claude/.credentials.json` — a nested single-file bind stacked
+on top of `docker-compose.mirror-claude.yaml`'s directory bind (Docker
+applies the parent bind first regardless of `-f` order, but `src/index.sh`
+lists the fragment immediately after `mirror-claude.yaml` so a reader sees the
+stacking in file order). This is what turns the historical mirror-vs-clean-
+slate either/or into an additive choice: mirror mode keeps
+`docker-compose.mirror-claude.yaml` and *additionally* gets the credentials
+fragment when a credential artifact exists and is a non-empty regular file
+(checked right at the `COMPOSE_FILES` assembly site, because a missing bind
+source would otherwise make Docker mount a *directory* over the credential
+path). Clean-slate mode's own path — `docker-compose.claude-auth.yaml`,
+gated on `AI_SANDBOX_CREDENTIALS_JSON_B64`, and the container-side writer
+`docker/rootfs/etc/cont-init.d/04-write-credentials` — stays untouched and
+clean-slate-only; the two credential mechanisms remain mutually exclusive
+because the outer `CLEAN_SLATE` branch already partitions them.
+
+Neither this fragment's single-file bind nor `docker-compose.mirror-claude.yaml`'s
+parent directory bind carries `:ro`, and both omissions are load-bearing: a
+refresh write stages `.credentials.json.tmp.<8 hex>` plus two lock files
+(`.storage-write`, `.oauth_refresh.lock`) in the *target's* directory — the
+mirrored host `~/.claude` — and `EROFS` there is rethrown rather than falling
+back, so a `:ro` mirror bind would silently lose a refreshed token to memory
+only.
+
+**Why the design works at all.** `rename()` over a single-file bind mount
+returns `EBUSY`, which is inside Claude Code's own write-fallback set
+(`{EXDEV, EPERM, EEXIST, EBUSY}`), so its normal temp-file-plus-rename
+credential write degrades transparently to an in-place truncate-and-rewrite
+of the bound file. That is a load-bearing dependency on the observed behavior
+of **Claude Code 2.1.261** specifically, not an inferred guarantee of the
+credential file format — a future Claude Code release that changes its write
+algorithm (drops the in-place fallback, or handles `EBUSY` differently) could
+silently break token refresh under this transport. `src/claude-credentials.sh`'s
+own header comment carries the same caveat next to the code it governs, so an
+implementer changing that file sees it in place.
+
+An alternative shape — binding only a directory via
+`CLAUDE_SECURESTORAGE_CONFIG_DIR`, which Claude Code's own path resolution
+(`A_()`) uses to relocate *only* `.credentials.json` while leaving the rest of
+`~/.claude` alone — was verified to work too, and would have avoided the
+nested-bind/`EBUSY` dependency entirely. It was rejected for one decisive
+reason: it is invisible to anything that redirects or clears the variable,
+and `flow-claude` — the primary consumer of this whole path — does exactly
+that (it `unset`s any inherited `CLAUDE_SECURESTORAGE_CONFIG_DIR` on its
+account branch, and sets it to the empty string on its token-free branch to
+pin storage back to the machine default when it redirects `CLAUDE_CONFIG_DIR`
+for its own shadow config). Under that shape an in-container `flow-claude`
+invocation would look for the credential in a directory that has none and die
+at `/login` — precisely the defect this whole mechanism exists to remove. The
+nested single-file bind puts the credential at the *machine-default* path
+instead, so every route finds it: bare `claude`, a redirected
+`CLAUDE_CONFIG_DIR`, and an explicitly emptied `CLAUDE_SECURESTORAGE_CONFIG_DIR`
+alike.
+
+**The mount point and the stray-file hazard.** On a Keychain-only host,
+`~/.claude/.credentials.json` does not exist before the first credentialed
+launch — precisely the case that trips Docker's own bind-mount-point
+creation: left alone, Docker creates the mount point on the host as a
+root-owned, world-readable (`0644`) empty file and leaves it behind after the
+container exits. `ensure_claude_credentials_mount_point()`
+(`src/claude-credentials.sh`) pre-creates it instead — empty, `0600`, owned by
+the invoking user — but only when the path doesn't already exist; a
+pre-existing file, with any content, is never truncated, chmod'ed, or
+removed. It records a two-line marker (`mountpoint=`, `claude_dir_created=`)
+in the per-instance cache directory so teardown can tell what this instance
+is entitled to remove.
+
+**Container identity: presence, never the token.**
+`docker/docker-compose.yaml`'s `ai.sandbox.claude-credentials` label —
+following the `ai.sandbox.add-host`/`ai.sandbox.mounts` precedent — carries a
+boolean **presence** value, compared by `running_config_matches()`
+(`src/utils.sh`) alongside the container's other composition dimensions (see
+[Config persistence and restore](#config-persistence-and-restore) below). It
+is set from exactly the condition that decides whether the credentials
+fragment joins `COMPOSE_FILES`, so the label and the container's actual mount
+set cannot drift apart. It never carries the token, a hash, or a fingerprint:
+under this transport a *rotated* token is picked up live by Claude Code's
+credentials-file mtime-poll watcher (about two seconds, no container
+restart), so token rotation must not — and does not — force a recreate; only
+credential presence/absence changes the container's real composition. The
+dimension also persists as the eleventh, additive field (`claude_credentials`)
+of the `ai.sandbox.config` record (see below), so a later flagless
+`ai-sandbox <name> enter` reproduces a credentialed instance without
+re-supplying the token or triggering a spurious recreate prompt — gated on
+the per-instance artifact still existing, since Docker would otherwise mount
+a directory over a vanished bind source.
+
+**Teardown.** `delete` and `clean` remove the per-instance artifact and its
+marker unconditionally (both are derived from the instance name alone, inside
+a directory `ai-sandbox` created). The shared mount point at
+`${HOME}/.claude/.credentials.json` is different: every mirror-mode instance
+binds its own source over that one host path, so removing it is gated on four
+conditions together — the marker names it (read from the marker, not
+re-derived, so a teardown under a different `$HOME` can't target the wrong
+file), it is still a plain regular file, it is still empty (a host `claude`
+login between creation and teardown writes a real credential there, and that
+is never removed), and no *other* managed instance is currently running with
+a credential (checked via `docker ps --filter label=ai.sandbox.managed=true
+--filter label=ai.sandbox.claude-credentials=true` — Docker's own
+running-container list doubles as the reference count, chosen over a durable
+counter file specifically to avoid leaking state across a crash or a
+`docker rm` outside `ai-sandbox`). Because the marker is per-instance and
+goes with the instance, a teardown that skips removal for the cross-instance
+reason leaves the mount point behind **permanently** — a zero-length `0600`
+file at `${HOME}/.claude/.credentials.json`. This is a deliberate, accepted
+outcome, not a bug: it is not a secret, Claude Code tolerates it (its
+plaintext credential store JSON-parses it and returns `null` on read
+failure), the next instance to start reuses it as-is, and a host-side
+`claude login` overwrites it like any other empty placeholder. `ai-sandbox`
+announces this specific outcome on stderr, since it is the one path that
+leaves credential-mechanism host state behind for good; `stop` removes
+nothing at all, since the same container is started again through the same
+bind.
+
+**The `ANTHROPIC_API_KEY` precedence gotcha.** `docker/docker-compose.yaml`
+passes the host's `ANTHROPIC_API_KEY` into every container unconditionally.
+Claude Code's own precedence ladder puts it *above* the stored credential
+this mechanism places: it wins outright and silently in headless (`-p`) mode
+— the mode `flow-claude` uses most — and prompts for approval interactively.
+A host with that variable exported therefore does not use the credential
+`ai-sandbox` just staged, with nothing on screen to explain why unless
+`warn_anthropic_api_key_precedence()` (`src/claude-credentials.sh`) fires its
+one-line stderr warning, which it does whenever both a staged credential and
+a non-empty host `ANTHROPIC_API_KEY` are present.
+
+**The at-rest security tradeoff** — the plaintext token in the per-instance
+cache directory, the transient `.credentials.json.tmp.<hex>` staging file
+that briefly appears in the real host `~/.claude` during a refresh, and the
+fact that container and host authenticate as different accounts by design —
+is stated for users in
+[README.md's "Claude Code credentials in sandbox mode"
+section](../README.md#claude-code-credentials-in-sandbox-mode).
+
+Every empirical claim above (the `EBUSY` fallback, the nested-bind
+verification, the `CLAUDE_SECURESTORAGE_CONFIG_DIR` relocation scope, the
+refresh-token collision hazard) was established against Claude Code 2.1.261
+specifically; `plan/notes/claude-code-credential-resolution.md` carries the
+full probe-by-probe empirical basis.
+
 ### Config persistence and restore
 
 `docker/docker-compose.yaml` writes a single canonical label,
-`ai.sandbox.config`, capturing every config-changing CLI input as
+`ai.sandbox.config`, capturing every config-changing input as
 base64-encoded JSON: `profiles`, `mode`, `no_isolate_config`, `clean_slate`,
 `marketplaces`, `plugins`, `enable_all_plugins`, `allow_egress`,
-`static_playground`, `add_host`, plus a `version` field (currently always
-`1`, present for future extensibility — no code branches on it today;
-`allow_egress` was added as an additive eighth field, `static_playground` as
-an additive ninth field, and `add_host` as an additive tenth field, none of
-them bumping `version`). `src/index.sh` assembles this JSON after the
-CLI-merge phase (once `PROFILES`/`MODE_OVERRIDE`/`NO_ISOLATE_CONFIG`/
+`static_playground`, `add_host`, `claude_credentials`, plus a `version` field
+(currently always `1`, present for future extensibility — no code branches on
+it today; `allow_egress` was added as an additive eighth field,
+`static_playground` as an additive ninth field, `add_host` as an additive
+tenth field, and `claude_credentials` as an additive eleventh field, none of
+them bumping `version`). The first ten fields are CLI-flag inputs;
+`claude_credentials` is the odd one out — a boolean recording whether this
+instance carries a mirror-mode Claude credential, whose *input* is the
+`AI_SANDBOX_CLAUDE_TOKEN_FILE` environment variable rather than a flag, but
+which persists and restores through this same record — see
+[Mirror-mode Claude credentials](#mirror-mode-claude-credentials) above for
+how it's resolved. `src/index.sh` assembles this JSON after the CLI-merge
+phase (once `PROFILES`/`MODE_OVERRIDE`/`NO_ISOLATE_CONFIG`/
 `CLEAN_SLATE`/`CLI_MARKETPLACES`/`CLI_PLUGINS`/`CLI_ENABLE_ALL`/
-`CLI_ALLOW_EGRESS`/`STATIC_PLAYGROUND`/`CLI_ADD_HOST` are all final) and
-exports it as `AI_SANDBOX_CONFIG_B64`, mirroring the
+`CLI_ALLOW_EGRESS`/`STATIC_PLAYGROUND`/`CLI_ADD_HOST`/`CLAUDE_CREDENTIALS`
+are all final) and exports it as `AI_SANDBOX_CONFIG_B64`, mirroring the
 `AI_SANDBOX_CREDENTIALS_JSON_B64` pattern already used for clean-slate
-credentials (`src/credentials.sh`). Marketplaces, plugins, and allow-egress
+credentials (`src/credentials.sh`). That credential pattern itself now
+covers only the clean-slate path: mirror mode's own, separate-account
+credential is carried by a different mechanism entirely — a bind-mounted
+per-instance file, never a JSON-label passthrough — described in
+[Mirror-mode Claude credentials](#mirror-mode-claude-credentials) above.
+Marketplaces, plugins, and allow-egress
 specs are persisted as the **CLI deltas** (`CLI_MARKETPLACES`/`CLI_PLUGINS`/
 `CLI_ALLOW_EGRESS`), not a profile-merged effective set — for
 marketplaces/plugins, the profile-contributed entries are reproduced for
@@ -811,7 +1364,10 @@ passed this invocation (the existing `CONFIG_FLAGS_PROVIDED != true` gate)
 and a container (running or stopped) already exists for `SANDBOX_NAME`.
 
 When triggered, this reads only the `ai.sandbox.config` label, base64-decodes
-and extracts each field via `jq`, and rehydrates all ten input globals.
+and extracts each field via `jq`, and rehydrates all eleven input globals
+(including `CLAUDE_CREDENTIALS`, rehydrated from the `claude_credentials`
+field per [Mirror-mode Claude credentials](#mirror-mode-claude-credentials)
+above).
 Each field is only assigned when present, so a missing or empty label is a
 natural no-op. **There is no fallback of any kind** — a container with no
 `ai.sandbox.config` label (including any container created before this label
@@ -844,22 +1400,44 @@ dropping (with a warning) any entry that fails.
 container's labels against the current invocation's freshly-resolved
 effective values across the full derived-config dimension set: image tag,
 `ai.sandbox.profile-hash`, `ai.sandbox.mode`, `ai.sandbox.no-isolate-config`,
-`ai.sandbox.docker-proxy`, `ai.sandbox.clean-slate`, and eight additional
+`ai.sandbox.docker-proxy`, `ai.sandbox.clean-slate`, and ten additional
 derived labels — `ai.sandbox.marketplaces`, `ai.sandbox.plugins`,
 `ai.sandbox.enable-all-plugins`, `ai.sandbox.allow-egress`,
-`ai.sandbox.static-playground`, `ai.sandbox.add-host`, `ai.sandbox.lan-cidr`,
-`ai.sandbox.host-listen-ports` — compared against the effective
+`ai.sandbox.static-playground`, `ai.sandbox.add-host`, `ai.sandbox.mounts`,
+`ai.sandbox.lan-cidr`, `ai.sandbox.host-listen-ports`,
+`ai.sandbox.claude-credentials` — compared against the effective
 `AI_SANDBOX_MARKETPLACES`/`AI_SANDBOX_PLUGINS`/`AI_SANDBOX_ENABLE_ALL_PLUGINS`/
 `AI_SANDBOX_ALLOW_EGRESS`/`STATIC_PLAYGROUND`/`AI_SANDBOX_ADD_HOST`/
-`AI_SANDBOX_LAN_CIDR`/`AI_SANDBOX_HOST_LISTEN_PORTS` values (the first three
+`AI_SANDBOX_MOUNTS`/`AI_SANDBOX_LAN_CIDR`/`AI_SANDBOX_HOST_LISTEN_PORTS`/
+`AI_SANDBOX_CLAUDE_CREDENTIALS`
+values (the first three
 are the same values the container's `10-plugin-setup` init consumes;
 `AI_SANDBOX_ALLOW_EGRESS` and `AI_SANDBOX_ADD_HOST` are simply
 `CLI_ALLOW_EGRESS`/`CLI_ADD_HOST` joined with `|`, since neither flag has a
-profile-level value to merge in; `ai.sandbox.static-playground` skips that
-derived-env-var indirection entirely and compares directly against the
-plain `STATIC_PLAYGROUND` global, since the flag has no profile-level or
-CLI-merge step of its own; `ai.sandbox.lan-cidr`/`ai.sandbox.host-listen-ports`
-are covered separately below). An explicit invocation that changes any of
+profile-level value to merge in; `ai.sandbox.static-playground` and
+`ai.sandbox.claude-credentials` both skip that derived-env-var indirection
+entirely and compare directly against a plain boolean global
+(`STATIC_PLAYGROUND`, `AI_SANDBOX_CLAUDE_CREDENTIALS`) with no profile-level
+or CLI-merge step of its own — the latter is set from exactly the same
+condition that decides whether `docker-compose.claude-credentials.yaml` joins
+`COMPOSE_FILES` (see [Mirror-mode Claude
+credentials](#mirror-mode-claude-credentials) above), with `:-false` defaults
+on both sides so a container created before the label existed compares equal
+rather than false-positiving into a recreate prompt; `ai.sandbox.mounts` is
+the odd one out in the opposite direction — it is derived purely from profile
+*content* (the composed
+`mounts:` set, `|`-joined `src:dst:mode`), with no CLI flag feeding it, so
+editing a profile's `mounts:` list is what changes it, and both sides are
+compared in `${...:-}` default form so a container created before the label
+existed compares equal instead of provoking a spurious recreate prompt;
+`ai.sandbox.lan-cidr`/`ai.sandbox.host-listen-ports`
+are covered separately below). The enumeration above is in the `docker
+inspect` format string's own field order, and `ai.sandbox.claude-credentials`
+sits LAST in it deliberately: appending the newest dimension rather than
+slotting it in beside the other booleans leaves every field position ahead of
+it unchanged, so the positional `IFS` read that unpacks the single inspect
+line — and every already-running container's label set — stays aligned.
+An explicit invocation that changes any of
 these (e.g. `enter --add-marketplace NEW`, `enter --allow-egress
 1.2.3.4:443`, `enter --add-host myhost:10.0.0.5`, or `enter
 --static-playground` on a container created without it) is now correctly

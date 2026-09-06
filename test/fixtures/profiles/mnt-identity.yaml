@@ -1,0 +1,5 @@
+metadata:
+  name: mnt-identity
+  version: "1.0.0"
+mounts:
+  - src: mnt-data/seed.txt

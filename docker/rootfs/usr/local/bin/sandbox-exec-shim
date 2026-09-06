@@ -1,0 +1,143 @@
+#!/bin/sh
+# sandbox-exec-shim -- record this process's own pid (bound to this specific
+# invocation), then exec the caller's argv unmodified.
+#
+# Installed on the hot path of every `ai-sandbox ... user-exec`/`root-exec`
+# call (see docker/Dockerfile.base and docker/docker-compose.yaml), which is
+# why this is /bin/sh rather than bash: no bash features are needed and the
+# dependency surface stays minimal (measured startup cost is inside the
+# noise either way -- see plan/notes/exec-signal-forwarding-design.md).
+#
+# The host passes a per-invocation pid-file path via the
+# AI_SANDBOX_EXEC_PID_FILE environment variable -- not argv -- specifically
+# so "$@" below stays exactly the caller's argv, with no shift and no chance
+# of a first-argument collision. This shim never forks: it records its own
+# $$ and then `exec`s, so the recorded pid *is* the final process for the
+# lifetime of the command, with no wrapper-process indirection for a signal
+# sender to account for.
+#
+# The record is `<pid> <start-time>`, not a bare pid. The pid directory is
+# world-writable (mode 1777), so a bare pid is only a *plausible number*: any
+# co-resident same-uid process could overwrite it and redirect the host's
+# root-privileged `kill` at a process of its choosing. The start time
+# (/proc/<pid>/stat field 22, clock ticks since boot) is assigned by the
+# kernel at fork and survives execve, so pairing it with the pid names one
+# specific process *instance* -- which also closes the recycled-pid window
+# the design note lists as a residual risk. The in-container delivery helper
+# (AI_SANDBOX_EXEC_SIGNAL_HELPER, src/utils.sh) re-reads it at signal time
+# and refuses to deliver on a mismatch.
+#
+# Every recording failure (missing/foreign token, unwritable directory,
+# unreadable /proc) is non-fatal -- the real command still runs unrecorded
+# rather than failing the caller's invocation. The one loud case is a path
+# that is already occupied: nothing legitimate can be there, because the host
+# mints a fresh per-invocation path, so it is reported rather than followed.
+#
+# See plan/notes/exec-signal-forwarding-design.md for the full contract this
+# implements (pid-token shape, tmpfs mount, pid-file lifecycle, prune
+# threshold, invocation binding, symlink safety, stale-container fallback).
+
+PID_DIR=/run/ai-sandbox/exec-pids
+PRUNE_THRESHOLD=64
+
+if [ "$#" -eq 0 ]; then
+    echo 'sandbox-exec-shim: no command given' >&2
+    exit 2
+fi
+
+# Read /proc/<pid>/stat field 22 (start time) into _starttime; return 1 when
+# it cannot be read or does not look like a number.
+#
+# The comm field (2) is parenthesized and may itself contain spaces and
+# ')', so the split is on the LAST ') ' in the line -- after which the
+# remaining fields are fixed-position and start time is the 20th. (`awk
+# '{print $22}'` gets this wrong for a command name containing a space.)
+#
+# `set --` inside a function replaces only that function's own positional
+# parameters, so the caller's "$@" -- the command this shim must exec --
+# is untouched.
+_starttime=''
+read_starttime() {
+    _starttime=''
+    _line=''
+    read -r _line 2>/dev/null < "/proc/$1/stat" || return 1
+    _rest="${_line##*') '}"
+    [ "${_rest}" != "${_line}" ] || return 1
+    # shellcheck disable=SC2086 # deliberate: splitting a fixed-format /proc line into fields
+    set -- ${_rest}
+    [ "$#" -ge 20 ] || return 1
+    case "${20}" in
+        '' | *[!0-9]*) return 1 ;;
+    esac
+    _starttime="${20}"
+}
+
+_pid_file="${AI_SANDBOX_EXEC_PID_FILE:-}"
+
+case "${_pid_file}" in
+    "${PID_DIR}"/?*)
+        _n=0
+        for _f in "${PID_DIR}"/*; do
+            # `-L` as well as `-e`, so a dangling symlink counts (and does
+            # not look like the unmatched-glob case this `break` detects).
+            [ -e "${_f}" ] || [ -L "${_f}" ] || break
+            _n=$((_n + 1))
+        done
+        if [ "${_n}" -gt "${PRUNE_THRESHOLD}" ]; then
+            _stale=''
+            for _f in "${PID_DIR}"/*; do
+                [ -e "${_f}" ] || [ -L "${_f}" ] || continue
+                if [ -L "${_f}" ] || [ ! -f "${_f}" ]; then
+                    # Never read through a symlink (or any non-regular entry)
+                    # found here: nothing legitimate creates one, and reading
+                    # it would open an attacker-chosen file as this user.
+                    # `rm` does not follow symlinks, so sweeping it away
+                    # removes the link itself, never its target.
+                    _stale="${_stale} ${_f}"
+                    continue
+                fi
+                _p=''
+                # Two fields: the record is `<pid> <start-time>`, and a
+                # single-variable `read` would take the whole line -- making
+                # every live entry look malformed and get swept.
+                read -r _p _rest 2>/dev/null < "${_f}" || _p=''
+                case "${_p}" in
+                    '' | *[!0-9]*) _stale="${_stale} ${_f}" ; continue ;;
+                esac
+                kill -0 "${_p}" 2>/dev/null || _stale="${_stale} ${_f}"
+            done
+            if [ -n "${_stale}" ]; then
+                # shellcheck disable=SC2086 # deliberate: _stale is a space-separated
+                # path list built from PID_DIR entries, whose names the host
+                # restricts to [A-Za-z0-9._-] -- no element can contain a space.
+                rm -f -- ${_stale} 2>/dev/null || :
+            fi
+        fi
+        if [ -e "${_pid_file}" ] || [ -L "${_pid_file}" ]; then
+            # The host mints a fresh path per invocation, so an occupied one
+            # means another process in the container got there first. Under
+            # `root-exec` this shim runs as root, and following a planted
+            # symlink would be a root-privileged create-or-truncate of an
+            # attacker-chosen file.
+            echo 'sandbox-exec-shim: warning: not recording a pid: something already exists at the pid-file path' >&2
+        elif read_starttime "$$"; then
+            # noclobber makes the create O_EXCL, which fails on anything
+            # already at the path -- including a symlink planted between the
+            # test above and this write -- rather than following it. Not run
+            # in a subshell: this is the hot path of every exec, and `set +C`
+            # below restores the option without paying a fork.
+            #
+            # The `2>/dev/null` goes BEFORE the output redirection: they are
+            # applied left to right, so putting it after would let the
+            # shell's own "cannot create" message reach the caller's stderr.
+            set -C
+            printf '%s %s\n' "$$" "${_starttime}" 2>/dev/null > "${_pid_file}" || :
+            set +C
+        fi
+        ;;
+    *)
+        : # no token, or a path outside PID_DIR: run unrecorded rather than fail
+        ;;
+esac
+
+exec "$@"

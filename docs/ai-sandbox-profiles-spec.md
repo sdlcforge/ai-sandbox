@@ -8,7 +8,7 @@ A profile is the unit of environment configuration for ai-sandbox. Profiles repl
 
 ## Profile concept
 
-A **profile** is a YAML file that defines a reproducible ai-sandbox environment. A profile names the apt packages to install, the Claude Code plugins to enable, the skill/hook/agent files to copy in, the network allow-list additions, and the container mode (`mirror` vs. `static`). Profiles can be composed: running `ai-sandbox start --profile base --profile docker` merges both profiles before building or starting.
+A **profile** is a YAML file that defines a reproducible ai-sandbox environment. A profile names the apt packages to install, the Claude Code plugins to enable, the skill/hook/agent files to copy in, the host paths to bind-mount, the network allow-list additions, and the container mode (`mirror` vs. `static`). Profiles can be composed: running `ai-sandbox start --profile base --profile docker` merges both profiles before building or starting.
 
 Profiles replace ad-hoc CLI flags for configuring the container's contents. They are the primary interface for customizing the environment and for sharing a reproducible setup with teammates or across projects.
 
@@ -68,6 +68,28 @@ hooks:
 agents:
   - src: agents/planner.md
     dst: /home/user/.claude/agents/planner.md
+
+# Host paths to bind-mount into the container at run time (not copied at build
+# time, unlike skills/hooks/agents). `~`, `${HOME}`, and `$HOME` are the only
+# expansions performed -- no other variable, and no shell evaluation.
+mounts:
+  # Identity mount: dst defaults to the resolved src, matching what
+  # ~/.config/ai-sandbox/volume-maps and the file:// marketplace auto-mount
+  # already do. Read-write by default.
+  - src: ~/.local/share/my-plugin-marketplace
+
+  # A relative src resolves against the profile file's directory, exactly like
+  # a skills/hooks/agents src. Give dst explicitly whenever the container path
+  # should differ from the host path.
+  - src: fixtures/seed-data
+    dst: /opt/seed-data
+    read_only: true
+
+  # optional: true downgrades a missing host src from a hard error to a
+  # warning-and-skip, so one profile can be shared across machines that do not
+  # all have the path.
+  - src: ${HOME}/.cache/my-optional-tool
+    optional: true
 
 # Environment variable names the profile requires.
 # profile-installer validates these are set on the host before building.
@@ -191,6 +213,70 @@ Hook files to copy into the container. Same `{src, dst}` structure and resolutio
 
 Agent definition files to copy into the container. Same `{src, dst}` structure and resolution rules as `skills`.
 
+#### `mounts` (list of objects)
+
+Host paths to bind-mount into the container at run time. Unlike `skills`, `hooks`, and `agents` — which copy content into the image at build time — a `mounts` entry produces a `volumes:` entry in the generated compose override, so the host and the container see the same live directory or file. It is the profile-level equivalent of a `~/.config/ai-sandbox/volume-maps` line, and the mechanism a profile uses to declare a mount it knows it needs rather than requiring a hand edit to a global, user-owned file.
+
+The field is named `mounts` rather than `volumes` because it declares bind mounts only: named Docker volumes, tmpfs mounts, and the container's own internal plumbing are not expressible here and are not intended to be.
+
+| Field | Type | Required | Default | Description |
+|-------|------|----------|---------|-------------|
+| `src` | string | yes | — | Host path to bind. Expanded and resolved per [`src` and `dst` resolution](#src-and-dst-resolution) below; the result is always absolute. Must exist on the host unless `optional: true`. |
+| `dst` | string | no | the resolved `src` | Absolute container path to bind it at. The default is an identity mount, matching `volume-maps` and the `file://` marketplace auto-mount. |
+| `read_only` | boolean | no | `false` | `true` binds the path read-only (`:ro`); `false` binds it read-write. |
+| `optional` | boolean | no | `false` | `true` downgrades a missing host `src` from a hard error to a warning, and the entry is dropped. |
+
+Unknown keys inside a mount entry produce a warning and are ignored, mirroring the top-level unknown-key rule.
+
+##### Read-write by default, spelled `read_only`
+
+The access mode is a boolean named `read_only`, not a string named `mode`. `mode` is already a top-level profile key meaning `mirror` vs. `static`; reusing the token inside a mount entry to mean something unrelated would be a needless reading hazard. `read_only` is also the exact key Compose's own long-form volume syntax uses, so the mapping from the profile field to the emitted bind is obvious in both directions.
+
+The default is **read-write**, which is a deliberate departure from least privilege, taken for three specific reasons:
+
+- It matches the two mechanisms this field replaces or generalizes. `volume-maps` lines and `~/.<plugin>` dot-dir auto-mounts are both read-write; a profile field that silently behaved differently from the `volume-maps` line it is meant to replace would surprise every user migrating one.
+- A read-only default reproduces the exact defect this phase exists to fix. The `file://` marketplace auto-mount is `:ro`, and that is why it cannot serve as the mount for a Claude Code marketplace checkout: the `11-flow-tools-provision` cont-init stage runs the checkout's own `provision-flow-tools.sh`, which builds `flow-mcp` *into* the checkout. Defaulting the new field to `:ro` would ship the same trap under a new name.
+- The failure mode of a wrong read-only default is bad. It surfaces as a permission error deep inside an unrelated build or tool, far from the profile line that caused it, and — for a mount nested inside an already-writable tree — as a silent downgrade of that subtree. The failure mode of a wrong read-write default is that a mount the author intended to protect is writable, which is visible, correctable with one line, and not a privilege *escalation*: everything a `mounts` entry can reach is a path the invoking user already owns on the host.
+
+`read_only: true` is the one-line opt-in, and read-only is the right choice for anything the container only needs to read.
+
+##### `src` and `dst` resolution
+
+`profile-installer` performs exactly one expansion on both `src` and `dst`, and it is not a shell expansion:
+
+- A leading `~/`, or a `src`/`dst` that is exactly `~`, expands to the host's home directory.
+- `${HOME}`, and `$HOME` when not followed by `[A-Za-z0-9_]`, expand to the host's home directory anywhere in the string.
+
+Nothing else is expanded. No other environment variable, no command substitution, no arithmetic, no glob. This is a deliberate departure from `~/.config/ai-sandbox/volume-maps`, which is parsed with `eval` in `generate_volume_override()`: `volume-maps` is machine-local and user-owned, so `eval` there only ever executes what its own owner wrote, whereas a profile is a *shareable* artifact that can arrive from a teammate, a repository, or a marketplace. Inheriting `eval` would make "compose this profile" equivalent to "run this profile author's shell code on my machine". `${HOME}` is carved out because it is the one genuinely machine-varying value a portable profile needs, and expanding it host-side removes any reason for the author to reach for a general mechanism.
+
+After expansion:
+
+- A relative `src` resolves against the directory of the profile file that declared it, exactly like a `skills`/`hooks`/`agents` `src`. An absolute `src` is normalized in place. Symlinks are **not** resolved — Docker resolves the host path itself at container create, and pre-resolving would silently change what a deliberately-symlinked path points at.
+- `dst` must be absolute after expansion; a relative `dst` is an error, since there is no meaningful base path to resolve it against inside the container. `dst` is normalized (duplicate separators collapsed, `.`/`..` segments resolved, trailing separator stripped except for `/`) so that destination comparison is a plain string equality.
+
+A relative `src` with no `dst` therefore yields an identity mount at the *resolved host* path — which is usually not the container path the author wanted. Set `dst` explicitly whenever `src` is relative.
+
+##### Character restrictions
+
+`src` and `dst` must not contain `:`, `|`, or any ASCII control character (`0x00`–`0x1F`). Each is rejected at validation time with a nonzero exit. The three exclusions are each load-bearing for a downstream encoding: `:` is the separator in Docker's short bind syntax and in the `AI_SANDBOX_MOUNTS` per-entry encoding, `|` is the entry separator in that same variable (the convention established by `AI_SANDBOX_MARKETPLACES`), and `0x1F` is the field separator `running_config_matches()` uses to read the `ai.sandbox.mounts` label back out of `docker inspect`. Rejecting them at the profile boundary keeps every downstream parser a plain, unambiguous split.
+
+Spaces and `#` are permitted: the generated compose override emits each entry as a single-quoted YAML scalar precisely so that a path containing them survives (an unquoted ` #` starts a YAML comment mid-scalar, which truncates the entry and silently degrades the bind into an anonymous named volume at the truncated path).
+
+##### Missing `src`
+
+A `src` that does not exist on the host is a **hard nonzero exit**, naming the missing path and the profile that declared it — the same rule `skills`, `hooks`, and `agents` already apply. Two reasons, beyond consistency with the precedent:
+
+- Docker **creates** a missing bind source rather than failing. A typo'd `src` would silently materialize an empty directory on the host at the typo'd path and mount that empty directory into the container, where it presents as "my tool's data vanished" rather than as an error. Host-side existence validation is the only place this is catchable.
+- A mount that silently did not happen is the exact failure this phase exists to remove.
+
+`optional: true` is the escape hatch, and it is the reason the hard error is safe to keep as the default: a profile that legitimately wants a path only some machines have declares it optional and gets a warning-and-skip. Without that opt-in, the only way to express "mount this if present" would be to abandon the profile field and go back to `volume-maps`, which would defeat the field's purpose.
+
+`optional` is consumed entirely host-side. An optional entry whose `src` exists is indistinguishable from a required one in every downstream artifact; an optional entry whose `src` is missing is dropped before any output is produced.
+
+##### `mounts` and container identity
+
+The composed mount set participates in the container-recreate decision through the `ai.sandbox.mounts` label, so editing a profile's `mounts:` list is not a silent no-op on the next `start`. It does **not** participate in the composition hash. Both decisions, and the four-source precedence rule that determines what is actually emitted, are specified in [Declared mounts and mount-source precedence](#declared-mounts-and-mount-source-precedence).
+
 #### `required_env` (list of strings)
 
 Environment variable names the profile requires. `profile-installer` validates that each named variable is present in the host environment before proceeding with a build. Missing required variables cause `profile-installer` to exit nonzero with a message naming the missing variable and the profile that declared it.
@@ -276,7 +362,8 @@ Multiple profiles are composed when `ai-sandbox start --profile a --profile b` i
 
 | Category | Fields | Rule |
 |----------|--------|------|
-| Lists | `packages`, `plugins`, `marketplaces`, `capabilities`, `skills`, `hooks`, `agents`, `network.allow`, `required_env`, `optional_env` | Union. Items from each profile are concatenated; duplicates are deduplicated (for simple string lists). Object lists (`skills`, `hooks`, `agents`) are not deduplicated — identical `{src, dst}` pairs from multiple profiles are kept once. |
+| Lists | `packages`, `plugins`, `marketplaces`, `capabilities`, `skills`, `hooks`, `agents`, `mounts`, `network.allow`, `required_env`, `optional_env` | Union. Items from each profile are concatenated in first-occurrence order. Simple string lists are deduplicated by exact equality. Object lists (`skills`, `hooks`, `agents`) are deduplicated on the resolved `{src, dst}` pair — an identical pair declared by two profiles is kept once. `mounts` is deduplicated on the normalized `dst` alone, per the next row. |
+| Destination-keyed list | `mounts` | Union, deduplicated on the normalized `dst`. The leftmost profile that claims a destination wins. A later entry claiming the same `dst` with an identical `src`, `read_only`, and `optional` is dropped silently; one that differs in any of them is dropped with a warning naming both profiles and which entry won. Composition happens after `src`/`dst` expansion and resolution, so `~/x` and `${HOME}/x` collapse to one entry. |
 | Scalars | `mode`, `setup_script` | Error on conflict. If two composed profiles both set the same scalar to different values, `profile-installer` exits nonzero with a message naming the conflicting profiles and the field. If only one profile sets a scalar, that value is used. If no profile sets a scalar, the field is absent in the merged result and the launcher applies its built-in default. |
 | Boolean OR | `enable_all_plugins` | `true` if any composed profile sets it to `true`; `false` otherwise. |
 | `metadata` | entire block | Ignored. The merged result has no `metadata` block. |
@@ -288,12 +375,13 @@ Multiple profiles are composed when `ai-sandbox start --profile a --profile b` i
 | `marketplaces` | `[string]` | union |
 | `enable_all_plugins` | `bool` | OR |
 | `plugins` | `[string]` | union |
+| `mounts` | `[{src, dst?, read_only?, optional?}]` | union, deduplicated on normalized `dst`, leftmost profile wins |
 
 ### Scalar conflict example
 
 Composing `mirror` (which sets `mode: mirror`) with `static` (which sets `mode: static`) is an error:
 
-```
+```text
 profile-installer: scalar conflict on field "mode":
   profile "mirror" sets mode=mirror
   profile "static" sets mode=static
@@ -323,7 +411,7 @@ A profile is **local** when any `src` path in its `skills`, `hooks`, or `agents`
 
 Profiles installed from `~/.claude/skills/` or `./.claude/skills/` and similar are common examples. `profile-installer` auto-detects this condition when loading a profile and sets `local: true` on the in-memory profile object, emitting a warning:
 
-```
+```text
 warning: profile "my-project" references paths outside its directory and outside
 $XDG_CONFIG_HOME/ai-sandbox/. Setting local=true. This profile may not be usable
 on other machines.
@@ -332,6 +420,19 @@ on other machines.
 `profiles create` sets `local: true` in the written YAML when it auto-discovers paths from `~/.claude` or `./.claude/`.
 
 Local profiles are not inherently unshareable — the profile file itself can be committed to source control and used by a team — but their `src` paths are absolute or relative to the current machine's filesystem layout and may not resolve on another machine. Teammates who clone the profile must update `src` values to match their own filesystem.
+
+### `mounts` does not participate in local detection
+
+A `mounts` entry's `src` never sets `local: true`, and never emits the warning above. This is a deliberate exception, not an oversight.
+
+The rule exists to answer "is the content this profile *ships* reachable on another machine?" A `skills`/`hooks`/`agents` `src` names content the profile carries with it, so a `src` pointing outside the profile's own directory is a genuine portability signal. A `mounts` `src` names a path that belongs to the *host environment* rather than to the profile — that is the entire point of the field — and is almost always absolute and outside both the profile directory and `$XDG_CONFIG_HOME/ai-sandbox/`. Inheriting the rule would therefore set `local: true` on very nearly every profile that declares a mount, which does not add information; it removes it, by making the flag stop distinguishing anything.
+
+Portability of a declared mount is handled by two mechanisms that report on the machine where the answer actually differs, rather than by a flag baked in on the machine where the profile was written:
+
+- A missing `src` is a hard nonzero exit naming the path and the declaring profile — a louder, more actionable signal than `local: true`, delivered exactly where the path is absent.
+- `optional: true` declares up front that a machine without the path is a supported case.
+
+`profiles create` does not auto-discover mounts, so its own `local: true` rule is unaffected.
 
 ## Standard profiles (bundled)
 
@@ -376,7 +477,130 @@ The `<composition-hash>` is a short hash derived from the ordered, resolved list
 
 If any of these files is newer than the image's `docker image inspect .Created` timestamp, the image is considered stale and is rebuilt before starting.
 
+`mounts` is **not** part of the composition-hash input. The hash names an *image*, and a bind mount has no image content: nothing is copied in at build time and no Dockerfile fragment is selected. Including it would fragment the image cache and force a full rebuild every time a mount is added, removed, or repointed, buying nothing. The precedent is `network.allow` / `--allow-egress` / `--add-host`, which are likewise runtime-only, likewise excluded from the hash, and likewise carry their own `ai.sandbox.*` labels instead. `is_build_stale`'s rule 2 above still fires on any profile-YAML edit, including a `mounts:`-only edit, so a redundant rebuild happens anyway — that is a pre-existing over-approximation of build staleness, unchanged and unaffected by this decision. What a `mounts:` edit *must* trigger is a container **recreate**, and that is the [`ai.sandbox.mounts` label](#container-identity-the-aisandboxmounts-label)'s job, not the hash's.
+
 The previous variant-key scheme (`ai-sandbox:<variant>` derived from `--no-chromium`/`--no-docker` flags) is superseded by the profile hash scheme. Images built against specific flag combinations will remain on disk but the launcher will no longer generate them for new invocations.
+
+## Declared mounts and mount-source precedence
+
+`generate_volume_override()` (`src/volume-override.sh`) is the single emission point for every bind mount ai-sandbox adds on top of the static compose files. With the `mounts` field it has four input sources.
+
+| # | Source | Origin | Default mode | Destination |
+|---|--------|--------|--------------|-------------|
+| 1 | `~/.config/ai-sandbox/volume-maps` | machine-local, user-owned file | read-write | `src`, or the `src:dst` form |
+| 2 | profile `mounts:` | composed profile YAML | read-write | `dst`, defaulting to `src` |
+| 3 | `~/.<plugin>` dot-dir auto-mounts | derived from installed Claude Code plugins | read-write | identity |
+| 4 | `file://` marketplace auto-mounts | derived from composed `marketplaces:` entries | read-**only** | identity |
+
+Sources 1, 3, and 4 pre-date this field. `mounts:` is the fourth, and it is an upgrade of an existing mechanism rather than the first one: source 4 already gives a profile a way to reach a host path, but only read-only, only coupled to a `marketplaces:` declaration (which forces `metadata.local: true`), and only for the one path shape a marketplace manifest has.
+
+Deduplication happens in two stages, in two different programs. `profile-installer.js` deduplicates *within* source 2, across the composed profiles, per the [`mounts` merge rule](#merge-rules-by-field-type); by the time `AI_SANDBOX_MOUNTS` reaches bash it already holds at most one entry per destination. `generate_volume_override()` then deduplicates *across* all four sources, per the rules below. Neither stage subsumes the other: the installer cannot see sources 1, 3, and 4, and bash cannot attribute a losing entry to the profile that declared it.
+
+### Precedence
+
+Highest to lowest: **`volume-maps` > profile `mounts:` > dot-dir auto-mounts > `file://` marketplace auto-mounts.**
+
+- `volume-maps` is highest because it is the machine-local escape hatch. A shareable profile cannot know about every machine it runs on, and the user must be able to correct or redirect a profile's declared mount on their own machine without editing — or forking — the shared artifact. This is the ordinary "more local overrides more shared" configuration-layering rule, and it is what keeps `volume-maps` meaningfully alive rather than merely tolerated.
+- Profile `mounts:` outranks sources 3 and 4 because it is *explicit*: it says what it wants, whereas the dot-dir and marketplace mounts are inferred from something else the user asked for.
+- The dot-dir auto-mount outranks the marketplace auto-mount so that, in the one case where they can collide (a `file://` marketplace living at exactly `~/.<plugin>`), the read-write mount survives and the read-only one loses. A collision must never resolve toward silently dropping write access.
+
+Precedence — not emission order — decides the winner. The implementation processes sources in the order above and emits winners in that same order, so the outcome does not depend on where in the function a given block happens to sit.
+
+Adopting that order changes the line order of the generated override relative to today (the dot-dir block currently runs first and would run third). Nothing depends on it: after destination-keyed dedup no two entries can share a target, and Docker applies nested binds parent-before-child regardless of the order they appear in.
+
+### Deduplication
+
+The dedup key is the **normalized destination path** and nothing else: duplicate separators collapsed, `.`/`..` resolved, trailing separator stripped except for `/`. Symlinks are not resolved (the destination is a container path; resolving it against the host filesystem would be meaningless).
+
+- An entry whose destination is already claimed by a higher-precedence source is dropped.
+- The drop is **silent** when the losing entry is identical to the winner in source path and read-only mode — no information is lost.
+- The drop emits a **warning** naming both sources, both source paths, and which one won, when they differ. A silently discarded mount is the exact failure class this rule exists to eliminate; discarding one without saying so would just move the failure.
+
+Nested destinations are not collisions. `/a` and `/a/b` are distinct keys, and Docker applies nested binds parent-before-child, so both take effect. The `${HOME}/playground` rule below exists precisely because *nesting*, not collision, is the hazard there.
+
+Only bounded, single-digit-to-low-double-digit entry counts reach this comparison (declared mounts, plus `volume-maps` lines, plus installed plugins, plus `file://` marketplaces), and the launcher targets macOS's stock bash 3.2, which has no associative arrays. A plain array of claimed destinations scanned linearly is therefore the intended implementation; the resulting O(n²) comparison is a deliberate, bounded choice, not an oversight.
+
+#### What a collision does today
+
+This dedup rule fixes a real pre-existing defect, and the defect's observed shape is worth stating precisely, because it is not what an unaided reading of Docker's behavior suggests:
+
+- The Docker **engine** rejects two binds at the same destination outright: `docker run -v /tmp:/mnt/x -v /etc:/mnt/x:ro …` fails with `Duplicate mount point: /mnt/x`.
+- **Compose does not let that reach the engine.** Measured against Docker Compose v5.3.0, same-target `volumes:` entries are merged before the container is created — both within a single file and across `-f` files — and the last entry wins, silently. A container created from a file declaring both of the binds above comes up with exactly one mount, the second one. `docker/docker-compose.static-playground.yaml` already documents and *depends on* the cross-file half of this behavior to replace the base file's read-write `~/playground` bind with a read-only one.
+
+So a cross-source collision in `generate_volume_override()` today does not fail loudly at container create; it silently drops one of the two mounts, with the survivor decided by emission order inside the function. A `volume-maps` line and a `file://` marketplace auto-mount naming the same destination, for instance, resolve in favor of the marketplace entry — which is read-only — silently downgrading a mount the user asked for read-write. That is strictly worse than a hard failure and is why the fix is required regardless of which behavior a given Docker/Compose version exhibits: the design must not depend on either.
+
+### Reserved and skipped destinations
+
+`${GENERATED_COMPOSE}` is appended to `COMPOSE_FILES` (`src/index.sh`) *after* the base `docker-compose.yaml` and after every overlay file. Combined with target-keyed replacement above, anything the generated override emits wins over the base and every overlay at the same destination. A declared mount therefore has to be prevented from claiming a destination the container's own plumbing owns.
+
+**Rejected at validation time (nonzero exit, naming the entry and the profile).** A `dst` at or under any of the ai-sandbox-internal prefixes — `/run/ai-sandbox`, `/mnt/ai-sandbox`, `/var/lib/ai-sandbox-rw`, `/var/lib/ai-sandbox-overlay`, `/var/lib/ai-sandbox-firewall` — or exactly `${HOME}/.claude` or exactly `${HOME}/.config`. These are, respectively, the SSH-agent socket and exec-pid tmpfs, the overlay lower layers, the sudo-only read-write overlay paths, the overlay upper/work storage, the firewall handshake volume, and the two host-identity mounts. Replacing any of them breaks the container in ways that surface far from the cause. Prefixes rather than an exact list, so a future internal mount is covered without a spec change. Strict subpaths of `${HOME}/.claude` (e.g. `${HOME}/.claude/plugins/x`) are *not* reserved — those nest normally and are a legitimate thing to want.
+
+**The rejection is on the destination Linux actually resolves, not on the literal string.** `mount(2)` resolves a bind-mount target through symlinks in *every* path component, including the last, and the container's base image (`docker/Dockerfile.base`: `FROM ubuntu:latest`) ships the standard Debian/Ubuntu `base-files` symlink `/var/run` → `/run`. A `dst` of `/var/run/ai-sandbox/ssh-auth.sock` is therefore mounted by the engine at the reserved `/run/ai-sandbox/ssh-auth.sock`, stacked on top of ai-sandbox's own bind and shadowing it — and Compose does not merge the two entries, because their literal targets differ. A pure string-prefix check misses this entirely. The reject therefore matches when *either* the literal `dst` or its base-image-symlink-resolved form hits a reserved destination; the error message names both. The resolution is a fixed table of the base image's directory symlinks (`/var/run` → `/run`, `/var/lock` → `/run/lock`), not a `realpath()` — the installer runs on the host and has no view of the container filesystem. Only `/var/run` aliases a reserved destination today; the image's other directory symlinks (`/bin`, `/sbin`, `/lib` → `/usr/*`) target trees no reserved destination lives under. The mount is still *emitted* at the `dst` the profile declared: resolution feeds the reserved-destination check only, and does not rewrite a legitimate alias-form destination like `/var/run/myapp`.
+
+**Skipped at emission time, with a warning.** A `dst` at or under `${HOME}/playground`. The base compose file already bind-mounts that whole tree read-write unconditionally, and `--static-playground` stacks an overlay over it; a redundant entry is at best a no-op, and at worst silently downgrades an already-writable subtree to read-only (nested case) or repoints the playground mount at a different source and defeats `--static-playground`'s write isolation entirely (exact-match case). Sources 1, 3, and 4 already skip silently here; the declared source skips *and warns*, because unlike the other three it represents something a profile author explicitly asked for.
+
+**Emitted, with a warning.** A `dst` strictly under `${HOME}/.config` when the copy-on-write config overlay is active (mirror mode without `--no-isolate-config`). The bind is applied at container create and then shadowed by the overlayfs that `02-overlay-config` mounts at `${HOME}/.config` during init, so it is harmless but ineffective. The warning names `--no-isolate-config` as the way to make it take effect. The overlay-active check must read `${EFFECTIVE_MODE:-mirror}` and `${NO_ISOLATE_CONFIG:-false}` in nounset-safe form — unit tests call `generate_volume_override()` directly, without `parse_options()` having run.
+
+### Emitted compose output
+
+Each surviving mount becomes one entry in the generated override's `volumes:` list, in Docker's short bind syntax, as a **single-quoted YAML scalar** with any embedded `'` doubled:
+
+```yaml
+services:
+  ai-sandbox:
+    volumes:
+      - '/Users/zane/.local/share/sdlcforge-flow-source:/Users/zane/.local/share/sdlcforge-flow-source'
+      - '/Users/zane/fixtures/seed:/opt/seed-data:ro'
+```
+
+Read-write entries carry no mode suffix, matching what the existing three sources already emit; read-only entries carry `:ro`. Quoting is not cosmetic: an unquoted path containing ` #` truncates at the `#` (YAML starts a comment mid-scalar), and the truncated `src`-only remainder is then parsed by Compose as an *anonymous named volume* at that path — a silent data-loss shape. Because all four sources share one emission loop, quoting hardens the three pre-existing sources as well.
+
+### Transport from the installer to bash
+
+`profile-installer.js` carries mounts in the **JSON blob**, the same channel `marketplaces` uses, as a `mounts` array of fully-resolved, fully-defaulted objects. `src/index.sh` then flattens it into `AI_SANDBOX_MOUNTS` alongside the other `AI_SANDBOX_*` passthrough variables:
+
+```bash
+AI_SANDBOX_MOUNTS="$(printf '%s\n' "${PROFILE_JSON}" \
+  | jq -r '(.mounts // [])
+           | map(.src + ":" + .dst + ":" + (if .read_only then "ro" else "rw" end))
+           | join("|")')"
+```
+
+The encoding is `<src>:<dst>:<mode>` per entry, entries joined with `|`, `mode` always literally `rw` or `ro`, and the variable is the empty string when there are no mounts. `|` as the entry separator follows the `AI_SANDBOX_MARKETPLACES` convention. All three fields are always present — `dst` is already defaulted and `mode` is already resolved, so there is no defaulting left for bash to do — meaning a consumer splits on `|` and then takes exactly three `:`-separated fields. That split is unambiguous because `src` and `dst` are guaranteed to contain no `:` and no `|` by the [character restrictions](#character-restrictions) enforced at the profile boundary. Entry order is composition order, which is deterministic for a given profile list.
+
+`AI_SANDBOX_MOUNTS` is exported alongside `AI_SANDBOX_MARKETPLACES` and its siblings because Compose has to see it to interpolate the `ai.sandbox.mounts` label. It is **not** added to the container's `environment:` block: nothing inside the container consumes it, and the mount set is already fully visible in-container as the mounts themselves. `generate_volume_override()` reads it from the environment in the same nounset-safe `${AI_SANDBOX_MOUNTS:-}` form it already uses for `AI_SANDBOX_MARKETPLACES`, so unit tests can set it directly without going through `profile-installer.js`.
+
+### Container identity: the `ai.sandbox.mounts` label
+
+`docker/docker-compose.yaml` carries `ai.sandbox.mounts: "${AI_SANDBOX_MOUNTS:-}"` alongside `ai.sandbox.add-host` and `ai.sandbox.allow-egress`, and `running_config_matches()` (`src/utils.sh`) compares it with the `:-` default form on both sides, so a container created before this label existed compares equal instead of provoking a spurious recreate prompt. Because `AI_SANDBOX_MOUNTS` is derived from profile *content*, editing a profile's `mounts:` list changes the label and correctly prompts to recreate — which the composition hash, computed over profile *names* plus capabilities, cannot do.
+
+The label carries the **declared, composed** mount set: what the profiles asked for, before cross-source dedup and before the `${HOME}/playground` skip. That keeps it a pure function of the profile composition, which is what the recreate decision needs. Mount drift originating in the other three sources — a new `~/.<plugin>` directory appearing, a hand-edited `volume-maps`, a changed `file://` marketplace path — remains outside container identity, exactly as it was before this phase.
+
+The label name is `ai.sandbox.mounts`, matching the `ai.sandbox.<field>` shape every other config-dimension label already uses. No alternative was warranted: the field is named `mounts`, the label names the field.
+
+`mounts` is deliberately **absent** from the `ai.sandbox.config` record. That label is the canonical *CLI-input* record `restore_saved_config()` decodes to rehydrate a bare `start`/`enter`, and it stores CLI deltas only: profile-contributed values are excluded by design because re-running `profile-installer.js` against the persisted `ai.sandbox.profiles` list reproduces them for free. `mounts:` is profile-only, with no CLI equivalent to persist, so it needs no entry and gets none. `restore_saved_config()` therefore needs no change: a bare `start` restores the profile *names*, re-resolves them, and re-derives the identical mount set.
+
+### Decision index
+
+Every design decision the `mounts` field required, and where it is stated:
+
+| Decision | Outcome | Where |
+|----------|---------|-------|
+| Field name | `mounts` | [`mounts` (list of objects)](#mounts-list-of-objects) |
+| Entry shape | `{src, dst?, read_only?, optional?}` | [`mounts` (list of objects)](#mounts-list-of-objects) |
+| Access-mode representation and default | boolean `read_only`, default `false` (read-write) | [Read-write by default, spelled `read_only`](#read-write-by-default-spelled-read_only) |
+| `src` expansion policy | bounded `~` / `${HOME}` / `$HOME` only; no `eval`, no other variable | [`src` and `dst` resolution](#src-and-dst-resolution) |
+| Relative-path resolution | `src` against the declaring profile's directory; `dst` must be absolute | [`src` and `dst` resolution](#src-and-dst-resolution) |
+| Characters forbidden in `src`/`dst` | `:`, `\|`, `0x00`–`0x1F` | [Character restrictions](#character-restrictions) |
+| Missing-`src` behavior | hard nonzero exit, with an opt-in `optional: true` warning-and-skip | [Missing `src`](#missing-src) |
+| `local: true` participation | none | [`mounts` does not participate in local detection](#mounts-does-not-participate-in-local-detection) |
+| Composition-hash participation | none | [Image tagging by profile](#image-tagging-by-profile) |
+| Composition merge rule | union, deduplicated on normalized `dst`, leftmost profile wins | [Merge rules by field type](#merge-rules-by-field-type) |
+| Transport encoding | JSON blob `mounts` array → `AI_SANDBOX_MOUNTS` as `\|`-joined `src:dst:mode` | [Transport from the installer to bash](#transport-from-the-installer-to-bash) |
+| Cross-source precedence | `volume-maps` > `mounts:` > dot-dir > `file://` marketplace, keyed on destination | [Precedence](#precedence) |
+| `${HOME}/playground` handling | skip, with a warning for the declared source | [Reserved and skipped destinations](#reserved-and-skipped-destinations) |
+| Container-identity label | `ai.sandbox.mounts`, carrying the declared composed set | [Container identity: the `ai.sandbox.mounts` label](#container-identity-the-aisandboxmounts-label) |
+| `ai.sandbox.config` participation | none | [Container identity: the `ai.sandbox.mounts` label](#container-identity-the-aisandboxmounts-label) |
 
 ## The `profile-installer.js` Node script
 
@@ -389,10 +613,11 @@ The previous variant-key scheme (`ai-sandbox:<variant>` derived from `--no-chrom
 3. **Apply composition rules.** Load all named profiles in order, apply the merge rules in [Profile composition](#profile-composition), and exit nonzero on scalar conflicts. The output is a single merged profile object.
 4. **Resolve capabilities to Dockerfile fragments.** For each capability named in the merged `capabilities` list, locate the corresponding Dockerfile fragment (`docker/capabilities/<capability>.dockerfile`). Assemble these fragments — along with the base image fragment (`docker/capabilities/base.dockerfile`) — into the effective Dockerfile used for the image build. This replaces the previous ARG/variant approach and scales to future capabilities without schema changes.
 5. **Resolve paths.** For each `src` in `skills`, `hooks`, `agents`, and for `setup_script`, resolve the path relative to the profile file that declared it. Validate that each resolved path exists. Exit nonzero on missing paths.
-6. **Detect local paths.** Implement the auto-detection rule from [Local vs. shareable profiles](#local-vs-shareable-profiles). Set `local: true` on the in-memory merged object and emit a warning when detected.
-7. **Validate `required_env`.** For each name in the merged `required_env` list, check that the variable is present in `process.env`. Exit nonzero with a descriptive error message naming the missing variable and the profile that declared it.
-8. **Compute the composition hash.** Derive `<composition-hash>` from the ordered list of resolved profile names. The resolved `capabilities` list is included as an input to this hash. Output the hash as part of the shell-sourceable block.
-9. **Output to stdout** in the three formats described below.
+6. **Resolve and validate `mounts`.** Apply the bounded `~`/`${HOME}` expansion, resolve a relative `src` against the declaring profile's directory, default `dst` to the resolved `src`, normalize `dst`, and enforce the [character restrictions](#character-restrictions) and the reserved-destination rejections in [Declared mounts and mount-source precedence](#declared-mounts-and-mount-source-precedence). A missing `src` exits nonzero unless the entry sets `optional: true`, in which case it warns and drops the entry. Mount entries are a distinct field class from `skills`/`hooks`/`agents`: they have an optional `dst`, two boolean flags, and their own existence rule, so they are not validated by the object-list pass.
+7. **Detect local paths.** Implement the auto-detection rule from [Local vs. shareable profiles](#local-vs-shareable-profiles). Set `local: true` on the in-memory merged object and emit a warning when detected. `mounts` is excluded from this rule — see [`mounts` does not participate in local detection](#mounts-does-not-participate-in-local-detection).
+8. **Validate `required_env`.** For each name in the merged `required_env` list, check that the variable is present in `process.env`. Exit nonzero with a descriptive error message naming the missing variable and the profile that declared it.
+9. **Compute the composition hash.** Derive `<composition-hash>` from the ordered list of resolved profile names. The resolved `capabilities` list is included as an input to this hash. `mounts` is not an input. Output the hash as part of the shell-sourceable block.
+10. **Output to stdout** in the three formats described below.
 
 ### Output formats
 
@@ -420,16 +645,26 @@ PROFILE_COMPOSITION_HASH=a1b2c3d4
   "enable_all_plugins": false,
   "network_allow": ["api.example.com", "10.0.0.0/8"],
   "required_env": ["WIDGET_API_KEY"],
-  "optional_env": ["WIDGET_STAGING_URL"]
+  "optional_env": ["WIDGET_STAGING_URL"],
+  "mounts": [
+    {
+      "src": "/Users/zane/.local/share/my-plugin-marketplace",
+      "dst": "/Users/zane/.local/share/my-plugin-marketplace",
+      "read_only": false
+    },
+    { "src": "/Users/zane/profiles/fixtures/seed-data", "dst": "/opt/seed-data", "read_only": true }
+  ]
 }
 ```
+
+Every `mounts` entry in the blob is fully resolved and fully defaulted: `src` and `dst` are absolute, and `read_only` is always present. `optional` is **not** emitted — it is consumed entirely host-side, so an optional entry whose `src` exists is indistinguishable from a required one here, and an optional entry whose `src` is missing has already been dropped. `src/index.sh` flattens this array into `AI_SANDBOX_MOUNTS` as described in [Transport from the installer to bash](#transport-from-the-installer-to-bash).
 
 ### Exit codes
 
 | Code | Meaning |
 |------|---------|
 | 0 | Success. Stdout contains the three output blocks. |
-| 1 | Input error: profile not found, unknown key (only for strict-mode callers), type mismatch, missing `src` path, scalar conflict, or missing required env var. Stderr contains a human-readable error. |
+| 1 | Input error: profile not found, unknown key (only for strict-mode callers), type mismatch, missing `src` path (including a non-`optional` `mounts` entry), a `mounts` `dst` that is relative or reserved, a `mounts` `src`/`dst` containing `:`, `\|`, or a control character, scalar conflict, or missing required env var. Stderr contains a human-readable error. |
 
 ## The `profiles create` command
 
@@ -462,7 +697,7 @@ If any discovered path is outside `$XDG_CONFIG_HOME/ai-sandbox/`, `profiles crea
 
 On success, `profiles create` writes the profile YAML to `--output` and prints the generated file path to stdout:
 
-```
+```text
 Created profile: ./profiles/my-project.yaml
 ```
 

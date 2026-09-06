@@ -67,6 +67,378 @@ function download_tool() {
     fi
 }
 
+# Emits the docker-compose-exec flag(s) needed to forward the caller's real
+# TERM into the container, so every exec-shaped verb (user-exec, root-exec,
+# enter, attach) shows the caller's actual terminal capabilities instead of
+# Docker's default (`TERM=xterm`, 8-colour). Degrades silently -- never
+# errors -- when the caller has no TERM set: TERM_FORWARD_ARGS is left empty
+# and the container falls back to today's default.
+#
+# Sets the global TERM_FORWARD_ARGS array rather than returning a value:
+# bash 3.2 (macOS system bash, the minimum this codebase targets -- see the
+# "${ARGS[@]+"${ARGS[@]}"}" idiom throughout this codebase) has no nameref
+# support, so a function can't hand back an array any other way. Callers
+# splice it with that same "${TERM_FORWARD_ARGS[@]+"${TERM_FORWARD_ARGS[@]}"}"
+# idiom to stay `set -u`-safe when it's empty.
+function term_forward_args() {
+    TERM_FORWARD_ARGS=()
+    if [ -n "${TERM:-}" ]; then
+        TERM_FORWARD_ARGS=(-e "TERM=${TERM}")
+    fi
+}
+
+# --- Host-side exec signal forwarding ---------------------------------------
+#
+# `docker exec` has no `--sig-proxy`, so a signal delivered to the host-side
+# `ai-sandbox` process never reaches the process running inside the container:
+# SIGINT was silently swallowed and SIGTERM killed the wrapper while orphaning
+# the in-container process. forward_exec() below is the host half of the fix --
+# it runs the caller's command through /usr/local/bin/sandbox-exec-shim
+# (docker/rootfs/...), which records the in-container pid, then traps
+# INT/TERM/HUP/QUIT and delivers each one into the container over a separate
+# `docker compose exec -u root` round trip.
+#
+# Every mechanic here (the backgrounded-stdin idiom, the re-wait loop, the
+# unconditional-forwarding rule, process-group delivery, the stale-container
+# fallback) was settled empirically in
+# plan/notes/exec-signal-forwarding-design.md; see docs/architecture.md's
+# "Host-side exec signal forwarding" section for the contract summary.
+
+AI_SANDBOX_EXEC_SHIM='/usr/local/bin/sandbox-exec-shim'
+AI_SANDBOX_EXEC_PID_DIR='/run/ai-sandbox/exec-pids'
+AI_SANDBOX_EXEC_SHIM_LABEL='ai.sandbox.exec-shim'
+# The label's value is the shim's *protocol* version, not a boolean: an image
+# built before the hardening below carries "1" and writes a bare pid, which
+# the verifying helper here would (correctly) refuse on every signal. Treating
+# such a container as un-shimmed routes it through the existing, documented
+# pre-shim degradation -- today's direct exec plus a rebuild warning --
+# instead of turning every forwarded Ctrl-C into a tampering warning.
+AI_SANDBOX_EXEC_SHIM_LABEL_VALUE='2'
+# 100 iterations x `sleep 0.02` ~= 2s. Bounds the in-container wait for a pid
+# file that has not been written yet (a signal can arrive before the shim gets
+# scheduled); measured worst case in practice is ~1 iteration.
+AI_SANDBOX_EXEC_SIGNAL_RETRIES=100
+
+# In-container signal delivery, in ONE `docker compose exec` round trip:
+# bounded wait for the shim's pid file, verify the record still identifies the
+# process this invocation launched, then deliver <sig> to its process GROUP,
+# falling back to the bare pid. Group delivery is the point -- the forwarded
+# command routinely forks (`zsh -c '...; sleep ...'`), and signalling only the
+# recorded shell leaves its children running, reparented to pid 1, which is
+# the orphan this whole mechanism exists to eliminate.
+#
+# The retry loop runs in-container rather than host-side because the pid file
+# lives in the container: a host-side poll would cost a ~72ms round trip per
+# iteration, this one polls at 20ms granularity for the price of one.
+#
+# This runs as root for every session (user-exec included), against a file in
+# a world-writable (1777) directory, so it treats that file as untrusted input
+# and verifies four things before it signals anything:
+#
+#   1. The path is a plain regular file. A symlink planted there would
+#      otherwise turn this into a root-privileged read of an arbitrary file.
+#   2. The record is `<pid> <start-time>`, both numeric, with pid > 1.
+#      `kill -<sig> -1` means "every process I can signal", so a forged pid of
+#      1 would escalate a single forwarded Ctrl-C into a container-wide kill.
+#   3. /proc/<pid>'s start time still equals the recorded one -- i.e. this is
+#      the same process *instance* the shim recorded, not a recycled pid and
+#      not a plausible-looking number someone wrote over the record.
+#   4. The process is owned by the same uid as the pid file itself. Delivery
+#      is deliberately always `-u root` (the settled phase contract), so this
+#      is what re-imposes the privilege bound that user would otherwise have:
+#      a zane-owned pid file can only ever get a zane-owned process group
+#      signalled, which zane could have done directly anyway.
+#
+# Exit: 0 delivered / 3 pid file failed verification / 4 nothing alive to
+# signal / 5 pid file never appeared within the bound / 6 the pid-file path is
+# not a regular file.
+# shellcheck disable=SC2016 # this body is expanded by the in-container /bin/sh, not here
+AI_SANDBOX_EXEC_SIGNAL_HELPER='f=$1; sig=$2; lim=$3; i=0
+while [ "$i" -lt "$lim" ]; do
+  if [ -L "$f" ]; then exit 6; fi
+  if [ -e "$f" ] && [ ! -f "$f" ]; then exit 6; fi
+  if [ -s "$f" ]; then
+    read -r p t < "$f" || exit 3
+    case "$p" in "" | *[!0-9]*) exit 3 ;; esac
+    case "$t" in "" | *[!0-9]*) exit 3 ;; esac
+    [ "$p" -gt 1 ] || exit 3
+    read -r s 2>/dev/null < "/proc/$p/stat" || exit 4
+    o=$(stat -c %u "$f" 2>/dev/null) || exit 3
+    u=""
+    while read -r k v _; do
+      if [ "$k" = "Uid:" ]; then u=$v; break; fi
+    done 2>/dev/null < "/proc/$p/status"
+    [ -n "$u" ] || exit 4
+    [ "$u" = "$o" ] || exit 3
+    r=${s##*") "}
+    [ "$r" != "$s" ] || exit 3
+    set -- $r
+    [ "$#" -ge 20 ] || exit 3
+    [ "${20}" = "$t" ] || exit 3
+    kill -"$sig" "-$p" 2>/dev/null || kill -"$sig" "$p" 2>/dev/null || exit 4
+    exit 0
+  fi
+  sleep 0.02
+  i=$((i + 1))
+done
+exit 5'
+
+# Does the pid file exist, as a plain regular file? Backs the 126/127
+# backstop in forward_exec(), which must not `test -e` the path directly: run
+# as root, that follows a planted symlink, and the answer decides whether the
+# command gets RE-RUN.
+#
+# Exit: 0 regular file present (the shim ran; a 126/127 is the command's own)
+# / 1 nothing there (the shim never ran) / 2 present but not a regular file.
+# shellcheck disable=SC2016 # this body is expanded by the in-container /bin/sh, not here
+AI_SANDBOX_EXEC_PID_FILE_PROBE='f=$1
+if [ -L "$f" ]; then exit 2; fi
+if [ ! -e "$f" ]; then exit 1; fi
+if [ ! -f "$f" ]; then exit 2; fi
+exit 0'
+
+# Per-invocation forwarding state. Globals rather than locals because the
+# trap handlers installed by forward_exec() run outside its call frame.
+_exec_pid_file=''
+_exec_child=''
+_exec_sig_fired=0
+_exec_pending_sig=''
+_exec_channel_used=0
+
+# Per-invocation pid-file path. Uniqueness is what keeps concurrent
+# user-execs independent (signalling one must not touch another). The charset
+# is restricted to [A-Za-z0-9._-] -- all three components are digits -- so the
+# path stays a single, space-free, quoting-safe argv word for both the shim's
+# prune loop and the in-container signal helper.
+function new_exec_pid_file() {
+    printf '%s/%s-%s-%s\n' "${AI_SANDBOX_EXEC_PID_DIR}" "$$" "$(date +%s)" "${RANDOM}"
+}
+
+# Whether /usr/local/bin/sandbox-exec-shim can be relied on for this
+# container: 0 the image carries the current shim protocol version, 1 the
+# container exists but its image predates that version (no shim at all, or an
+# older one whose pid-file records this version's helper cannot verify), 2 the
+# inspect itself failed. One `docker inspect` (~15ms) against the container,
+# rather than a `docker compose exec ... test -x` pre-probe (~70ms) on every
+# user-exec/root-exec. Containers inherit their image's labels, so this
+# reports the image the container is actually running -- not the image a
+# rebuild would produce.
+#
+# The 1-vs-2 split matters for what the caller says out loud: 2 is almost
+# always "no such container", where a rebuild-the-image warning would only
+# talk over the real error the exec is about to report.
+function exec_shim_label_state() {
+    local label
+    label="$(docker inspect -f "{{index .Config.Labels \"${AI_SANDBOX_EXEC_SHIM_LABEL}\"}}" \
+        "$(sandbox_container_name)" 2>/dev/null)" || return 2
+    [ "${label}" = "${AI_SANDBOX_EXEC_SHIM_LABEL_VALUE}" ]
+}
+
+function warn_no_exec_shim() {
+    echo "warn: this instance is running an image built before the exec signal shim (or before its current, hardened version)." >&2
+    echo "      Signals sent to ai-sandbox will not reach the in-container process." >&2
+    echo "      Run 'ai-sandbox ${SANDBOX_NAME} build' and restart the instance to restore forwarding." >&2
+}
+
+# The two ways the pid-file rendezvous can come back compromised rather than
+# merely late. Both are warned about (unlike a plain "nothing alive to signal"
+# outcome, which is a legitimate already-exited result): the whole point of
+# the verification is lost if a delivery it correctly refused looks exactly
+# like a delivery that succeeded.
+function warn_exec_pid_file_unverified() {
+    local sig="$1"
+    echo "warn: ${sig} was not delivered: the in-container pid file failed verification." >&2
+    echo "      Its contents do not identify the process this invocation launched, which can indicate tampering by another process in the container." >&2
+}
+
+function warn_exec_pid_file_not_regular() {
+    echo "warn: $1: the exec pid-file path is not a regular file, so it was not followed." >&2
+    echo "      Another process in the container may have placed a symlink at ${_exec_pid_file}." >&2
+}
+
+# Today's direct `docker compose exec` -- no shim, no traps, no backgrounding.
+# Used for a container running a pre-shim image, where forwarding is
+# impossible and installing traps would be actively worse than doing nothing:
+# a trap that cannot deliver would swallow the SIGTERM that currently kills
+# the wrapper, turning a clean abort into a hang.
+function exec_direct() {
+    local user="$1"
+    shift
+    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} exec -u "${user}" \
+        "${TERM_FORWARD_ARGS[@]+"${TERM_FORWARD_ARGS[@]}"}" ai-sandbox "$@"
+}
+
+# Trap handler for every forwarded signal. Deliberately unconditional: it
+# never checks whether the compose client still looks alive before forwarding.
+# An earlier draft did, and a process-group signal that killed the client
+# before the handler ran made the guard suppress delivery and orphan the
+# in-container process -- reproducing the exact defect this fixes. The risk it
+# trades against (signalling a container pid recycled in the microseconds
+# after the command finished) is not reachable in practice: in-container pids
+# increment monotonically from a pool of millions.
+#
+# There is also no TTY gate. Forwarding SIGINT unconditionally cannot
+# double-deliver, because the docker CLI puts the host terminal in raw mode
+# (-isig) for the exec's duration: a typed Ctrl-C is passed through as a byte
+# to the container's own line discipline and never becomes a host-side SIGINT
+# at all. The trap therefore only ever fires for an out-of-band signal (a
+# supervisor's `kill`), which is precisely the case that must be forwarded.
+function forward_exec_signal() {
+    local sig="$1" rc=0
+    if [ -z "${_exec_child}" ]; then
+        # Signalled between trap installation and launch: record it and let
+        # launch_exec() replay it, rather than swallowing it.
+        _exec_pending_sig="${sig}"
+        return 0
+    fi
+    _exec_sig_fired=1
+    _exec_channel_used=1
+    # </dev/null is mandatory, not defensive: without it this exec attaches
+    # the caller's stdin and swallows bytes destined for the real command.
+    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} exec -T -u root ai-sandbox \
+        sh -c "${AI_SANDBOX_EXEC_SIGNAL_HELPER}" sh \
+        "${_exec_pid_file}" "${sig}" "${AI_SANDBOX_EXEC_SIGNAL_RETRIES}" \
+        </dev/null >/dev/null 2>&1 || rc=$?
+    # Exit 4 -- nothing alive left to signal -- stays silent: the process
+    # simply finished first, which is a normal race, not a failure. Every
+    # other non-zero outcome means the signal did NOT reach its target and
+    # the operator needs to know which kind of miss it was.
+    case "${rc}" in
+        3) warn_exec_pid_file_unverified "${sig}" ;;
+        5) echo "warn: ${sig} could not be delivered; the in-container process did not record a pid in time." >&2 ;;
+        6) warn_exec_pid_file_not_regular "${sig} was not delivered" ;;
+    esac
+    return 0
+}
+
+# EXIT-trap cleanup. Only pays the ~72ms round trip when a signal channel was
+# actually opened during this invocation; making it unconditional would tax
+# every single user-exec (~17% of the ~420ms end-to-end call) to delete four
+# bytes. The shim cannot clean up after itself -- it `exec`s, so nothing of it
+# survives to run an exit hook -- and the shim's own opportunistic prune plus
+# the per-container tmpfs lifetime bound what is left behind.
+function cleanup_exec_pid_file() {
+    [ "${_exec_channel_used}" -eq 1 ] || return 0
+    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} exec -T -u root ai-sandbox \
+        rm -f "${_exec_pid_file}" </dev/null >/dev/null 2>&1 || true
+}
+
+# Background the compose exec with stdin explicitly preserved, and record the
+# client pid in _exec_child.
+#
+# `exec 3<&0` + `<&3 &` is required: bash redirects an asynchronous list's
+# stdin from /dev/null when job control is off, so a bare `&` breaks every
+# interactive exec outright ("cannot attach stdin to a TTY-enabled container")
+# and, without a TTY, silently empties piped stdin. `set -m` is not an
+# alternative -- it would move the client into its own process group and break
+# the terminal-ownership relationship the raw-mode/Ctrl-C behavior depends on.
+function launch_exec() {
+    local user="$1"
+    shift
+    # Both -e flags must precede the `ai-sandbox` service name, and the pid
+    # token rides `-e` rather than an argv slot precisely so "$@" reaching the
+    # shim stays byte-for-byte the caller's argv (no shift, no first-argument
+    # collision) -- that is what keeps the argv-passthrough opacity guarantee
+    # mechanical rather than careful.
+    exec 3<&0
+    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} exec -u "${user}" \
+        "${TERM_FORWARD_ARGS[@]+"${TERM_FORWARD_ARGS[@]}"}" \
+        -e "AI_SANDBOX_EXEC_PID_FILE=${_exec_pid_file}" \
+        ai-sandbox "${AI_SANDBOX_EXEC_SHIM}" "$@" <&3 &
+    _exec_child=$!
+    if [ -n "${_exec_pending_sig}" ]; then
+        local pending="${_exec_pending_sig}"
+        _exec_pending_sig=''
+        forward_exec_signal "${pending}"
+    fi
+}
+
+# Wait for the backgrounded client, re-waiting across trap interruptions so
+# the child's real status -- not 128+sig -- is what propagates.
+function supervise_exec() {
+    local status=0
+    while :; do
+        _exec_sig_fired=0
+        status=0
+        wait "${_exec_child}" || status=$?
+        [ "${_exec_sig_fired}" -eq 1 ] || break
+        # A trap-interrupted wait never reaps the child, so a second wait is
+        # both safe and required to get its real status. But if the client is
+        # already gone (e.g. a process-group signal hit it too) the status in
+        # hand IS the real one, and re-waiting a reaped pid makes bash print
+        # "not a child of this shell" and return 127, corrupting the exit
+        # code. Hence the liveness check here, after the trap-flag test --
+        # never inside the handler itself.
+        kill -0 "${_exec_child}" 2>/dev/null || break
+    done
+    return "${status}"
+}
+
+# Run one user-exec/root-exec through the signal-forwarding transport and
+# return the forwarded command's real exit status.
+function forward_exec() {
+    local user="$1"
+    shift
+    local status=0 shim_state=0 probe_rc=0
+
+    term_forward_args
+
+    # A container started from a pre-shim image cannot record a pid, so
+    # forwarding is impossible: run exactly today's direct exec rather than
+    # hard-failing, warning only when the shim is genuinely the thing that's
+    # missing (state 1) rather than the container itself (state 2).
+    exec_shim_label_state || shim_state=$?
+    if [ "${shim_state}" -ne 0 ]; then
+        if [ "${shim_state}" -eq 1 ]; then
+            warn_no_exec_shim
+        fi
+        exec_direct "${user}" "$@" || status=$?
+        return "${status}"
+    fi
+
+    _exec_pid_file="$(new_exec_pid_file)"
+
+    trap 'forward_exec_signal INT' INT
+    trap 'forward_exec_signal TERM' TERM
+    trap 'forward_exec_signal HUP' HUP
+    trap 'forward_exec_signal QUIT' QUIT
+    trap 'cleanup_exec_pid_file' EXIT
+
+    launch_exec "${user}" "$@"
+    supervise_exec || status=$?
+
+    # Backstop for a container whose image label claims a shim it does not
+    # actually have (or has non-executable): the OCI runtime fails the exec
+    # with 127/126 before the shim runs, so no pid file exists and re-running
+    # is safe because the command never started. A command that genuinely
+    # exits 126/127 -- both legitimate user outcomes -- always leaves a pid
+    # file behind, which is what makes the discriminator exact.
+    #
+    # The probe is a `[ -L ]`-guarded script rather than a bare `test -e`,
+    # because it runs as root against a path in a world-writable directory
+    # and its answer decides whether the caller's command gets run a SECOND
+    # time. A planted symlink would make `test -e` follow it and answer about
+    # some other file entirely -- reporting "absent" for a command that did
+    # run (a silent double execution) or "present" for one that did not.
+    # "Not a regular file" is therefore its own answer, and the safe response
+    # to it is to say so and re-run nothing.
+    if [ "${status}" -eq 127 ] || [ "${status}" -eq 126 ]; then
+        docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} exec -T -u root ai-sandbox \
+            sh -c "${AI_SANDBOX_EXEC_PID_FILE_PROBE}" sh "${_exec_pid_file}" \
+            </dev/null >/dev/null 2>&1 || probe_rc=$?
+        if [ "${probe_rc}" -eq 2 ]; then
+            warn_exec_pid_file_not_regular 'the command was not re-run'
+        elif [ "${probe_rc}" -ne 0 ]; then
+            warn_no_exec_shim
+            trap - INT TERM HUP QUIT
+            status=0
+            exec_direct "${user}" "$@" || status=$?
+        fi
+    fi
+
+    return "${status}"
+}
+
 function start_shell() {
     # Warn the user when they're entering a container with host-Docker access
     # enabled. DOCKER_HOST is only set inside the container when the proxy
@@ -74,13 +446,15 @@ function start_shell() {
     # runtime detector.
     # shellcheck disable=SC2016 # ${DOCKER_HOST} must be expanded by the in-container shell, not the host
     local banner='if [ -n "${DOCKER_HOST:-}" ]; then printf "\033[1;33m%s\033[0m\n" "WARNING: This container is running with docker support activated. This gives the container access to docker on the host and it may be possible for the AI or another program to breakout of the container via this access." >&2; fi; '
+    term_forward_args
     # 'ai-sandbox' here is the compose service name, not the container name.
     # -p "${COMPOSE_PROJECT}" scopes the exec to this instance's compose
     # project, matching every other compose invocation in the codebase
     # (e.g. src/create.sh, src/index.sh) -- without it, exec resolves against
     # the wrong default project scope for named instances and fails with
     # "service \"ai-sandbox\" is not running".
-    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} exec -u ${HOST_USER} ai-sandbox bash -c \
+    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} exec -u ${HOST_USER} \
+        "${TERM_FORWARD_ARGS[@]+"${TERM_FORWARD_ARGS[@]}"}" ai-sandbox bash -c \
         "${banner}if [ -d \"${START_DIR}\" ]; then cd \"${START_DIR}\" && exec zsh; else exec zsh; fi"
 }
 
@@ -572,10 +946,12 @@ function home_differs_from_canonical_system_home() {
 
 # Restore PROFILES / MODE_OVERRIDE / NO_ISOLATE_CONFIG / CLEAN_SLATE /
 # CLI_MARKETPLACES / CLI_PLUGINS / CLI_ENABLE_ALL / CLI_ALLOW_EGRESS /
-# STATIC_PLAYGROUND / CLI_ADD_HOST -- the complete ten-dimension config-input
+# STATIC_PLAYGROUND / CLI_ADD_HOST / CLAUDE_CREDENTIALS -- the complete
+# eleven-dimension config-input
 # record (see plan/notes/config-persistence-design.md; allow_egress is the
 # eighth dimension, added alongside the original seven, static_playground is
-# the ninth, and add_host is the tenth) -- from the single ai.sandbox.config
+# the ninth, add_host is the tenth, and claude_credentials is the eleventh)
+# -- from the single ai.sandbox.config
 # label saved on the container at `create` time, when the current invocation
 # didn't pass any config-changing flags itself. Called for every CMD except
 # `create` (see should_restore_config()) -- broadened from the original
@@ -589,8 +965,13 @@ function home_differs_from_canonical_system_home() {
 # --profile/--mode/--no-isolate-config/--add-marketplace/--enable-plugin/
 # --enable-all/--clean/--allow-egress/--static-playground/--add-host was
 # explicitly passed this run) or no container exists yet, returns
-# immediately without touching any of the ten globals, so the explicit flags
-# on the current invocation always win.
+# immediately without touching any of the eleven globals, so the explicit
+# flags on the current invocation always win. CLAUDE_CREDENTIALS has no flag
+# of its own (its input is the AI_SANDBOX_CLAUDE_TOKEN_FILE environment
+# variable), so it is not part of CONFIG_FLAGS_PROVIDED; a run that supplies a
+# token still wins, because resolve_claude_credentials_dimension()
+# (src/claude-credentials.sh) gives a freshly-supplied token precedence over
+# whatever this function restored.
 #
 # No fallback of any kind: only the single ai.sandbox.config label is read.
 # When the label is absent or empty -- including on any container created
@@ -598,13 +979,13 @@ function home_differs_from_canonical_system_home() {
 # explicit product decision (design note Sec 2.5/2.6: no external users yet, a
 # single label-based config regime is preferred over supporting two), not a
 # gap to guard against.
-# shellcheck disable=SC2034 # PROFILES/MODE_OVERRIDE/NO_ISOLATE_CONFIG/CLEAN_SLATE/CLI_MARKETPLACES/CLI_PLUGINS/CLI_ENABLE_ALL/CLI_ALLOW_EGRESS/STATIC_PLAYGROUND/CLI_ADD_HOST are globals consumed downstream by src/index.sh (profile-resolution, EFFECTIVE_MODE, and CLI-merge phases), not local to this function
+# shellcheck disable=SC2034 # PROFILES/MODE_OVERRIDE/NO_ISOLATE_CONFIG/CLEAN_SLATE/CLI_MARKETPLACES/CLI_PLUGINS/CLI_ENABLE_ALL/CLI_ALLOW_EGRESS/STATIC_PLAYGROUND/CLI_ADD_HOST/CLAUDE_CREDENTIALS are globals consumed downstream by src/index.sh (profile-resolution, EFFECTIVE_MODE, CLI-merge, and credential-dimension phases), not local to this function
 function restore_saved_config() {
     if [ "${CONFIG_FLAGS_PROVIDED}" != "true" ] && is_container_running_or_stopped; then
         local ctr_name saved_config_b64 saved_config_json
         local saved_profiles saved_mode saved_no_isolate saved_clean
         local saved_marketplaces saved_plugins saved_enable_all saved_allow_egress
-        local saved_static_playground saved_add_host
+        local saved_static_playground saved_add_host saved_claude_credentials
         ctr_name="$(sandbox_container_name)"
         saved_config_b64="$(docker inspect -f \
             '{{index .Config.Labels "ai.sandbox.config"}}' \
@@ -647,6 +1028,7 @@ function restore_saved_config() {
         saved_allow_egress="$(printf '%s' "${saved_config_json}" | jq -r '(.allow_egress // []) | join("|")' 2>/dev/null || true)"
         saved_static_playground="$(printf '%s' "${saved_config_json}" | jq -r 'if .static_playground == null then "" else (.static_playground | tostring) end' 2>/dev/null || true)"
         saved_add_host="$(printf '%s' "${saved_config_json}" | jq -r '(.add_host // []) | join("|")' 2>/dev/null || true)"
+        saved_claude_credentials="$(printf '%s' "${saved_config_json}" | jq -r 'if .claude_credentials == null then "" else (.claude_credentials | tostring) end' 2>/dev/null || true)"
 
         if [ -n "${saved_profiles}" ]; then
             # Re-validate that each restored profile name still resolves via
@@ -772,6 +1154,17 @@ function restore_saved_config() {
                 CLI_ADD_HOST=("${_validated_add_host[@]}")
             fi
         fi
+        if [ -n "${saved_claude_credentials}" ]; then
+            # A plain boolean, restored the same way as clean_slate /
+            # static_playground above (no re-validation pass: there is no
+            # spec syntax to check, and every consumer tests it with
+            # `= "true"`, so any other value simply reads as false).
+            # resolve_claude_credentials_dimension()
+            # (src/claude-credentials.sh) is what turns this restored value
+            # into the effective dimension -- notably, it declines to honor
+            # a restored `true` whose per-instance artifact has since gone.
+            CLAUDE_CREDENTIALS="${saved_claude_credentials}"
+        fi
     fi
 }
 
@@ -781,7 +1174,9 @@ function restore_saved_config() {
 # / NO_ISOLATE_CONFIG / EFFECTIVE_PROXY / AI_SANDBOX_CLEAN_SLATE /
 # AI_SANDBOX_MARKETPLACES / AI_SANDBOX_PLUGINS / AI_SANDBOX_ENABLE_ALL_PLUGINS /
 # AI_SANDBOX_ALLOW_EGRESS / STATIC_PLAYGROUND / AI_SANDBOX_ADD_HOST /
-# AI_SANDBOX_LAN_CIDR / AI_SANDBOX_HOST_LISTEN_PORTS from caller scope. The
+# AI_SANDBOX_MOUNTS / AI_SANDBOX_LAN_CIDR / AI_SANDBOX_HOST_LISTEN_PORTS /
+# AI_SANDBOX_CLAUDE_CREDENTIALS from
+# caller scope. The
 # allow-egress-through-add-host group completes the derived-value comparison
 # to the full effective-config dimension set (design note
 # plan/notes/config-persistence-design.md Sec 2.3/2.6): an explicit
@@ -801,7 +1196,14 @@ function restore_saved_config() {
 # phase-01/003's Requirement 1 for --add-host). STATIC_PLAYGROUND is compared
 # directly (no derived AI_SANDBOX_* value -- it has no profile-level or
 # CLI-merge step of its own, just the plain boolean global set by
-# src/options.sh / restored by restore_saved_config()).
+# src/options.sh / restored by restore_saved_config()). AI_SANDBOX_MOUNTS
+# (phase-07/004) is, unlike allow-egress/add-host, profile-only with no
+# CLI-only shape either -- it's the flattened `mounts:` composition from
+# src/index.sh (see docs/ai-sandbox-profiles-spec.md); it is compared here so
+# a profile edit that changes the declared mount set is detected as a config
+# change, but it carries no ai.sandbox.config entry and is never restored by
+# restore_saved_config(), since a bare `start` re-resolves the same profile
+# names and re-derives the same mount set on its own.
 #
 # AI_SANDBOX_LAN_CIDR / AI_SANDBOX_HOST_LISTEN_PORTS are different in kind
 # from every comparison above: they are not CLI inputs at all, but host-
@@ -818,11 +1220,27 @@ function restore_saved_config() {
 # instance recreate here is the intended outcome of host-state drift, not an
 # accidental one. Both values are empty when the corresponding capability is
 # inactive, so the comparison is then a no-op `"" = ""`.
+#
+# AI_SANDBOX_CLAUDE_CREDENTIALS (phase-08/003) is the boolean PRESENCE of a
+# mirror-mode Claude credential -- src/index.sh sets it from the same
+# condition that decides whether docker-compose.claude-credentials.yaml joins
+# COMPOSE_FILES, so the label and the container's actual mount set cannot
+# disagree. It is compared here because a container carrying that nested
+# single-file bind is genuinely not interchangeable with one that does not.
+# What is deliberately NOT compared is the token: rotating it rewrites the
+# per-instance artifact in place and Claude Code's credentials-file mtime poll
+# picks the new value up live, so a rotation must not prompt a recreate. Read
+# last (a 16th field appended after host-listen-ports rather than inserted
+# among the config-input labels) so every container created before this label
+# existed keeps its existing field alignment; `:-false` on both sides then
+# makes such a container compare equal to a current invocation with no
+# credential rather than false-positiving a recreate prompt.
 function running_config_matches() {
     is_container_running || return 2
     local cur_image cur_hash cur_mode cur_no_isolate cur_proxy cur_clean ctr_name
     local cur_marketplaces cur_plugins cur_enable_all cur_allow_egress cur_static_playground
-    local cur_add_host cur_lan_cidr cur_host_ports sep fmt line
+    local cur_add_host cur_mounts cur_lan_cidr cur_host_ports cur_claude_credentials
+    local sep fmt line
     ctr_name="$(sandbox_container_name)"
 
     # Single multi-field `docker inspect` call replaces what used to be 9
@@ -837,11 +1255,12 @@ function running_config_matches() {
     # label values already use '|' as their own internal join delimiter (see
     # AI_SANDBOX_MARKETPLACES in src/index.sh).
     sep=$'\x1f'
-    fmt="{{.Config.Image}}${sep}{{index .Config.Labels \"ai.sandbox.profile-hash\"}}${sep}{{index .Config.Labels \"ai.sandbox.mode\"}}${sep}{{index .Config.Labels \"ai.sandbox.no-isolate-config\"}}${sep}{{index .Config.Labels \"ai.sandbox.docker-proxy\"}}${sep}{{index .Config.Labels \"ai.sandbox.clean-slate\"}}${sep}{{index .Config.Labels \"ai.sandbox.marketplaces\"}}${sep}{{index .Config.Labels \"ai.sandbox.plugins\"}}${sep}{{index .Config.Labels \"ai.sandbox.enable-all-plugins\"}}${sep}{{index .Config.Labels \"ai.sandbox.allow-egress\"}}${sep}{{index .Config.Labels \"ai.sandbox.static-playground\"}}${sep}{{index .Config.Labels \"ai.sandbox.add-host\"}}${sep}{{index .Config.Labels \"ai.sandbox.lan-cidr\"}}${sep}{{index .Config.Labels \"ai.sandbox.host-listen-ports\"}}"
+    fmt="{{.Config.Image}}${sep}{{index .Config.Labels \"ai.sandbox.profile-hash\"}}${sep}{{index .Config.Labels \"ai.sandbox.mode\"}}${sep}{{index .Config.Labels \"ai.sandbox.no-isolate-config\"}}${sep}{{index .Config.Labels \"ai.sandbox.docker-proxy\"}}${sep}{{index .Config.Labels \"ai.sandbox.clean-slate\"}}${sep}{{index .Config.Labels \"ai.sandbox.marketplaces\"}}${sep}{{index .Config.Labels \"ai.sandbox.plugins\"}}${sep}{{index .Config.Labels \"ai.sandbox.enable-all-plugins\"}}${sep}{{index .Config.Labels \"ai.sandbox.allow-egress\"}}${sep}{{index .Config.Labels \"ai.sandbox.static-playground\"}}${sep}{{index .Config.Labels \"ai.sandbox.add-host\"}}${sep}{{index .Config.Labels \"ai.sandbox.mounts\"}}${sep}{{index .Config.Labels \"ai.sandbox.lan-cidr\"}}${sep}{{index .Config.Labels \"ai.sandbox.host-listen-ports\"}}${sep}{{index .Config.Labels \"ai.sandbox.claude-credentials\"}}"
     line="$(docker inspect -f "${fmt}" "${ctr_name}" 2>/dev/null || true)"
     IFS="${sep}" read -r cur_image cur_hash cur_mode cur_no_isolate cur_proxy \
         cur_clean cur_marketplaces cur_plugins cur_enable_all cur_allow_egress \
-        cur_static_playground cur_add_host cur_lan_cidr cur_host_ports <<< "${line}"
+        cur_static_playground cur_add_host cur_mounts cur_lan_cidr cur_host_ports \
+        cur_claude_credentials <<< "${line}"
 
     [ "${cur_image}" = "${AI_SANDBOX_IMAGE_TAG:-}" ] || return 1
     [ "${cur_hash}" = "${PROFILE_COMPOSITION_HASH:-}" ] || return 1
@@ -855,11 +1274,22 @@ function running_config_matches() {
     [ "${cur_allow_egress:-}" = "${AI_SANDBOX_ALLOW_EGRESS:-}" ] || return 1
     [ "${cur_static_playground:-false}" = "${STATIC_PLAYGROUND:-false}" ] || return 1
     [ "${cur_add_host:-}" = "${AI_SANDBOX_ADD_HOST:-}" ] || return 1
+    # Declared mount set (phase-07/004): AI_SANDBOX_MOUNTS is derived from
+    # profile content, not a CLI-only input, but it's compared here the same
+    # way as marketplaces/plugins above -- editing a profile's `mounts:` list
+    # must be detected as a config change. `:-` on both sides means a
+    # container created before the ai.sandbox.mounts label existed (no label
+    # at all) compares equal to a current invocation with no declared mounts,
+    # rather than false-positiving a recreate prompt.
+    [ "${cur_mounts:-}" = "${AI_SANDBOX_MOUNTS:-}" ] || return 1
     # Host-detected-state drift comparisons (followup yS0R) -- see the
     # function header comment above for why an intended-recreate here is not
     # a bug.
     [ "${cur_lan_cidr:-}" = "${AI_SANDBOX_LAN_CIDR:-}" ] || return 1
     [ "${cur_host_ports:-}" = "${AI_SANDBOX_HOST_LISTEN_PORTS:-}" ] || return 1
+    # Mirror-mode Claude credential presence (phase-08/003) -- see the
+    # function header for why presence, and only presence, is compared.
+    [ "${cur_claude_credentials:-false}" = "${AI_SANDBOX_CLAUDE_CREDENTIALS:-false}" ] || return 1
     return 0
 }
 

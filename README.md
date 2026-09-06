@@ -48,7 +48,9 @@ ai-sandbox mybox logs -f
 | `<name> delete` | Delete `<name>` — works for both instances (removes the container) and profiles (removes the profile file). There is no separate `profiles delete <name>` form; deletion is always addressed by name. |
 | `fix-ssh` | Recreate the container with the host's current `SSH_AUTH_SOCK` bind-mounted. Run this after a host logout / ssh-agent restart if `git push` inside the container fails — see [SSH agent forwarding](#ssh-agent-forwarding). |
 | `detail` | Show container/image state, blocking-process conflicts, and (when present) the persisted configuration. |
-| `<any>` | Passed through to `docker compose` |
+| `<name> user-exec <cmd> [args...]` | Exec `<cmd>` inside the running container as the mirrored host user. A **forwarding verb**: every token after `user-exec` is opaque passthrough to `<cmd>`, never interpreted as an `ai-sandbox` flag — see [Passthrough boundary and the end-of-options marker](#passthrough-boundary-and-the-end-of-options-marker) below. |
+| `<name> root-exec <cmd> [args...]` | Same as `user-exec`, but execs as `root`. Also a forwarding verb. |
+| *(any other word)* | An unrecognized verb, forwarded unconditionally to `docker compose <word>` — the third forwarding path, with the same opaque-passthrough rule for everything after it. A misspelled verb (e.g. `stpo` for `stop`) now fails inside `docker compose`, not at the `ai-sandbox` boundary. |
 
 The image is rebuilt automatically when any file under `docker/` (Dockerfile, compose configs, entrypoint scripts, etc.) or any active profile YAML is newer than the image's build timestamp — you do not need to run `ai-sandbox build` or delete the image manually after pulling changes.
 
@@ -61,6 +63,40 @@ The image is rebuilt automatically when any file under `docker/` (Dockerfile, co
 | `--force` | Bypass the host plugin-conflict pre-flight check (same as `AI_SANDBOX_SKIP_PLUGIN_CHECK=1`) |
 | `--no-isolate-config` | Share `~/.config` read-write with the host (opt out of the default copy-on-write overlay). See [Config isolation](#config-isolation). |
 | `--static-playground` | Give `~/playground` a copy-on-write overlay: writes stay container-local and the host copy is never modified. Opt-in (default off). Unrelated to `--mode static` despite the shared word — see [Playground isolation](#playground-isolation). |
+
+### Passthrough boundary and the end-of-options marker
+
+**Breaking change, no deprecation period:** `ai-sandbox`'s own option scanning now stops for
+good the moment a **forwarding verb** — `user-exec`, `root-exec`, or any unrecognized verb that
+falls through to `docker compose <word>` — is resolved as the invocation's command. Every token
+after that point is copied byte-for-byte into the inner command's argv and is never matched
+against `ai-sandbox`'s own flag names, however it's spelled (`--help`, `-q`, `-y`, `--json`,
+`--profile x`, `--mode static`, a bare command word, ...). Concretely:
+
+```bash
+ai-sandbox <name> user-exec <cmd> --profile x
+```
+
+used to apply `--profile x` to `ai-sandbox` itself; it now belongs to `<cmd>`. There is no
+compatibility flag and no warning path — this is a one-time grammar correction, not a phased
+rollout.
+
+A literal `--` is a second, universal end-of-`ai-sandbox`-options terminator, honored both
+before and after the command word. `ai-sandbox` consumes the first `--` it sees; everything
+after it is opaque in the same way as after a forwarding verb — e.g. `ai-sandbox mybox --
+--clean` still resolves to the default `enter` command with `--clean` passed through unopened,
+and a second `--` is itself passed through as ordinary payload.
+
+The four flags handled before the command word — `--force`, `--yes`/`-y` (skip confirmation
+prompts), `--quiet`/`-q` (suppress informational output), and `--help`/`-h` — also keep working
+after any *non-forwarding* verb (e.g. `mybox delete --force`, `mybox stop -q`) and between the
+name and its verb (`mybox --force stop`), same as before this change. They are **not** accepted
+inside the two-word `instances`/`profiles` grammar (e.g. `ai-sandbox instances --force ls` now
+errors, where it silently worked before) — use `ai-sandbox --force instances ls` or
+`ai-sandbox instances create foo --force` instead.
+
+Any flag-looking token where `ai-sandbox` expects a sandbox name or command word is now a loud,
+named parse error instead of being silently misread as an invalid name or dropped.
 
 ## Profiles
 
@@ -110,10 +146,38 @@ These are mounted into the container with no configuration needed:
 ### Declaring additional mounts
 
 Plugins that store state outside both of the above locations (e.g. under
-`~/.local/share/<name>`, `~/.cache/<name>`, or somewhere bespoke) must be
-declared in `~/.config/ai-sandbox/volume-maps`. Format:
+`~/.local/share/<name>`, `~/.cache/<name>`, or somewhere bespoke) need an
+extra bind mount. There are two ways to declare one:
 
+**A profile's [`mounts:` field](docs/ai-sandbox-profiles-spec.md#mounts-list-of-objects)**
+is the shareable, declarative option, and the one to reach for first: the
+mount travels with the profile, so anyone who composes it gets the same bind
+without a manual local edit. Each entry is read-write by default and defaults
+`dst` to the resolved `src` (an identity mount):
+
+```yaml
+mounts:
+  # Identity mount, read-write by default.
+  - src: ~/.local/share/weird-plugin
+
+  # Explicit dst and read-only mode.
+  - src: fixtures/seed-data
+    dst: /opt/seed-data
+    read_only: true
 ```
+
+See [`docs/ai-sandbox-profiles-spec.md`](docs/ai-sandbox-profiles-spec.md#mounts-list-of-objects)
+for the full field reference — `src`/`dst` resolution and expansion, the
+missing-`src`/`optional: true` behavior, and how a declared mount composes
+and dedupes against the container's other automatic mount sources
+(`~/.<plugin>` dot-dirs and `file://` marketplace checkouts).
+
+**`~/.config/ai-sandbox/volume-maps`** is the machine-local escape hatch, for
+a mount a shareable profile can't or shouldn't express — a one-off path
+that's only meaningful on your machine, or a local override that redirects
+what a shared profile declares. Format:
+
+```text
 # One mount per line. Lines starting with '#' and blank lines are ignored.
 # Absolute path -> identity mount (same path on host and container).
 $HOME/.local/share/weird-plugin
@@ -123,7 +187,10 @@ $HOME/.custom-state:/opt/custom-state
 ```
 
 `$HOME` and other environment variables in the file are expanded by the
-pre-flight script.
+pre-flight script. `volume-maps` outranks a profile's `mounts:` at the same
+destination, so a `volume-maps` line always wins a collision — see
+[declared mounts and mount-source precedence](docs/ai-sandbox-profiles-spec.md#declared-mounts-and-mount-source-precedence)
+for the full four-source precedence rule.
 
 ### Automatic dev-tooling provisioning: the `flow` plugin
 
@@ -147,9 +214,54 @@ Host `~/.config` is never modified by the sandbox. Mechanics:
 - Host `~/.config` → bind-mounted read-only at `/mnt/ai-sandbox/host-config`.
 - A tmpfs at `/run/ai-sandbox/config-overlay` holds the `upper/` and `work/` dirs.
 - `docker/rootfs/etc/cont-init.d/02-overlay-config` mounts an overlayfs at
-  `${HOME}/.config` inside the container during s6 startup.
+  `${HOME}/.config` inside the container during s6 startup, with the
+  `metacopy=on` option so the ownership pass below copies up file
+  *metadata* only, never file data.
+- Right after the mount, a boot-time `chown -Rh` pass gives every path the
+  host user's uid/gid, so a host file at mode `0600` is both readable
+  inside the container and passes an owning-uid check. This costs
+  ~1.6–1.9 s over a typical 162 MB / 6,248-file `~/.config` — if boot
+  feels slightly slower than before, this is why. On a kernel where
+  `metacopy=on` isn't accepted, the mount retries without it and
+  **skips this pass**: chowning a non-`metacopy` overlay would instead
+  copy the full 162 MB of file data into the tmpfs upper and freeze
+  `~/.config` into a boot-time snapshot, which is worse than leaving
+  ownership as it was.
 - Reads pass through to the host for files the container hasn't touched, so
   host edits during a session are still visible for untouched files.
+
+The underlying reason a fix was needed at all: Docker Desktop's virtiofs
+presents a host-owned file as owned by the uid of whichever process reads
+it, but overlayfs resolves its lower layer under the credentials of the
+process that mounted it — root, for this overlay — so every file needed
+this explicit ownership pass rather than already showing up correctly
+owned. `~/.claude` and the default (non-`--static-playground`)
+`~/playground` bind are plain virtiofs binds with no such indirection, so
+a `0600` host file there already presents your uid and needs no fix.
+
+**Known limitations**, none of them regressions from this fix:
+
+- A host file **created after the boot-time pass** stats as `uid=0` and is
+  unreadable at `0600` until the pass runs again. Recreate the container,
+  or run
+  [`sandbox-volumes reown`](#inspecting-and-syncing-overlay-volumes-sandbox-volumes)
+  to re-run it on demand without a restart.
+- A host-side **atomic rename-replace** write (write-temp-then-`rename`)
+  makes the file vanish inside the container (`No such file or directory`)
+  instead of reading through. This reproduces with no `chown` and no
+  `metacopy` at all on today's shipping configuration, so it predates this
+  fix — it's a consequence of overlayfs's "the lower layer must not change
+  underneath the mount" contract, not something this change introduces.
+- The same contract shows up in a subtler form: once the boot pass has
+  copied a file's metadata up, a later host-side **in-place edit** to that
+  file still reads through correctly (`cat` sees the new content), but the
+  overlay's cached stat *size* for that file can stay frozen at the
+  copy-up-time value. `sandbox-volumes status`/`diff -qr` (below) compares
+  against that cached view, so this can surface as spurious drift for a
+  file whose content hasn't actually changed — a false positive, distinct
+  from real container-side writes.
+- An inode a root process resolved moments earlier can read back as
+  `uid=0` for the duration of the guest virtiofs attribute-cache window.
 
 To opt out and restore the old shared-passthrough behavior (e.g. when a
 plugin writes state under `~/.config` that you want back on the host):
@@ -182,6 +294,10 @@ sandbox-volumes sync --match-host --delete --dry-run ~/.config/gh
 # Copy container → host (uses passwordless sudo to reach the root-only RW mount)
 sandbox-volumes sync --match-container ~/.config/gh
 sandbox-volumes sync --match-container --delete --dry-run ~/.config/gh
+
+# Re-run the boot-time ownership pass on demand (uses passwordless sudo)
+sandbox-volumes reown                             # every qualifying overlay
+sandbox-volumes reown ~/.config/gh                # scope to one subpath
 ```
 
 There is no default bidirectional sync — you always pick a direction.
@@ -191,6 +307,19 @@ remove anything on the destination.
 All paths can be a subpath within an overlay (not just the mount root), so
 you can scope operations tightly. Invalid paths (not under any registered
 volume) are rejected with a clear error.
+
+`reown [<path>]` re-runs the boot-time ownership pass described in
+[Config isolation](#config-isolation) on demand — for a host file created
+under a registered volume after the container already booted, without
+recreating the container. With no `<path>` it walks every registered
+volume; with one, it scopes to that subtree like `status`/`diff`/`sync` do.
+It requires the same passwordless `sudo` `sync --match-container` already
+uses, and it refuses — naming the volume and the reason — on any overlay
+not mounted `metacopy=on`, since chowning one would copy file data into the
+upper and freeze read-through instead of fixing ownership. That gate is
+also why `reown` never touches the `playground` overlay from
+[Playground isolation](#playground-isolation): that overlay isn't mounted
+`metacopy=on`, deliberately (tracked as `ai-sandbox` followup `XZgW`).
 
 From the host you can reach the same tool through the launcher:
 
@@ -232,6 +361,18 @@ overlay upper layer that's discarded with the container. Host
   at `${HOME}/playground` inside the container during s6 startup.
 - Reads pass through to the host for files the container hasn't touched, so
   host edits during a session are still visible for untouched files.
+
+**Known limitation:** the same host-ownership defect
+[Config isolation](#config-isolation) fixes for `~/.config` remains
+**unfixed** here — no boot-time ownership pass runs for
+`--static-playground`, so a host file under `~/playground` can still
+present as `uid=0` inside the container. This is deliberate: a full
+recursive `chown` over a typical `~/playground` tree measured ~11 min cold
+/ ~3.5 min warm over a 25 GB / 2.1M-file tree, with 1.3 GB of overlay
+metadata and tens of thousands of `EIO`/`ESTALE` failures against a live
+tree — disqualifying for an unconditional boot-time pass. Tracked as
+`ai-sandbox` followup `XZgW`; `sandbox-volumes reown` also refuses against
+this overlay, by the same `metacopy=on` gate described above.
 
 ```sh
 ai-sandbox --static-playground
@@ -294,6 +435,76 @@ The inverse direction (launching host `claude` while the container is
 running) is not currently enforced — rely on user discipline. See
 [`docs/next-steps.md`](docs/next-steps.md) for the planned lockfile-based
 symmetric enforcement.
+
+## Claude Code credentials in sandbox mode
+
+Mirror mode (the default) shares your host's `~/.claude` directory with the
+container, but it does **not** share your host's live Claude Code login —
+authentication is deliberately kept separate. The mechanism is documented in
+full in [`docs/architecture.md`'s "Mirror-mode Claude credentials"
+section](docs/architecture.md#mirror-mode-claude-credentials); this section
+covers what a user needs to know.
+
+- **How to supply a credential.** Point `AI_SANDBOX_CLAUDE_TOKEN_FILE` at a
+  file whose single line is a `claude setup-token` value:
+
+  ```sh
+  AI_SANDBOX_CLAUDE_TOKEN_FILE=/path/to/token-file ai-sandbox start
+  ```
+
+  `ai-sandbox` never sources or extracts a credential on its own — there is
+  no host Keychain read outside `--clean`'s own, separate credential path
+  (below). The token itself never appears in `ai-sandbox`'s argv or
+  environment; only the file *path* does.
+- **No credential supplied.** Unchanged from every prior release: no error,
+  no warning, no new host state. This is the common case for virtually every
+  existing user.
+- **A credential supplied but unusable** (missing file, more than one
+  non-blank line, not shaped like a token): a hard, fail-closed error before
+  any container starts. `ai-sandbox` never falls back to a host Keychain
+  read and never starts a container that would only die at `/login`.
+- **Where it's stored.** A plaintext copy of the token is written to a
+  per-instance host cache directory
+  (`${XDG_CACHE_HOME:-~/.cache}/ai-sandbox/<instance>/`), mode `0600`, for
+  the life of the instance. `delete`/`clean` remove it.
+- **A different account than your host, by design.** The container
+  authenticates as whichever account the supplied token belongs to — never
+  as a copy of your host's own Claude Code login. This is deliberate, not
+  incidental: Claude Code silently logs out whichever side loses a
+  refresh-token race if host and container ever share one, so keeping them
+  on genuinely independent accounts is what makes this safe. In practice:
+  usage, history, and session state inside the container belong to a
+  different account than the one you use on the host.
+- **A brief host-side exposure during token refresh.** When Claude Code
+  refreshes the credential from inside the container, it briefly stages a
+  `0600` `.credentials.json.tmp.<8 hex>` file in your **real** host
+  `~/.claude` before removing it. The bind's mount point itself
+  (`~/.claude/.credentials.json`) is also a zero-length `0600` file
+  `ai-sandbox` creates there when one doesn't already exist — not a secret,
+  but new host state that in some teardown orderings can outlive the
+  instance that created it (see the architecture doc above for exactly
+  when).
+- **`--clean` has its own, separate credential path** (the pre-existing host
+  Keychain extraction) and ignores `AI_SANDBOX_CLAUDE_TOKEN_FILE` entirely;
+  supplying one alongside `--clean` prints a warning rather than silently
+  doing nothing.
+
+### Security caveat
+
+Two things can silently defeat the credential you supplied:
+
+- **`ANTHROPIC_API_KEY` outranks it.** `ai-sandbox` passes your host's
+  `ANTHROPIC_API_KEY` into every container. Claude Code's own precedence
+  ladder prefers it over the credential this mechanism places — outright
+  and silently in headless (`-p`) mode, with an approval prompt
+  interactively. If that variable is set on your host, the container is not
+  using the credential you think it is. `ai-sandbox` warns on stderr when
+  both are present, but the actual fix is to unset `ANTHROPIC_API_KEY` on
+  the host.
+- **The token is stored in plaintext at rest** (mode `0600`, but not
+  encrypted) in the per-instance cache directory above, for as long as the
+  instance exists. Treat that directory with the same care you'd give a
+  copy of the token itself.
 
 ## SSH agent forwarding
 

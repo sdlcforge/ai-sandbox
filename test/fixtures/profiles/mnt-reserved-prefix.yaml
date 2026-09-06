@@ -1,0 +1,6 @@
+metadata:
+  name: mnt-reserved-prefix
+  version: "1.0.0"
+mounts:
+  - src: mnt-data/seed.txt
+    dst: /run/ai-sandbox/x

@@ -1,0 +1,5 @@
+metadata:
+  name: mnt-missing-src-field
+  version: "1.0.0"
+mounts:
+  - dst: /opt/seed-data

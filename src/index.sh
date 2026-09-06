@@ -9,6 +9,7 @@ source ./volume-override.sh
 source ./tool-versions.sh
 source ./xquartz.sh
 source ./credentials.sh
+source ./claude-credentials.sh
 source ./options.sh
 source ./help.sh
 source ./kill-local.sh
@@ -221,16 +222,33 @@ if [ "${#CLI_MARKETPLACES[@]}" -gt 0 ] || [ "${#CLI_PLUGINS[@]}" -gt 0 ] || [ "$
 fi
 export PROFILE_JSON
 
+# --- Phase: settle the mirror-mode credential dimension ---
+# Decides CLAUDE_CREDENTIALS -- whether this invocation carries a mirror-mode
+# Claude credential -- from three inputs: clean-slate mode, a token supplied to
+# this run (AI_SANDBOX_CLAUDE_TOKEN_FILE), and the value
+# restore_saved_config() rehydrated from the ai.sandbox.config label above.
+# src/claude-credentials.sh owns the precedence between them and the
+# does-the-artifact-still-exist check.
+#
+# It runs HERE, above the config-input record, because the record has to carry
+# the dimension: without it, a container created with a credential and later
+# entered with a bare `ai-sandbox <name> enter` would compare unequal against
+# its own ai.sandbox.claude-credentials label and prompt a spurious recreate.
+# That is also why it cannot wait for the intake phase further below, which
+# runs where it does so its result can still affect COMPOSE_FILES.
+resolve_claude_credentials_dimension "${CMD}"
+
 # --- Phase: assemble the full config-input record for persistence ---
-# Capture all ten config-input dimensions (see
+# Capture all eleven config-input dimensions (see
 # plan/notes/config-persistence-design.md; allow_egress is the eighth,
 # added alongside the original seven, static_playground is the ninth, added
-# alongside allow_egress, and add_host is the tenth, added alongside
-# static_playground) as a single JSON record, then base64-encode it
+# alongside allow_egress, add_host is the tenth, added alongside
+# static_playground, and claude_credentials is the eleventh) as a single JSON
+# record, then base64-encode it
 # single-line -- mirroring src/credentials.sh's
 # AI_SANDBOX_CREDENTIALS_JSON_B64 pattern -- for safe embedding in the
 # ai.sandbox.config Docker label (docker/docker-compose.yaml).
-# restore_saved_config() decodes this label to rehydrate all ten inputs on
+# restore_saved_config() decodes this label to rehydrate all eleven inputs on
 # every per-instance command except create (see should_restore_config(),
 # src/utils.sh) -- broadened from the original bare-start/enter-only trigger,
 # since every other per-instance command also acts on an already-created
@@ -258,9 +276,17 @@ _config_clean_slate_json=false
 [ "${CLEAN_SLATE:-false}" = "true" ] && _config_clean_slate_json=true
 _config_static_playground_json=false
 [ "${STATIC_PLAYGROUND:-false}" = "true" ] && _config_static_playground_json=true
+# The mirror-mode credential dimension, settled by the phase above. A BOOLEAN
+# and nothing else: this record is base64 but not secret (the label is
+# readable by anyone who can run `docker inspect`), and `detail`/`status`
+# renders the decoded record straight back to the user (src/status.sh), so a
+# token -- or a hash of one -- must never reach it.
+_config_claude_credentials_json=false
+[ "${CLAUDE_CREDENTIALS:-false}" = "true" ] && _config_claude_credentials_json=true
 
 # version stays 1: allow_egress (8th field), static_playground (9th field),
-# and add_host (10th field) are all additive optional fields, same reasoning
+# add_host (10th field), and claude_credentials (11th field) are all additive
+# optional fields, same reasoning
 # already applied elsewhere in this project's own schema conventions (task
 # doc Requirement 4/Assumptions) -- no code branches on `version` today, so
 # an additive field doesn't warrant a bump.
@@ -275,13 +301,15 @@ AI_SANDBOX_CONFIG_JSON="$(jq -n \
     --argjson allow_egress "${_cli_allow_egress_json}" \
     --argjson static_playground "${_config_static_playground_json}" \
     --argjson add_host "${_cli_add_host_json}" \
+    --argjson claude_credentials "${_config_claude_credentials_json}" \
     '{version: 1, profiles: $profiles, mode: $mode,
       no_isolate_config: $no_isolate_config, clean_slate: $clean_slate,
       marketplaces: $marketplaces, plugins: $plugins,
       enable_all_plugins: $enable_all_plugins,
       allow_egress: $allow_egress,
       static_playground: $static_playground,
-      add_host: $add_host}')"
+      add_host: $add_host,
+      claude_credentials: $claude_credentials}')"
 # macOS base64 may line-wrap; tr -d '\n' guarantees a single-line label value.
 AI_SANDBOX_CONFIG_B64="$(printf '%s' "${AI_SANDBOX_CONFIG_JSON}" | base64 | tr -d '\n')"
 export AI_SANDBOX_CONFIG_B64
@@ -385,6 +413,21 @@ AI_SANDBOX_ENABLE_ALL_PLUGINS="$(printf '%s\n' "${PROFILE_JSON}" \
 # join convention as AI_SANDBOX_MARKETPLACES above (see that comment).
 AI_SANDBOX_NETWORK_ALLOW="$(printf '%s\n' "${PROFILE_JSON}" \
   | jq -r '(.network_allow // []) | join("|")')"
+# Declared `mounts:` (phase-07/001's transport encoding): each already-
+# resolved/defaulted {src, dst, read_only} object flattens to a single
+# "<src>:<dst>:<mode>" token, entries joined with '|' (the same convention
+# AI_SANDBOX_MARKETPLACES above uses, and for the same reason -- src/dst are
+# guaranteed free of ':' and '|' by profile-installer.js's character-
+# restriction validation, so a consumer can split unambiguously). mode is
+# always literally "rw" or "ro"; src/dst are already fully resolved by
+# profile-installer.js, so there is no further defaulting for bash to do.
+# generate_volume_override() (src/volume-override.sh) reads this in the same
+# nounset-safe "${AI_SANDBOX_MOUNTS:-}" form it already uses for
+# AI_SANDBOX_MARKETPLACES.
+AI_SANDBOX_MOUNTS="$(printf '%s\n' "${PROFILE_JSON}" \
+  | jq -r '(.mounts // [])
+           | map(.src + ":" + .dst + ":" + (if .read_only then "ro" else "rw" end))
+           | join("|")')"
 # --allow-egress specs (task doc Requirement 4): CLI-only, no profile-level
 # merge equivalent (unlike marketplaces/plugins/enable-all above), so the
 # "effective" value running_config_matches() compares is simply the CLI
@@ -401,7 +444,7 @@ AI_SANDBOX_ALLOW_EGRESS="$(printf '%s\n' "${_cli_allow_egress_json}" \
 AI_SANDBOX_ADD_HOST="$(printf '%s\n' "${_cli_add_host_json}" \
   | jq -r 'join("|")')"
 export AI_SANDBOX_MARKETPLACES AI_SANDBOX_PLUGINS AI_SANDBOX_ENABLE_ALL_PLUGINS \
-  AI_SANDBOX_NETWORK_ALLOW AI_SANDBOX_ALLOW_EGRESS AI_SANDBOX_ADD_HOST
+  AI_SANDBOX_NETWORK_ALLOW AI_SANDBOX_ALLOW_EGRESS AI_SANDBOX_ADD_HOST AI_SANDBOX_MOUNTS
 
 # lan-access capability: host-side LAN CIDR detection (macOS `route get
 # default` + `ipconfig`, see src/utils.sh's compute_lan_cidr()), consumed by
@@ -450,11 +493,72 @@ export AI_SANDBOX_DOCKERFILE="${PROFILE_ASSEMBLED_DOCKERFILE}"
 # mounts host ~/.claude). Populating the snapshot here, before COMPOSE_FILES
 # assembly, is the only point in the pipeline where it can still affect
 # which overlay gets selected.
+#
+# All of the above still describes only the clean-slate path, and is unchanged.
+# What has since been added is a second, disjoint credential path immediately
+# below (mirror mode), which sits here for exactly the same reason and inherits
+# this same fix-ssh rationale verbatim -- see its own comment. The two are
+# mutually exclusive: this guard requires CLEAN_SLATE=true, that one requires
+# CLEAN_SLATE!=true, so at most one credential mechanism ever runs.
 if [ "${CLEAN_SLATE:-false}" = "true" ] && \
    { [ "${CMD}" = "start" ] || [ "${CMD}" = "enter" ] || \
      [ "${CMD}" = "create" ] || [ "${CMD}" = "up" ] || \
      [ "${CMD}" = "fix-ssh" ]; }; then
     ensure_clean_slate_credentials
+fi
+
+# --- Phase: mirror-mode credential intake (start/enter/create/up/fix-ssh only) ---
+# Accept a Claude credential the caller already holds (AI_SANDBOX_CLAUDE_TOKEN_FILE)
+# and stage it as this instance's credential artifact. src/claude-credentials.sh
+# owns the whole mechanism and its header carries the transport constraints;
+# src/credentials.sh (the --clean Keychain path) is untouched by it.
+#
+# This runs HERE, immediately above the compose-assembly phase, for the same
+# reason ensure_clean_slate_credentials() does: COMPOSE_FILES is fixed a few
+# lines below, so a credential decision made any later cannot affect which
+# overlays get selected. The command set matches the clean-slate guard's
+# exactly, including fix-ssh for the same reason spelled out above it --
+# fix_ssh() re-runs `up -d --force-recreate` against COMPOSE_FILES as
+# assembled here, so a fix-ssh that skipped intake would recreate the
+# container with no credential at all.
+#
+# The CLEAN_SLATE gate mirrors the mirror-~/.claude bind's own gate below:
+# clean-slate mode is static and has its own credential path, so intake is
+# skipped there entirely -- but a token supplied alongside --clean is warned
+# about rather than silently dropped. Clean-slate behavior itself is unchanged.
+if [ "${CMD}" = "start" ] || [ "${CMD}" = "enter" ] || \
+   [ "${CMD}" = "create" ] || [ "${CMD}" = "up" ] || \
+   [ "${CMD}" = "fix-ssh" ]; then
+    if [ "${CLEAN_SLATE:-false}" != "true" ]; then
+        # Fail closed: an unusable supplied credential aborts before any
+        # container is started, rather than starting one that dies at /login.
+        ensure_mirror_mode_credentials || exit 1
+        # No token supplied this run, but this instance was created with one?
+        # Then the still-present per-instance artifact is what gets bound, so
+        # a bare `enter` reproduces the instance's actual composition instead
+        # of silently dropping its credential (and prompting a recreate).
+        # Runs AFTER ensure_mirror_mode_credentials(), which clears
+        # AI_SANDBOX_CLAUDE_CREDENTIALS_FILE on entry and would otherwise
+        # discard what this sets; a token supplied this run therefore always
+        # wins. This is also the one place that reports a restored credential
+        # whose artifact has since disappeared.
+        adopt_restored_claude_credentials
+        # Transport constraint: the credential is carried by a nested
+        # single-file bind over ${HOME}/.claude/.credentials.json (see
+        # docker/docker-compose.claude-credentials.yaml). Its mount point has
+        # to exist on the host BEFORE `docker compose up`, or Docker creates
+        # it there itself and leaves a stray root-owned 0644 file in the
+        # user's real ~/.claude. Both of the calls below no-op unless
+        # ensure_mirror_mode_credentials() actually staged a credential, so
+        # neither adds host state or output to any existing invocation.
+        ensure_claude_credentials_mount_point || exit 1
+        # ...and if the host exports ANTHROPIC_API_KEY, that credential will
+        # be outranked inside the container; say so rather than let it become
+        # a silent no-effect.
+        warn_anthropic_api_key_precedence
+    else
+        warn_claude_token_ignored_under_clean_slate
+    fi
 fi
 
 # --- Phase: assemble docker-compose file list ---
@@ -472,11 +576,52 @@ fi
 # In clean-slate mode the container gets a fresh empty ~/.claude directory, but
 # credentials are injected via AI_SANDBOX_CREDENTIALS_JSON_B64 (env var passthrough)
 # so the container init script can write them directly, bypassing virtiofs caching.
+#
+# This used to be a strict either/or between the mirrored ~/.claude and a
+# credential overlay, which is precisely why a mirror-mode container could
+# never be authenticated without --clean. It no longer is: mirror mode keeps
+# docker-compose.mirror-claude.yaml and ADDITIONALLY gets
+# docker-compose.claude-credentials.yaml when this run staged a credential
+# artifact. Clean-slate's arm is untouched -- claude-auth.yaml when
+# AI_SANDBOX_CREDENTIALS_JSON_B64 is set, nothing otherwise -- and the two
+# credential overlays remain mutually exclusive, since the outer condition
+# already partitions on CLEAN_SLATE.
+#
+# The gate is AI_SANDBOX_CLAUDE_CREDENTIALS_FILE being non-empty, which
+# ensure_mirror_mode_credentials() (src/claude-credentials.sh) sets only when
+# it actually wrote this instance's artifact and clears otherwise, and which
+# adopt_restored_claude_credentials() re-points at a surviving artifact when
+# the dimension was restored rather than supplied. With no credential the -f
+# list is byte-for-byte what it was before this path existed. Nested-bind
+# ordering is not load-bearing (Docker applies the parent ~/.claude bind
+# before the child file bind regardless of -f order), but the credential
+# fragment is listed immediately after mirror-claude.yaml so the stacking is
+# visible in file order.
+#
+# The artifact must also still BE there, as a non-empty regular file, and that
+# check belongs here rather than only at the two functions above: Docker
+# creates a DIRECTORY at a bind source that does not exist, so including the
+# fragment for a vanished artifact would mount a directory over the
+# container's credential path and fail confusingly, far downstream of the
+# cause. Cheap, and the last word before the path reaches compose.
+#
+# AI_SANDBOX_CLAUDE_CREDENTIALS is set from exactly this decision so the
+# ai.sandbox.claude-credentials label (docker/docker-compose.yaml) and the
+# container's actual mount set cannot drift apart -- which is what makes
+# running_config_matches()'s comparison of it meaningful.
+AI_SANDBOX_CLAUDE_CREDENTIALS=false
 if [ "${CLEAN_SLATE:-false}" != "true" ]; then
   COMPOSE_FILES="${COMPOSE_FILES} -f ${PROJECT_ROOT}/docker/docker-compose.mirror-claude.yaml"
+  if [ -n "${AI_SANDBOX_CLAUDE_CREDENTIALS_FILE:-}" ] \
+     && [ -f "${AI_SANDBOX_CLAUDE_CREDENTIALS_FILE}" ] \
+     && [ -s "${AI_SANDBOX_CLAUDE_CREDENTIALS_FILE}" ]; then
+    COMPOSE_FILES="${COMPOSE_FILES} -f ${PROJECT_ROOT}/docker/docker-compose.claude-credentials.yaml"
+    AI_SANDBOX_CLAUDE_CREDENTIALS=true
+  fi
 elif [ -n "${AI_SANDBOX_CREDENTIALS_JSON_B64:-}" ]; then
   COMPOSE_FILES="${COMPOSE_FILES} -f ${PROJECT_ROOT}/docker/docker-compose.claude-auth.yaml"
 fi
+export AI_SANDBOX_CLAUDE_CREDENTIALS
 
 # ~/playground overlay is mode-independent (the base compose file's RW bind
 # of ~/playground that it replaces is itself unconditional on mode today),
@@ -640,11 +785,24 @@ elif [ "${CMD}" == "fix-ssh" ]; then
     fix_ssh || exit 1
 elif [ "${CMD}" == "build" ]; then
     do_build
-elif [ "${CMD}" == "user-exec" ]; then
-    # Compose exec targets the service name (ai-sandbox), not the container name.
-    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} exec -u "${HOST_USER}" ai-sandbox "${ARGS[@]+"${ARGS[@]}"}"
-elif [ "${CMD}" == "root-exec" ]; then
-    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} exec -u root ai-sandbox "${ARGS[@]+"${ARGS[@]}"}"
+elif is_forwarding_verb "${CMD}"; then
+    # Compose exec targets the service name (ai-sandbox), not the container
+    # name. is_forwarding_verb()/FORWARDING_VERBS (src/options.sh) are the
+    # single source of truth for which CMD values land in this arm; user-exec
+    # execs as the mirrored host user, root-exec as root -- both consult the
+    # same table rather than re-testing the verb names as two separate `elif`
+    # conditions.
+    if [ "${CMD}" == "user-exec" ]; then
+        _forward_exec_user="${HOST_USER}"
+    else
+        _forward_exec_user="root"
+    fi
+    # forward_exec() (src/utils.sh) owns the whole exec transport for these two
+    # verbs: TERM forwarding, the pid-recording shim, the INT/TERM/HUP/QUIT
+    # traps that deliver a host-side signal into the container, the wait loop
+    # that propagates the forwarded command's real exit status, and the
+    # pre-shim-image fallback to a plain `docker compose exec`.
+    forward_exec "${_forward_exec_user}" "${ARGS[@]+"${ARGS[@]}"}"
 elif [ "${CMD}" == "detail" ]; then
     do_status || exit $?
 elif [ "${CMD}" == "stop" ]; then
@@ -652,6 +810,12 @@ elif [ "${CMD}" == "stop" ]; then
         confirm_stop_running "stop the running sandbox" || exit 1
     fi
     docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} stop
+    # Nothing is removed here, deliberately -- not the per-instance credential
+    # artifact and not the host mount point. `stop` preserves the container,
+    # and the same container is started again through the same nested bind, so
+    # both the bind source and the mount point have to still exist. Teardown
+    # of either belongs to delete/clean below (remove_claude_credentials_state,
+    # src/claude-credentials.sh).
     qecho "Sandbox '${SANDBOX_NAME}' stopped (container preserved)."
 
 elif [ "${CMD}" == "delete" ]; then
@@ -679,6 +843,16 @@ elif [ "${CMD}" == "delete" ]; then
     if [ "${STATIC_PLAYGROUND:-false}" = "true" ]; then
         docker volume rm "${COMPOSE_PROJECT}_playground-overlay" 2>/dev/null || true
     fi
+    # Mirror-mode credential state (phase-08), in the same targeted, explicit
+    # style as the volume removals above: this instance's credential artifact
+    # and its mount-point marker always, plus the shared host mount point
+    # ~/.claude/.credentials.json only when the marker says ai-sandbox created
+    # it, it is still empty, and no other running instance is bound over it.
+    # Runs AFTER `compose down` so nothing is unlinked out from under a live
+    # container, and it is best-effort throughout -- a failed cleanup never
+    # fails a delete. See src/claude-credentials.sh's teardown header for the
+    # full gate list and the cross-instance reasoning.
+    remove_claude_credentials_state
     qecho "Sandbox '${SANDBOX_NAME}' deleted."
 
 elif [ "${CMD}" == "clean" ]; then
@@ -693,7 +867,22 @@ elif [ "${CMD}" == "clean" ]; then
     fi
     # Remove the container by its explicit name in case compose down left it.
     docker rm -f "$(sandbox_container_name)" 2>/dev/null || true
+    # See the `delete` arm above. Placed after the explicit `docker rm -f` so
+    # this instance's own container is definitely gone before the
+    # cross-instance "is anyone else still bound over the shared mount point"
+    # check runs. That check excludes this instance by container name anyway,
+    # so the ordering is belt-and-braces rather than load-bearing -- but the
+    # cheapest correct order is the one where the question cannot even come up.
+    remove_claude_credentials_state
     do_clean_images
 else
+    # Unrecognized verb -- forwards to `docker compose <word>` untouched.
+    # Not a FORWARDING_VERBS member itself (that table only names
+    # user-exec/root-exec, the two verbs needing the special exec handling
+    # above); this fall-through is the third leg of the forwarding-verb set
+    # this dispatch chain implements (see
+    # plan/phase-05-exec-argv-passthrough/001-centralize-forwarding-verb-table.md)
+    # -- it structurally covers every CMD value none of the arms above name,
+    # which is_forwarding_verb() has no fixed member list to enumerate.
     docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} "${CMD}" "${ARGS[@]+"${ARGS[@]}"}"
 fi

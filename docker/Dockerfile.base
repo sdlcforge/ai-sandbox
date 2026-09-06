@@ -180,7 +180,32 @@ COPY --from=tool-cache .claude.json ${HOST_HOME}/.claude.json
 # === LAYER 14: s6-overlay scripts + sandbox-volumes helper ===
 USER root
 COPY rootfs/ /
-RUN chmod +x /etc/cont-init.d/* /etc/cont-finish.d/* /usr/local/bin/sandbox-volumes
+RUN chmod +x /etc/cont-init.d/* /etc/cont-finish.d/* /usr/local/bin/sandbox-volumes /usr/local/bin/sandbox-exec-shim
+
+# Pid-file directory for the in-container exec signal shim
+# (docker/rootfs/usr/local/bin/sandbox-exec-shim). Baked here so the shim
+# still has somewhere to record a pid if the image is ever run without the
+# base compose file's tmpfs mount (docker/docker-compose.yaml); the tmpfs
+# mount is what actually makes the directory volatile per container start,
+# and stays authoritative when present. See
+# plan/notes/exec-signal-forwarding-design.md.
+RUN mkdir -p /run/ai-sandbox/exec-pids && chmod 1777 /run/ai-sandbox/exec-pids
+
+# Stale-container detection for the exec signal shim: a container created
+# from an image built before this label existed has no shim, so the host
+# reads this via one `docker inspect` (~15ms) before relying on it, rather
+# than probing with a full docker-compose exec (~70ms) on every user-exec/
+# root-exec call. Inert to running_config_matches() (src/utils.sh), which
+# compares an explicit list of ai.sandbox.* labels that does not include
+# this one -- so adding it does not trigger a recreate prompt.
+#
+# The value is the shim's PROTOCOL version, and must be bumped in lockstep
+# with AI_SANDBOX_EXEC_SHIM_LABEL_VALUE (src/utils.sh) whenever the pid-file
+# record format changes. "2" is the invocation-bound `<pid> <start-time>`
+# record; "1" was the bare pid, which the current verifying delivery helper
+# refuses -- so a container still running a "1" image degrades to the
+# documented unshimmed path instead of failing every forwarded signal.
+LABEL ai.sandbox.exec-shim="2"
 
 # Parent of the RW host-config bind (see docker-compose.isolate-config.yaml).
 # Baked with 0700 root perms so non-root users can't traverse into the

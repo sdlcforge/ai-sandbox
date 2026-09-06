@@ -576,11 +576,407 @@ Describe 'ai-sandbox.sh'
     End
   End
 
+  Describe 'term_forward_args()'
+    # Backs the `-e TERM=...` forwarding shared by all four exec-shaped verbs:
+    # user-exec/root-exec (src/index.sh's dispatch arm) and enter/attach (via
+    # start_shell() below).
+    It 'sets TERM_FORWARD_ARGS to -e TERM=<value> when TERM is set'
+      export TERM=xterm-256color
+      When call term_forward_args
+      The status should be success
+      The variable "TERM_FORWARD_ARGS[*]" should eq '-e TERM=xterm-256color'
+    End
+
+    It 'leaves TERM_FORWARD_ARGS empty when TERM is unset (degrades silently to the Docker default)'
+      unset TERM
+      When call term_forward_args
+      The status should be success
+      The value "${#TERM_FORWARD_ARGS[@]}" should eq 0
+    End
+
+    It 'leaves TERM_FORWARD_ARGS empty when TERM is set but empty'
+      TERM=
+      When call term_forward_args
+      The status should be success
+      The value "${#TERM_FORWARD_ARGS[@]}" should eq 0
+    End
+  End
+
+  Describe 'exec signal forwarding (host side, phase-06 task 004)'
+    # Host half of the user-exec/root-exec signal transport: the pid-file
+    # token, the in-container delivery exec, the pid-file cleanup, the
+    # re-wait loop that recovers the child's real exit status across a
+    # trap-interrupted `wait`, and the pre-shim-image fallback. The
+    # end-to-end command-line shape is asserted separately, against the real
+    # built script, in the "command dispatch: exec/passthrough branches"
+    # Describe below. See plan/notes/exec-signal-forwarding-design.md for the
+    # empirical basis of each mechanic.
+    setup() {
+      EXEC_WORK_DIR="$(mktemp -d)"
+      EXEC_LOG="${EXEC_WORK_DIR}/docker_calls.log"
+      : > "${EXEC_LOG}"
+      COMPOSE_FILES="-f docker-compose.yaml"
+      COMPOSE_PROJECT="ai-sandbox-flow-rook"
+      SANDBOX_NAME="flow-rook"
+      HOST_USER="testuser"
+      # Pinned so assertions can name the exact token; the real one comes
+      # from new_exec_pid_file(), covered on its own below.
+      _exec_pid_file="/run/ai-sandbox/exec-pids/1234-1700000000-4242"
+      _exec_child=''
+      _exec_sig_fired=0
+      _exec_pending_sig=''
+      _exec_channel_used=0
+      # No ambient -e TERM= flag between `exec -u <user>` and the pid-file
+      # flag, so the ordering assertions below stay deterministic.
+      unset TERM
+    }
+    cleanup() {
+      rm -rf "${EXEC_WORK_DIR}"
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    Describe 'new_exec_pid_file()'
+      It 'emits a per-invocation token on the shim tmpfs, in a quoting-safe charset'
+        # <host-pid>-<epoch>-<RANDOM>: all digits, so the whole path stays a
+        # single space-free argv word for the in-container signal helper and
+        # the shim's prune loop.
+        When call new_exec_pid_file
+        The output should match pattern '/run/ai-sandbox/exec-pids/[0-9]*-[0-9]*-[0-9]*'
+        The output should not include ' '
+      End
+    End
+
+    Describe 'exec_shim_label_state()'
+      It 'returns 0 when the image carries the current shim protocol version'
+        docker() { if [ "$1" = "inspect" ]; then echo "2"; return 0; fi; }
+        When call exec_shim_label_state
+        The status should eq 0
+      End
+
+      It 'returns 1 for a pre-shim image (label absent from an existing container)'
+        docker() { if [ "$1" = "inspect" ]; then echo "<no value>"; return 0; fi; }
+        When call exec_shim_label_state
+        The status should eq 1
+      End
+
+      It 'returns 1 for an image carrying the older, unhardened shim protocol'
+        # A "1" image writes a bare pid, which the verifying delivery helper
+        # refuses. Treating it as un-shimmed routes it through the documented
+        # rebuild-and-degrade path instead of turning every forwarded signal
+        # into a tampering warning the user cannot act on.
+        docker() { if [ "$1" = "inspect" ]; then echo "1"; return 0; fi; }
+        When call exec_shim_label_state
+        The status should eq 1
+      End
+
+      It 'returns 2 when the inspect itself fails (no such container)'
+        docker() { return 1; }
+        When call exec_shim_label_state
+        The status should eq 2
+      End
+    End
+
+    Describe 'forward_exec_signal()'
+      It 'defers a signal that lands before the child exists instead of swallowing it'
+        # The window between trap installation and the backgrounded launch;
+        # launch_exec() replays _exec_pending_sig as soon as it has a pid.
+        docker() { printf '%s\n' "$*" >> "${EXEC_LOG}"; }
+        When call forward_exec_signal TERM
+        The status should be success
+        The variable _exec_pending_sig should eq 'TERM'
+        The variable _exec_channel_used should eq 0
+        The contents of file "${EXEC_LOG}" should eq ''
+      End
+
+      It 'delivers the signal to the recorded process group over one root compose exec'
+        _exec_child=4242
+        docker() { printf '%s\n' "$*" >> "${EXEC_LOG}"; }
+        When call forward_exec_signal INT
+        The status should be success
+        The variable _exec_sig_fired should eq 1
+        The variable _exec_channel_used should eq 1
+        The contents of file "${EXEC_LOG}" should include 'compose -p ai-sandbox-flow-rook -f docker-compose.yaml exec -T -u root ai-sandbox sh -c'
+        # Process-group delivery (kill -<sig> -<pid>) with a bare-pid
+        # fallback: signalling only the recorded shell would leave its forked
+        # children running, reparented to pid 1 -- the orphan this exists to
+        # eliminate.
+        # shellcheck disable=SC2016 # asserting the literal helper text, which the in-container /bin/sh expands -- not this shell
+        The contents of file "${EXEC_LOG}" should include 'kill -"$sig" "-$p"'
+        The contents of file "${EXEC_LOG}" should include '/run/ai-sandbox/exec-pids/1234-1700000000-4242 INT 100'
+      End
+
+      It 'sends the helper a record-verifying body, not a bare pid read'
+        # The delivery helper runs as root against a file in a 1777
+        # directory, so the pid file is untrusted input: it must be a plain
+        # regular file, carrying `<pid> <start-time>` for a still-running
+        # process instance owned by the pid file's own owner. Asserted on the
+        # literal text because the verification happens inside the container,
+        # where no unit test can observe it.
+        _exec_child=4242
+        docker() { printf '%s\n' "$*" >> "${EXEC_LOG}"; }
+        When call forward_exec_signal INT
+        The status should be success
+        # shellcheck disable=SC2016 # asserting the literal helper text, which the in-container /bin/sh expands -- not this shell
+        The contents of file "${EXEC_LOG}" should include 'if [ -L "$f" ]; then exit 6; fi'
+        # shellcheck disable=SC2016 # ditto
+        The contents of file "${EXEC_LOG}" should include 'read -r p t < "$f"'
+        # `kill -<sig> -1` means "every process I can signal": a forged pid
+        # of 1 would turn one forwarded Ctrl-C into a container-wide kill.
+        # shellcheck disable=SC2016 # ditto
+        The contents of file "${EXEC_LOG}" should include '[ "$p" -gt 1 ] || exit 3'
+        # shellcheck disable=SC2016 # ditto
+        The contents of file "${EXEC_LOG}" should include '[ "${20}" = "$t" ] || exit 3'
+        # shellcheck disable=SC2016 # ditto
+        The contents of file "${EXEC_LOG}" should include '[ "$u" = "$o" ] || exit 3'
+      End
+
+      It 'warns when the in-container process never recorded a pid in time (helper exit 5)'
+        _exec_child=4242
+        docker() { return 5; }
+        When call forward_exec_signal TERM
+        The status should be success
+        The stderr should include 'TERM could not be delivered'
+      End
+
+      It 'warns distinctly when the pid file failed verification (helper exit 3)'
+        # Exit 3 is the symptom of an overwritten or otherwise unverifiable
+        # record -- exactly what tampering looks like. Silently treating it
+        # like the benign "not written yet" race is what made a defeated
+        # signal indistinguishable from a delivered one.
+        _exec_child=4242
+        docker() { return 3; }
+        When call forward_exec_signal TERM
+        The status should be success
+        The stderr should include 'TERM was not delivered'
+        The stderr should include 'failed verification'
+        The stderr should include 'tampering'
+        The stderr should not include 'did not record a pid in time'
+      End
+
+      It 'warns distinctly when the pid-file path is not a regular file (helper exit 6)'
+        _exec_child=4242
+        docker() { return 6; }
+        When call forward_exec_signal TERM
+        The status should be success
+        The stderr should include 'TERM was not delivered'
+        The stderr should include 'not a regular file'
+        The stderr should include '/run/ai-sandbox/exec-pids/1234-1700000000-4242'
+      End
+
+      It 'stays silent when there was simply nothing alive left to signal (helper exit 4)'
+        # A legitimate "the process already exited" outcome, not a failure --
+        # the one non-zero code that must NOT produce a warning.
+        _exec_child=4242
+        docker() { return 4; }
+        When call forward_exec_signal TERM
+        The status should be success
+        The stderr should eq ''
+      End
+    End
+
+    Describe 'cleanup_exec_pid_file()'
+      It 'skips the round trip entirely when no signal channel was ever opened'
+        # An unconditional cleanup exec would tax every user-exec ~72ms to
+        # delete four bytes; the shim's own prune and the per-container tmpfs
+        # bound the leftovers instead.
+        docker() { printf '%s\n' "$*" >> "${EXEC_LOG}"; }
+        When call cleanup_exec_pid_file
+        The status should be success
+        The contents of file "${EXEC_LOG}" should eq ''
+      End
+
+      It 'removes the pid file as root once a signal was actually forwarded'
+        _exec_channel_used=1
+        docker() { printf '%s\n' "$*" >> "${EXEC_LOG}"; }
+        When call cleanup_exec_pid_file
+        The status should be success
+        The contents of file "${EXEC_LOG}" should include 'exec -T -u root ai-sandbox rm -f /run/ai-sandbox/exec-pids/1234-1700000000-4242'
+      End
+    End
+
+    Describe 'supervise_exec()'
+      # `wait` and `kill` are shadowed by shell functions here to make the
+      # trap-interruption sequence deterministic: the real behavior (a
+      # trap-interrupted wait returns 128+sig WITHOUT reaping the child, so a
+      # second wait on the same pid yields its real status) is timing-
+      # dependent and was verified empirically against a live container in
+      # plan/notes/exec-signal-forwarding-design.md.
+      It 'returns the client status directly when no trap interrupted the wait'
+        _exec_child=4242
+        WAIT_CALLS=0
+        wait() { WAIT_CALLS=$((WAIT_CALLS + 1)); return 7; }
+        When call supervise_exec
+        The status should eq 7
+        The variable WAIT_CALLS should eq 1
+      End
+
+      It 're-waits after a trap-interrupted wait so the real status, not 128+sig, propagates'
+        _exec_child=4242
+        WAIT_CALLS=0
+        wait() {
+          WAIT_CALLS=$((WAIT_CALLS + 1))
+          if [ "${WAIT_CALLS}" -eq 1 ]; then
+            _exec_sig_fired=1
+            return 130
+          fi
+          return 42
+        }
+        kill() { return 0; }
+        When call supervise_exec
+        The status should eq 42
+        The variable WAIT_CALLS should eq 2
+      End
+
+      It 'stops re-waiting once the client is gone, so a reaped-pid wait cannot corrupt the status'
+        # Re-waiting an already-reaped pid makes bash print "not a child of
+        # this shell" and return 127, silently overwriting the real code.
+        _exec_child=4242
+        WAIT_CALLS=0
+        wait() { WAIT_CALLS=$((WAIT_CALLS + 1)); _exec_sig_fired=1; return 143; }
+        kill() { return 1; }
+        When call supervise_exec
+        The status should eq 143
+        The variable WAIT_CALLS should eq 1
+      End
+    End
+
+    Describe 'forward_exec()'
+      It 'runs the command through the shim and propagates its exit status'
+        docker() {
+          case "$1" in
+            inspect) echo 2 ;;
+            compose) printf '%s\n' "$*" >> "${EXEC_LOG}"; return 7 ;;
+          esac
+        }
+        When run forward_exec testuser echo hi
+        The status should eq 7
+        The stderr should eq ''
+        The contents of file "${EXEC_LOG}" should include 'ai-sandbox /usr/local/bin/sandbox-exec-shim echo hi'
+      End
+
+      It 'falls back to a direct exec when a 126/127 came from a shim the container does not have'
+        # The OCI runtime fails the exec before the shim runs, so no pid file
+        # exists and re-running is safe -- the command never started. The
+        # backstop asks with a [ -L ]-guarded probe script rather than a bare
+        # `test -e`, which as root would follow a planted symlink.
+        docker() {
+          case "$1" in
+            inspect) echo 2 ;;
+            compose)
+              printf '%s\n' "$*" >> "${EXEC_LOG}"
+              case "$*" in
+                *sandbox-exec-shim*) return 127 ;;
+                *'[ ! -e '*) return 1 ;;
+              esac
+              return 0
+              ;;
+          esac
+        }
+        When run forward_exec testuser echo hi
+        The status should be success
+        The stderr should include 'image built before the exec signal shim'
+        The contents of file "${EXEC_LOG}" should include 'exec -u testuser ai-sandbox echo hi'
+      End
+
+      It 'does not mistake a genuine 127 from the forwarded command for a missing shim'
+        # 127 is a legitimate user outcome in the exit-status matrix. The
+        # discriminator is the pid file: a command that really ran always
+        # left one behind.
+        docker() {
+          case "$1" in
+            inspect) echo 2 ;;
+            compose)
+              printf '%s\n' "$*" >> "${EXEC_LOG}"
+              case "$*" in
+                *sandbox-exec-shim*) return 127 ;;
+                *'[ ! -e '*) return 0 ;;
+              esac
+              return 0
+              ;;
+          esac
+        }
+        When run forward_exec testuser no-such-command
+        The status should eq 127
+        The stderr should eq ''
+        The contents of file "${EXEC_LOG}" should not include 'ai-sandbox no-such-command'
+      End
+
+      It 'refuses to re-run the command when the pid-file path is not a regular file'
+        # Probe exit 2. A symlink planted at the path would make a bare
+        # `test -e` answer about some other file entirely -- reporting
+        # "absent" for a command that DID run, and silently executing it a
+        # second time. "Not a regular file" is its own answer, and the safe
+        # response is to say so and re-run nothing.
+        docker() {
+          case "$1" in
+            inspect) echo 2 ;;
+            compose)
+              printf '%s\n' "$*" >> "${EXEC_LOG}"
+              case "$*" in
+                *sandbox-exec-shim*) return 127 ;;
+                *'[ ! -e '*) return 2 ;;
+              esac
+              return 0
+              ;;
+          esac
+        }
+        When run forward_exec testuser echo hi
+        The status should eq 127
+        The stderr should include 'not a regular file'
+        The stderr should include 'the command was not re-run'
+        The stderr should not include 'image built before the exec signal shim'
+        The contents of file "${EXEC_LOG}" should not include 'exec -u testuser ai-sandbox echo hi'
+      End
+
+      It 'skips the shim, the pid token, and the traps entirely for a pre-shim image'
+        # Installing traps that cannot deliver would be worse than doing
+        # nothing: they would swallow the SIGTERM that currently aborts the
+        # wrapper, turning a clean abort into a hang.
+        docker() {
+          case "$1" in
+            inspect) echo "<no value>" ;;
+            compose) printf '%s\n' "$*" >> "${EXEC_LOG}" ;;
+          esac
+        }
+        When run forward_exec testuser echo hi
+        The status should be success
+        The stderr should include 'image built before the exec signal shim'
+        The contents of file "${EXEC_LOG}" should include 'exec -u testuser ai-sandbox echo hi'
+        The contents of file "${EXEC_LOG}" should not include 'sandbox-exec-shim'
+        The contents of file "${EXEC_LOG}" should not include 'AI_SANDBOX_EXEC_PID_FILE'
+      End
+
+      It 'runs unshimmed but stays quiet when the container itself is missing'
+        # A rebuild-the-image warning here would only talk over the real
+        # "service is not running" error the exec is about to report.
+        docker() {
+          case "$1" in
+            inspect) return 1 ;;
+            compose) printf '%s\n' "$*" >> "${EXEC_LOG}" ;;
+          esac
+        }
+        When run forward_exec testuser echo hi
+        The status should be success
+        The stderr should eq ''
+        The contents of file "${EXEC_LOG}" should include 'exec -u testuser ai-sandbox echo hi'
+        The contents of file "${EXEC_LOG}" should not include 'sandbox-exec-shim'
+      End
+    End
+  End
+
   Describe 'start_shell()'
     It 'scopes the exec to the current compose project (regression: missing -p flag)'
       # Without -p "${COMPOSE_PROJECT}", exec resolves against the wrong
       # default compose project scope for named instances and fails with
       # `service "ai-sandbox" is not running`.
+      #
+      # unset TERM: this assertion is about -p scoping, not TERM forwarding,
+      # so it must not depend on whatever TERM the invoking shell happens to
+      # have -- otherwise an ambient TERM (e.g. from an interactive terminal
+      # running the suite) would insert an unexpected `-e TERM=...` between
+      # `exec -u testuser` and `ai-sandbox`, breaking this substring match.
+      unset TERM
       COMPOSE_FILES="-f docker-compose.yaml"
       COMPOSE_PROJECT="ai-sandbox-flow-rook"
       HOST_USER="testuser"
@@ -588,6 +984,29 @@ Describe 'ai-sandbox.sh'
       docker() { printf '%s\n' "$*"; }
       When call start_shell
       The output should include 'compose -p ai-sandbox-flow-rook -f docker-compose.yaml exec -u testuser ai-sandbox'
+    End
+
+    It 'forwards the callers TERM when set (regression: TERM forwarding, phase-06 task 002 -- backs enter/attach)'
+      COMPOSE_FILES="-f docker-compose.yaml"
+      COMPOSE_PROJECT="ai-sandbox-flow-rook"
+      HOST_USER="testuser"
+      START_DIR="/nonexistent"
+      export TERM=xterm-256color
+      docker() { printf '%s\n' "$*"; }
+      When call start_shell
+      The output should include 'exec -u testuser -e TERM=xterm-256color ai-sandbox'
+    End
+
+    It 'omits -e TERM when the caller has no TERM set (regression: TERM forwarding, phase-06 task 002 -- backs enter/attach)'
+      COMPOSE_FILES="-f docker-compose.yaml"
+      COMPOSE_PROJECT="ai-sandbox-flow-rook"
+      HOST_USER="testuser"
+      START_DIR="/nonexistent"
+      unset TERM
+      docker() { printf '%s\n' "$*"; }
+      When call start_shell
+      The output should include 'exec -u testuser ai-sandbox'
+      The output should not include '-e TERM='
     End
   End
 
@@ -1024,6 +1443,81 @@ Describe 'ai-sandbox.sh'
       The stderr should include 'host.docker.internal:10.0.0.5'
     End
 
+    It 'restores CLAUDE_CREDENTIALS from the claude_credentials field (phase-08/003 eleventh dimension)'
+      SANDBOX_NAME="test"
+      CONFIG_FLAGS_PROVIDED=false
+      PROFILES=()
+      MODE_OVERRIDE=""
+      NO_ISOLATE_CONFIG=false
+      CLEAN_SLATE=false
+      CLI_MARKETPLACES=()
+      CLI_PLUGINS=()
+      CLI_ENABLE_ALL=false
+      CLAUDE_CREDENTIALS=false
+      config_b64="$(encode_config '{"version":1,"claude_credentials":true}')"
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *"ai.sandbox.config"* ]]; then
+            echo "${config_b64}"
+          fi
+          return 0
+        fi
+      }
+      When call restore_saved_config
+      The variable CLAUDE_CREDENTIALS should eq true
+    End
+
+    It 'restores an explicitly-saved claude_credentials:false rather than treating it as absent'
+      # The `if .x == null` form (not jq's `//`) is what makes an explicit
+      # false distinguishable from a missing field -- same reason the
+      # clean_slate/static_playground fields use it.
+      SANDBOX_NAME="test"
+      CONFIG_FLAGS_PROVIDED=false
+      PROFILES=()
+      MODE_OVERRIDE=""
+      NO_ISOLATE_CONFIG=false
+      CLEAN_SLATE=false
+      CLI_MARKETPLACES=()
+      CLI_PLUGINS=()
+      CLI_ENABLE_ALL=false
+      CLAUDE_CREDENTIALS=true
+      config_b64="$(encode_config '{"version":1,"claude_credentials":false}')"
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *"ai.sandbox.config"* ]]; then
+            echo "${config_b64}"
+          fi
+          return 0
+        fi
+      }
+      When call restore_saved_config
+      The variable CLAUDE_CREDENTIALS should eq false
+    End
+
+    It 'leaves CLAUDE_CREDENTIALS untouched for a record predating the field (an instance created before phase-08)'
+      SANDBOX_NAME="test"
+      CONFIG_FLAGS_PROVIDED=false
+      PROFILES=()
+      MODE_OVERRIDE=""
+      NO_ISOLATE_CONFIG=false
+      CLEAN_SLATE=false
+      CLI_MARKETPLACES=()
+      CLI_PLUGINS=()
+      CLI_ENABLE_ALL=false
+      CLAUDE_CREDENTIALS=false
+      config_b64="$(encode_config '{"version":1,"profiles":[],"mode":"","no_isolate_config":false,"clean_slate":false,"marketplaces":[],"plugins":[],"enable_all_plugins":false}')"
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *"ai.sandbox.config"* ]]; then
+            echo "${config_b64}"
+          fi
+          return 0
+        fi
+      }
+      When call restore_saved_config
+      The variable CLAUDE_CREDENTIALS should eq false
+    End
+
     It 'restores NO_ISOLATE_CONFIG=true specifically (regression: previously silently dropped, causing a false-positive recreate prompt)'
       SANDBOX_NAME="test"
       CONFIG_FLAGS_PROVIDED=false
@@ -1326,19 +1820,26 @@ Describe 'ai-sandbox.sh'
     # separate single-field calls collapsed into 1 multi-field call, later
     # extended to 10 fields for allow-egress, then to 11 for
     # static-playground, then to 14 for add-host/lan-cidr/host-listen-ports
-    # -- phase-01/003's add-host triad wiring and yS0R gap closure). Field
-    # order matches the function's own `read`: image hash mode no_isolate
-    # proxy clean marketplaces plugins enable_all allow_egress
-    # static_playground add_host lan_cidr host_ports. Uses the same ASCII
-    # Unit Separator (0x1F) as the implementation, not tab/pipe -- see the
-    # implementation comment for why. Existing callers that still pass fewer
-    # than 14 positional args are unaffected: printf leaves an unset
-    # trailing %s empty, which read()s into an empty trailing field -- the
-    # same default AI_SANDBOX_ALLOW_EGRESS/STATIC_PLAYGROUND/
-    # AI_SANDBOX_ADD_HOST/AI_SANDBOX_LAN_CIDR/AI_SANDBOX_HOST_LISTEN_PORTS
-    # has when a test doesn't set it.
+    # -- phase-01/003's add-host triad wiring and yS0R gap closure -- then to
+    # 15 for mounts, phase-07/004, then to 16 for claude-credentials,
+    # phase-08/003). Field order matches the function's own
+    # `read`: image hash mode no_isolate proxy clean marketplaces plugins
+    # enable_all allow_egress static_playground add_host mounts lan_cidr
+    # host_ports claude_credentials. Uses the same ASCII Unit Separator (0x1F)
+    # as the implementation, not tab/pipe -- see the implementation comment
+    # for why.
+    # Existing callers that still pass fewer than 16 positional args are
+    # unaffected: printf leaves an unset trailing %s empty, which read()s
+    # into an empty trailing field -- the same default
+    # AI_SANDBOX_ALLOW_EGRESS/STATIC_PLAYGROUND/AI_SANDBOX_ADD_HOST/
+    # AI_SANDBOX_MOUNTS/AI_SANDBOX_LAN_CIDR/AI_SANDBOX_HOST_LISTEN_PORTS/
+    # AI_SANDBOX_CLAUDE_CREDENTIALS has
+    # when a test doesn't set it. Callers that DO set a value in the
+    # lan_cidr/host_ports positions (13th/14th under the old 14-field scheme)
+    # must now pass an explicit mounts value (empty or not) ahead of them, or
+    # those two values silently shift into the wrong fields.
     mock_inspect_line() {
-      printf '%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\n' "$@"
+      printf '%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\n' "$@"
     }
 
     It 'returns 2 when no container is running'
@@ -1717,7 +2218,7 @@ Describe 'ai-sandbox.sh'
             echo "running"
           else
             mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
-              "" "" "false" "" "false" "" "192.168.1.0/24" "22,80"
+              "" "" "false" "" "false" "" "" "192.168.1.0/24" "22,80"
           fi
           return 0
         fi
@@ -1747,7 +2248,7 @@ Describe 'ai-sandbox.sh'
             echo "running"
           else
             mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
-              "" "" "false" "" "false" "" "192.168.1.0/24" "22,80"
+              "" "" "false" "" "false" "" "" "192.168.1.0/24" "22,80"
           fi
           return 0
         fi
@@ -1777,7 +2278,7 @@ Describe 'ai-sandbox.sh'
             echo "running"
           else
             mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
-              "" "" "false" "" "false" "" "192.168.1.0/24" "22,80"
+              "" "" "false" "" "false" "" "" "192.168.1.0/24" "22,80"
           fi
           return 0
         fi
@@ -1807,7 +2308,238 @@ Describe 'ai-sandbox.sh'
             echo "running"
           else
             mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
-              "" "" "false" "" "false" "" "" ""
+              "" "" "false" "" "false" "" "" "" ""
+          fi
+          return 0
+        fi
+      }
+      When call running_config_matches
+      The status should eq 0
+    End
+
+    It 'returns success when the mounts label matches AI_SANDBOX_MOUNTS (phase-07/004)'
+      SANDBOX_NAME="test"
+      AI_SANDBOX_IMAGE_TAG="ai-sandbox:profile-abc"
+      PROFILE_COMPOSITION_HASH="abc"
+      EFFECTIVE_MODE=mirror
+      NO_ISOLATE_CONFIG=false
+      EFFECTIVE_PROXY=false
+      AI_SANDBOX_CLEAN_SLATE=false
+      AI_SANDBOX_MARKETPLACES=""
+      AI_SANDBOX_PLUGINS=""
+      AI_SANDBOX_ENABLE_ALL_PLUGINS=false
+      STATIC_PLAYGROUND=false
+      AI_SANDBOX_ADD_HOST=""
+      AI_SANDBOX_MOUNTS="/host/src:/container/dst:rw|/host/other:/container/other:ro"
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *".State.Status"* ]]; then
+            echo "running"
+          else
+            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+              "" "" "false" "" "false" "" "/host/src:/container/dst:rw|/host/other:/container/other:ro"
+          fi
+          return 0
+        fi
+      }
+      When call running_config_matches
+      The status should eq 0
+    End
+
+    It 'returns failure when the mounts label disagrees with AI_SANDBOX_MOUNTS (e.g. a profile mounts: edit on a container created with a different set)'
+      SANDBOX_NAME="test"
+      AI_SANDBOX_IMAGE_TAG="ai-sandbox:profile-abc"
+      PROFILE_COMPOSITION_HASH="abc"
+      EFFECTIVE_MODE=mirror
+      NO_ISOLATE_CONFIG=false
+      EFFECTIVE_PROXY=false
+      AI_SANDBOX_CLEAN_SLATE=false
+      AI_SANDBOX_MARKETPLACES=""
+      AI_SANDBOX_PLUGINS=""
+      AI_SANDBOX_ENABLE_ALL_PLUGINS=false
+      STATIC_PLAYGROUND=false
+      AI_SANDBOX_ADD_HOST=""
+      AI_SANDBOX_MOUNTS="/host/src:/container/dst:rw"
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *".State.Status"* ]]; then
+            echo "running"
+          else
+            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+              "" "" "false" "" "false" "" ""
+          fi
+          return 0
+        fi
+      }
+      When call running_config_matches
+      The status should eq 1
+    End
+
+    It 'returns success for a pre-existing container missing the ai.sandbox.mounts label entirely when the current invocation declares no mounts (compatibility: no false-positive recreate)'
+      SANDBOX_NAME="test"
+      AI_SANDBOX_IMAGE_TAG="ai-sandbox:profile-abc"
+      PROFILE_COMPOSITION_HASH="abc"
+      EFFECTIVE_MODE=mirror
+      NO_ISOLATE_CONFIG=false
+      EFFECTIVE_PROXY=false
+      AI_SANDBOX_CLEAN_SLATE=false
+      AI_SANDBOX_MARKETPLACES=""
+      AI_SANDBOX_PLUGINS=""
+      AI_SANDBOX_ENABLE_ALL_PLUGINS=false
+      STATIC_PLAYGROUND=false
+      AI_SANDBOX_ADD_HOST=""
+      # AI_SANDBOX_MOUNTS deliberately left unset, mirroring a current
+      # invocation with no profile-declared mounts.
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *".State.Status"* ]]; then
+            echo "running"
+          else
+            # No 13th field at all: simulates `docker inspect` on a
+            # container created before the ai.sandbox.mounts label existed,
+            # where the label key itself is absent (empty string), exactly
+            # like the legacy marketplaces/plugins/enable-all-plugins case
+            # above.
+            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+              "" "" "false" "" "false" ""
+          fi
+          return 0
+        fi
+      }
+      When call running_config_matches
+      The status should eq 0
+    End
+
+    It 'returns failure when the container carries a credential and this invocation does not (phase-08/003)'
+      # The two containers are genuinely not interchangeable: one has the
+      # nested single-file bind over ~/.claude/.credentials.json, the other
+      # does not. Entering the credentialed one without a credential must
+      # prompt rather than silently recreate it unauthenticated.
+      SANDBOX_NAME="test"
+      AI_SANDBOX_IMAGE_TAG="ai-sandbox:profile-abc"
+      PROFILE_COMPOSITION_HASH="abc"
+      EFFECTIVE_MODE=mirror
+      NO_ISOLATE_CONFIG=false
+      EFFECTIVE_PROXY=false
+      AI_SANDBOX_CLEAN_SLATE=false
+      AI_SANDBOX_MARKETPLACES=""
+      AI_SANDBOX_PLUGINS=""
+      AI_SANDBOX_ENABLE_ALL_PLUGINS=false
+      STATIC_PLAYGROUND=false
+      AI_SANDBOX_ADD_HOST=""
+      AI_SANDBOX_MOUNTS=""
+      AI_SANDBOX_LAN_CIDR=""
+      AI_SANDBOX_HOST_LISTEN_PORTS=""
+      AI_SANDBOX_CLAUDE_CREDENTIALS=false
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *".State.Status"* ]]; then
+            echo "running"
+          else
+            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+              "" "" "false" "" "false" "" "" "" "" "true"
+          fi
+          return 0
+        fi
+      }
+      When call running_config_matches
+      The status should eq 1
+    End
+
+    It 'returns failure when this invocation carries a credential and the container does not (phase-08/003)'
+      SANDBOX_NAME="test"
+      AI_SANDBOX_IMAGE_TAG="ai-sandbox:profile-abc"
+      PROFILE_COMPOSITION_HASH="abc"
+      EFFECTIVE_MODE=mirror
+      NO_ISOLATE_CONFIG=false
+      EFFECTIVE_PROXY=false
+      AI_SANDBOX_CLEAN_SLATE=false
+      AI_SANDBOX_MARKETPLACES=""
+      AI_SANDBOX_PLUGINS=""
+      AI_SANDBOX_ENABLE_ALL_PLUGINS=false
+      STATIC_PLAYGROUND=false
+      AI_SANDBOX_ADD_HOST=""
+      AI_SANDBOX_MOUNTS=""
+      AI_SANDBOX_LAN_CIDR=""
+      AI_SANDBOX_HOST_LISTEN_PORTS=""
+      AI_SANDBOX_CLAUDE_CREDENTIALS=true
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *".State.Status"* ]]; then
+            echo "running"
+          else
+            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+              "" "" "false" "" "false" "" "" "" "" "false"
+          fi
+          return 0
+        fi
+      }
+      When call running_config_matches
+      The status should eq 1
+    End
+
+    It 'returns success when both the container and this invocation carry a credential (a rotated token is not a composition change, phase-08/003)'
+      # Presence, and only presence, is compared: rotating the token rewrites
+      # the per-instance artifact in place and Claude Code picks the new value
+      # up live through its credentials-file mtime poll, so a rotation must
+      # not force a recreate. Nothing token-derived is in the label to
+      # compare in the first place.
+      SANDBOX_NAME="test"
+      AI_SANDBOX_IMAGE_TAG="ai-sandbox:profile-abc"
+      PROFILE_COMPOSITION_HASH="abc"
+      EFFECTIVE_MODE=mirror
+      NO_ISOLATE_CONFIG=false
+      EFFECTIVE_PROXY=false
+      AI_SANDBOX_CLEAN_SLATE=false
+      AI_SANDBOX_MARKETPLACES=""
+      AI_SANDBOX_PLUGINS=""
+      AI_SANDBOX_ENABLE_ALL_PLUGINS=false
+      STATIC_PLAYGROUND=false
+      AI_SANDBOX_ADD_HOST=""
+      AI_SANDBOX_MOUNTS=""
+      AI_SANDBOX_LAN_CIDR=""
+      AI_SANDBOX_HOST_LISTEN_PORTS=""
+      AI_SANDBOX_CLAUDE_CREDENTIALS=true
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *".State.Status"* ]]; then
+            echo "running"
+          else
+            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+              "" "" "false" "" "false" "" "" "" "" "true"
+          fi
+          return 0
+        fi
+      }
+      When call running_config_matches
+      The status should eq 0
+    End
+
+    It 'returns success for a pre-existing container with no ai.sandbox.claude-credentials label at all when this invocation carries no credential (compatibility: no spurious recreate for instances created before phase-08)'
+      SANDBOX_NAME="test"
+      AI_SANDBOX_IMAGE_TAG="ai-sandbox:profile-abc"
+      PROFILE_COMPOSITION_HASH="abc"
+      EFFECTIVE_MODE=mirror
+      NO_ISOLATE_CONFIG=false
+      EFFECTIVE_PROXY=false
+      AI_SANDBOX_CLEAN_SLATE=false
+      AI_SANDBOX_MARKETPLACES=""
+      AI_SANDBOX_PLUGINS=""
+      AI_SANDBOX_ENABLE_ALL_PLUGINS=false
+      STATIC_PLAYGROUND=false
+      AI_SANDBOX_ADD_HOST=""
+      # AI_SANDBOX_CLAUDE_CREDENTIALS deliberately left unset, exactly as it
+      # is for every invocation that stages no credential.
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *".State.Status"* ]]; then
+            echo "running"
+          else
+            # No 16th field at all: `docker inspect` on a container created
+            # before the ai.sandbox.claude-credentials label existed returns
+            # the empty string for that key, like every earlier added label.
+            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+              "" "" "false" "" "false" ""
           fi
           return 0
         fi
@@ -2428,6 +3160,479 @@ Describe 'ai-sandbox.sh'
     End
   End
 
+  Describe 'parse_options() — argv passthrough boundary (phase-05 task 002)'
+    # Coverage for the restructured grammar: a real passthrough boundary after
+    # a forwarding verb, a universal `--` terminator, and the bounded Phase 1
+    # prescan (with its four flags relocated into the post-command scan). Same
+    # docker-stubbing convention as the 'parse_options()' Describe block above
+    # -- any queried name resolves as an existing instance so Phase 3.5's
+    # verb-gating allows every verb.
+    stub_name_as_instance() {
+      docker() {
+        if [ "$1" = "ps" ]; then
+          echo "ai-sandbox-stub"
+        fi
+        return 0
+      }
+    }
+
+    Describe 'a forwarding verb owns every token after itself'
+      It 'forwards ai-sandbox flag names after user-exec as separate, unmodified ARGS tokens'
+        stub_name_as_instance
+        When call parse_options mybox user-exec claude --help -q -y --json --clean --profile x --mode static stop
+        The variable CMD should eq user-exec
+        The variable SANDBOX_NAME should eq mybox
+        The variable "ARGS[*]" should eq 'claude --help -q -y --json --clean --profile x --mode static stop'
+        # Each token stayed a separate argv element (not re-joined or merged
+        # with a neighbouring flag value).
+        The variable "ARGS[0]" should eq 'claude'
+        The variable "ARGS[1]" should eq '--help'
+        The variable "ARGS[6]" should eq '--profile'
+        The variable "ARGS[7]" should eq 'x'
+        The variable "ARGS[10]" should eq 'stop'
+        # ...and none of them was interpreted as ai-sandbox's own.
+        The variable CMD should not eq help
+        The variable STATUS_JSON should eq false
+        The variable CLEAN_SLATE should eq false
+        The variable AUTO_YES should eq false
+        The variable MODE_OVERRIDE should eq ''
+        The value "${#PROFILES[@]}" should eq 0
+      End
+
+      It 'forwards the same tokens after root-exec'
+        stub_name_as_instance
+        When call parse_options mybox root-exec claude --help --json --profile x
+        The variable CMD should eq root-exec
+        The variable "ARGS[*]" should eq 'claude --help --json --profile x'
+        The variable STATUS_JSON should eq false
+        The value "${#PROFILES[@]}" should eq 0
+      End
+
+      # task 002 proved the full flag/command-word set survives byte-for-byte
+      # through user-exec (above) but only spot-checked root-exec with a
+      # 4-token subset (--help --json --profile x). Requirement 1 of this
+      # task names root-exec explicitly alongside user-exec and the
+      # unrecognized-verb fall-through for the FULL token set (--help, -q,
+      # -y, --json, --clean, --profile x, --mode static, and a command
+      # word) -- close that parity gap here rather than trusting that
+      # root-exec's shared code path (same is_argv_passthrough_command()
+      # check) makes the smaller subset sufficient.
+      It 'forwards the full ai-sandbox flag/command-word set after root-exec as separate, unmodified ARGS tokens'
+        stub_name_as_instance
+        When call parse_options mybox root-exec claude --help -q -y --json --clean --profile x --mode static stop
+        The variable CMD should eq root-exec
+        The variable SANDBOX_NAME should eq mybox
+        The variable "ARGS[*]" should eq 'claude --help -q -y --json --clean --profile x --mode static stop'
+        The variable "ARGS[0]" should eq 'claude'
+        The variable "ARGS[1]" should eq '--help'
+        The variable "ARGS[6]" should eq '--profile'
+        The variable "ARGS[7]" should eq 'x'
+        The variable "ARGS[10]" should eq 'stop'
+        The variable CMD should not eq help
+        The variable STATUS_JSON should eq false
+        The variable CLEAN_SLATE should eq false
+        The variable AUTO_YES should eq false
+        The variable MODE_OVERRIDE should eq ''
+        The value "${#PROFILES[@]}" should eq 0
+      End
+
+      It 'forwards the same tokens through the unrecognized-verb docker compose fall-through'
+        stub_name_as_instance
+        When call parse_options mybox logs -f --json --clean
+        The variable CMD should eq logs
+        The variable "ARGS[*]" should eq '-f --json --clean'
+        The variable STATUS_JSON should eq false
+        The variable CLEAN_SLATE should eq false
+      End
+
+      # Same parity gap as root-exec above, for the unrecognized-verb
+      # fall-through: task 002 only exercised a 3-token subset (-f --json
+      # --clean) here. This is the fall-through leg of
+      # is_argv_passthrough_command() (case (b): word not a
+      # PER_INSTANCE_COMMANDS member at all) -- a structurally distinct
+      # code path from the FORWARDING_VERBS leg user-exec/root-exec use, so
+      # its own full-token-set proof matters independently.
+      It 'forwards the full ai-sandbox flag/command-word set through the unrecognized-verb docker compose fall-through too'
+        stub_name_as_instance
+        When call parse_options mybox logs claude --help -q -y --json --clean --profile x --mode static stop
+        The variable CMD should eq logs
+        The variable SANDBOX_NAME should eq mybox
+        The variable "ARGS[*]" should eq 'claude --help -q -y --json --clean --profile x --mode static stop'
+        The variable "ARGS[0]" should eq 'claude'
+        The variable "ARGS[1]" should eq '--help'
+        The variable "ARGS[6]" should eq '--profile'
+        The variable "ARGS[7]" should eq 'x'
+        The variable "ARGS[10]" should eq 'stop'
+        The variable CMD should not eq help
+        The variable STATUS_JSON should eq false
+        The variable CLEAN_SLATE should eq false
+        The variable AUTO_YES should eq false
+        The variable MODE_OVERRIDE should eq ''
+        The value "${#PROFILES[@]}" should eq 0
+      End
+
+      It 'preserves a payload token containing spaces byte-for-byte'
+        stub_name_as_instance
+        When call parse_options mybox user-exec bash -c 'echo hi there'
+        The variable "ARGS[2]" should eq 'echo hi there'
+        The value "${#ARGS[@]}" should eq 3
+      End
+
+      It 'leaves ARGS empty for a forwarding verb with no trailing tokens'
+        stub_name_as_instance
+        When call parse_options mybox user-exec
+        The variable CMD should eq user-exec
+        The value "${#ARGS[@]}" should eq 0
+      End
+
+      It 'opens the boundary for the name-less forwarding form too (default instance)'
+        When call parse_options user-exec claude --help
+        The variable CMD should eq user-exec
+        The variable SANDBOX_NAME should eq ''
+        The variable "ARGS[*]" should eq 'claude --help'
+      End
+
+      It 'opens the boundary when the forwarding verb is promoted from after a leading flag pair'
+        stub_name_as_instance
+        When call parse_options mybox --profile x user-exec claude --json
+        The variable CMD should eq user-exec
+        The variable "PROFILES[*]" should eq x
+        The variable "ARGS[*]" should eq 'claude --json'
+        The variable STATUS_JSON should eq false
+      End
+
+      It 'no longer lets --help after a forwarding verb hijack ai-sandbox help'
+        stub_name_as_instance
+        When call parse_options mybox user-exec claude --help
+        The variable CMD should eq user-exec
+        The variable SANDBOX_NAME should eq mybox
+        The variable "ARGS[*]" should eq 'claude --help'
+      End
+
+      It 'does not consume --force after a forwarding verb (it belongs to the inner command)'
+        stub_name_as_instance
+        AI_SANDBOX_SKIP_PLUGIN_CHECK=
+        When call parse_options mybox user-exec myprog --force
+        The variable AI_SANDBOX_SKIP_PLUGIN_CHECK should eq ''
+        The variable "ARGS[*]" should eq 'myprog --force'
+      End
+
+      # The comprehensive full-token forwarding tests above prove -q/-y
+      # survive as unmangled ARGS tokens, but (mirroring the dedicated
+      # --force non-consumption example just above) don't separately assert
+      # that AI_SANDBOX's own QUIET/AUTO_YES globals are left untouched --
+      # only that AUTO_YES stays false, which a flag genuinely defaulting to
+      # false could also satisfy. Pre-seed QUIET with a non-empty sentinel
+      # (0) rather than leaving it empty: parse_options' own Phase 5 default
+      # ("QUIET defaults to 1 for every CMD other than detail") only fires
+      # when QUIET is empty, so an empty starting value can't distinguish
+      # "-q was never evaluated" from "-q was silently consumed, then
+      # Phase 5 defaulted it to 1 anyway" -- both would show QUIET=1 at the
+      # end. A non-empty sentinel that Phase 5 leaves alone closes that gap.
+      It 'does not consume -q/-y after a forwarding verb (they belong to the inner command, not ai-sandbox)'
+        stub_name_as_instance
+        QUIET=0
+        When call parse_options mybox user-exec myprog -q -y
+        The variable QUIET should eq 0
+        The variable AUTO_YES should eq false
+        The variable "ARGS[*]" should eq 'myprog -q -y'
+      End
+
+      It 'treats a literal -- after a forwarding verb as opaque payload, not as ai-sandbox''s terminator'
+        stub_name_as_instance
+        When call parse_options mybox user-exec myprog -- --flag
+        The variable "ARGS[*]" should eq 'myprog -- --flag'
+        The variable "ARGS[1]" should eq '--'
+      End
+    End
+
+    Describe 'the -- end-of-ai-sandbox-options terminator'
+      It 'terminates the Phase 1 prescan and the Phase 3 scan alike when it precedes the name'
+        stub_name_as_instance
+        When call parse_options -- mybox stop --profile x
+        The variable SANDBOX_NAME should eq mybox
+        The variable CMD should eq stop
+        The value "${#PROFILES[@]}" should eq 0
+        The variable "ARGS[*]" should eq '--profile x'
+      End
+
+      It 'terminates the Phase 3 scan when it follows an explicit verb'
+        stub_name_as_instance
+        When call parse_options mybox stop -- --profile x --clean
+        The variable CMD should eq stop
+        The value "${#PROFILES[@]}" should eq 0
+        The variable CLEAN_SLATE should eq false
+        The variable "ARGS[*]" should eq '--profile x --clean'
+      End
+
+      It 'is consumed by ai-sandbox and never reaches ARGS itself'
+        stub_name_as_instance
+        When call parse_options mybox stop -- --clean
+        The variable "ARGS[0]" should eq '--clean'
+        The value "${#ARGS[@]}" should eq 1
+      End
+
+      It 'leaves the defaulted command intact while making the rest opaque (cmd_defaulted promotion)'
+        stub_name_as_instance
+        When call parse_options mybox -- --clean
+        The variable SANDBOX_NAME should eq mybox
+        The variable CMD should eq enter
+        The variable CLEAN_SLATE should eq false
+        The variable "ARGS[*]" should eq '--clean'
+      End
+
+      It 'blocks command-word promotion, since promotion is part of ai-sandbox''s own scanning'
+        stub_name_as_instance
+        When call parse_options mybox -- start
+        The variable CMD should eq enter
+        The variable "ARGS[*]" should eq 'start'
+      End
+
+      It 'blocks promotion of a verb that follows already-parsed leading flags'
+        stub_name_as_instance
+        When call parse_options mybox --profile x -- start --clean
+        The variable CMD should eq enter
+        The variable "PROFILES[*]" should eq x
+        The variable CLEAN_SLATE should eq false
+        The variable "ARGS[*]" should eq 'start --clean'
+      End
+
+      It 'does not consume a second -- (only the first is ai-sandbox''s)'
+        stub_name_as_instance
+        When call parse_options mybox -- -- --clean
+        The variable "ARGS[*]" should eq '-- --clean'
+      End
+
+      It 'stops the Phase 1 prescan from consuming its own flags after it'
+        stub_name_as_instance
+        AI_SANDBOX_SKIP_PLUGIN_CHECK=
+        When call parse_options mybox stop -- --force -q -y
+        The variable AI_SANDBOX_SKIP_PLUGIN_CHECK should eq ''
+        The variable AUTO_YES should eq false
+        The variable "ARGS[*]" should eq '--force -q -y'
+      End
+    End
+
+    Describe 'the four relocated flags still reach every non-forwarding verb'
+      # --force / --yes|-y / --quiet|-q / --help|-h were handled ONLY in the
+      # (now bounded) Phase 1 prescan before this task, so they are the phase's
+      # largest back-compat regression risk: every non-forwarding verb must
+      # keep them in every position they work in today.
+      Parameters
+        start
+        enter
+        attach
+        fix-ssh
+        build
+        detail
+        stop
+        delete
+        clean
+        up
+      End
+
+      It "accepts --force after the non-forwarding verb $1"
+        stub_name_as_instance
+        AI_SANDBOX_SKIP_PLUGIN_CHECK=
+        When call parse_options mybox "$1" --force
+        The variable CMD should eq "$1"
+        The variable AI_SANDBOX_SKIP_PLUGIN_CHECK should eq 1
+      End
+
+      It "accepts --yes and -y after the non-forwarding verb $1"
+        stub_name_as_instance
+        When call parse_options mybox "$1" --yes
+        The variable CMD should eq "$1"
+        The variable AUTO_YES should eq true
+      End
+
+      It "accepts -y after the non-forwarding verb $1"
+        stub_name_as_instance
+        When call parse_options mybox "$1" -y
+        The variable CMD should eq "$1"
+        The variable AUTO_YES should eq true
+      End
+
+      It "accepts --quiet and -q after the non-forwarding verb $1"
+        stub_name_as_instance
+        QUIET=
+        When call parse_options mybox "$1" --quiet
+        The variable CMD should eq "$1"
+        The variable QUIET should eq 1
+      End
+
+      # The It title above promises "-q" coverage but only ever exercised
+      # "--quiet" -- the bare short form was never actually invoked across
+      # this 10-verb matrix (only the single "detail" case elsewhere in this
+      # file called "-q" post-verb). Close that gap explicitly, mirroring
+      # the dedicated "-y" example above.
+      It "accepts -q after the non-forwarding verb $1"
+        stub_name_as_instance
+        QUIET=
+        When call parse_options mybox "$1" -q
+        The variable CMD should eq "$1"
+        The variable QUIET should eq 1
+      End
+
+      It "accepts -h and --help after the non-forwarding verb $1"
+        stub_name_as_instance
+        When call parse_options mybox "$1" --help
+        The variable CMD should eq help
+        The variable SANDBOX_NAME should eq ''
+      End
+
+      # Same gap as -q above: the bare "-h" short form is not exercised
+      # anywhere else in this spec file (grep confirms zero other
+      # invocations), even though "-h/--help" is one of the four relocated
+      # flags this task's Requirement 4 names explicitly by both spellings.
+      It "accepts -h after the non-forwarding verb $1"
+        stub_name_as_instance
+        When call parse_options mybox "$1" -h
+        The variable CMD should eq help
+        The variable SANDBOX_NAME should eq ''
+      End
+    End
+
+    Describe 'the four relocated flags in their other surviving positions'
+      It 'still honors --force before the name (Phase 1 prescan)'
+        stub_name_as_instance
+        AI_SANDBOX_SKIP_PLUGIN_CHECK=
+        When call parse_options --force mybox stop
+        The variable SANDBOX_NAME should eq mybox
+        The variable CMD should eq stop
+        The variable AI_SANDBOX_SKIP_PLUGIN_CHECK should eq 1
+      End
+
+      It 'still honors -y and -q before the name (Phase 1 prescan)'
+        stub_name_as_instance
+        QUIET=
+        When call parse_options -y -q mybox delete
+        The variable CMD should eq delete
+        The variable AUTO_YES should eq true
+        The variable QUIET should eq 1
+      End
+
+      It 'still honors --help before the name'
+        When call parse_options --help
+        The variable CMD should eq help
+        The variable SANDBOX_NAME should eq ''
+      End
+
+      # "-h" (the short spelling) is never exercised before the name
+      # anywhere else in this spec file -- only "--help" is. Same case arm
+      # (`--help|-h`), but Requirement 4 names both spellings explicitly.
+      It 'still honors -h before the name'
+        When call parse_options -h
+        The variable CMD should eq help
+        The variable SANDBOX_NAME should eq ''
+      End
+
+      It 'still honors -q between the name and the verb, promoting the verb as before'
+        stub_name_as_instance
+        QUIET=
+        When call parse_options mybox -q -y --force stop
+        The variable CMD should eq stop
+        The variable QUIET should eq 1
+        The variable AUTO_YES should eq true
+      End
+
+      It 'still honors "<name> --help" as ai-sandbox help, exactly as before'
+        stub_name_as_instance
+        When call parse_options mybox --help
+        The variable CMD should eq help
+        The variable SANDBOX_NAME should eq ''
+      End
+
+      It 'still honors "<name> -h" as ai-sandbox help, exactly as before'
+        stub_name_as_instance
+        When call parse_options mybox -h
+        The variable CMD should eq help
+        The variable SANDBOX_NAME should eq ''
+      End
+
+      It 'stops scanning at --help so a value-less flag after it is never evaluated (matches the old prescan short-circuit)'
+        stub_name_as_instance
+        When call parse_options mybox --help --profile
+        The variable CMD should eq help
+      End
+
+      It '-q actually takes effect where the QUIET default would otherwise be 0 (CMD=detail)'
+        stub_name_as_instance
+        QUIET=
+        When call parse_options mybox detail -q
+        The variable CMD should eq detail
+        The variable QUIET should eq 1
+      End
+
+      It 'leaves QUIET at the detail default of 0 without -q (contrast case)'
+        stub_name_as_instance
+        QUIET=
+        When call parse_options mybox detail
+        The variable CMD should eq detail
+        The variable QUIET should eq 0
+      End
+    End
+
+    Describe 'the bounded Phase 1 prescan'
+      It 'does not scan past the first positional token for its own flags'
+        stub_name_as_instance
+        AI_SANDBOX_SKIP_PLUGIN_CHECK=
+        When call parse_options mybox user-exec --force --help -q -y
+        The variable CMD should eq user-exec
+        The variable AI_SANDBOX_SKIP_PLUGIN_CHECK should eq ''
+        The variable AUTO_YES should eq false
+        The variable "ARGS[*]" should eq '--force --help -q -y'
+      End
+
+      It 'fails loudly, naming the pre-command option boundary, when an unrecognized flag sits in the first operand slot'
+        When run parse_options --json mybox detail
+        The status should be failure
+        The stderr should include "pre-command option"
+        The stderr should include "--json"
+      End
+
+      It 'names the same boundary for a value-taking flag placed before the name'
+        When run parse_options --profile x mybox start
+        The status should be failure
+        The stderr should include "pre-command option"
+        The stderr should include "--profile"
+      End
+
+      It 'reports a plain invalid-name error (not the boundary error) for a leading-dash operand after --'
+        When run parse_options -- --json mybox
+        The status should be failure
+        The stderr should include 'invalid'
+        The stderr should not include 'pre-command option'
+      End
+
+      It 'still accepts a prescan flag written before the noun word'
+        AI_SANDBOX_SKIP_PLUGIN_CHECK=
+        When call parse_options --force instances ls
+        The variable CMD should eq instances-ls
+        The variable AI_SANDBOX_SKIP_PLUGIN_CHECK should eq 1
+      End
+
+      It 'still accepts a prescan flag written after the created name'
+        AI_SANDBOX_SKIP_PLUGIN_CHECK=
+        When call parse_options instances create mybox --force
+        The variable CMD should eq create
+        The variable SANDBOX_NAME should eq mybox
+        The variable AI_SANDBOX_SKIP_PLUGIN_CHECK should eq 1
+      End
+
+      It 'no longer accepts a prescan flag interleaved into the noun grammar, and says so loudly (deliberate narrowing; see src/options.sh header)'
+        # The bounded prescan stops at `instances`, and the noun grammar has
+        # no command-word promotion to recover a displaced sub-verb the way
+        # the per-instance shape does. Every other flag already behaved this
+        # way here; these four were the only exception. Loud failure, not
+        # silent swallowing, is the phase's stated preference.
+        When run parse_options instances --force ls
+        The status should be failure
+        The stderr should include 'not a recognized command'
+      End
+    End
+  End
+
   Describe 'parse_options() — instances noun'
     # "instances ls" -> CMD=instances-ls (with empty SANDBOX_NAME) is already
     # covered by the 'routes "instances ls" to CMD=instances-ls...' It block
@@ -2719,6 +3924,84 @@ Describe 'ai-sandbox.sh'
       When call do_status
       The status should be success
       The output should not include 'Configuration:'
+    End
+  End
+
+  Describe 'do_status() — Mounts: display (ai.sandbox.mounts label decode, phase-07/004)'
+    setup() {
+      SANDBOX_NAME="test"
+      STATUS_JSON=false
+      STATUS_TEST_CHECK=false
+      AI_SANDBOX_SKIP_PLUGIN_CHECK=1
+    }
+    Before 'setup'
+
+    It 'renders a Mounts: section listing each declared entry (human output)'
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *"ai.sandbox.mounts"* ]]; then
+            echo "/host/src:/container/dst:rw|/host/ro-src:/container/ro-dst:ro"
+          elif [[ "$*" == *"State.Status"* ]]; then
+            echo "running"
+          fi
+          return 0
+        fi
+        return 0
+      }
+      When call do_status
+      The output should include 'Mounts:'
+      The output should include '/host/src -> /container/dst (rw)'
+      The output should include '/host/ro-src -> /container/ro-dst (ro)'
+    End
+
+    It 'omits the Mounts: section entirely when the label is absent or empty (human output)'
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *"State.Status"* ]]; then
+            echo "running"
+          fi
+          return 0
+        fi
+        return 0
+      }
+      When call do_status
+      The output should not include 'Mounts:'
+    End
+
+    It 'includes a "mounts" array of {src, dst, read_only} objects in --json output when the label is present'
+      STATUS_JSON=true
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *"ai.sandbox.mounts"* ]]; then
+            echo "/host/src:/container/dst:rw|/host/ro-src:/container/ro-dst:ro"
+          elif [[ "$*" == *"State.Status"* ]]; then
+            echo "running"
+          fi
+          return 0
+        fi
+        return 0
+      }
+      When call do_status
+      The output should include '"src": "/host/src"'
+      The output should include '"dst": "/container/dst"'
+      The output should include '"read_only": false'
+      The output should include '"src": "/host/ro-src"'
+      The output should include '"read_only": true'
+    End
+
+    It 'includes an empty "mounts" array in --json output when the label is absent'
+      STATUS_JSON=true
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *"State.Status"* ]]; then
+            echo "running"
+          fi
+          return 0
+        fi
+        return 0
+      }
+      When call do_status
+      The output should include '"mounts": []'
     End
   End
 
@@ -3149,6 +4432,201 @@ Describe 'ai-sandbox.sh'
       printf '%s\n' '$HOME/other-dir' > "${HOME}/.config/ai-sandbox/volume-maps"
       When call generate_volume_override "${OUT}"
       The contents of file "${OUT}" should include "${HOME}/other-dir:${HOME}/other-dir"
+      The status should be success
+    End
+  End
+
+  Describe 'generate_volume_override() profile mounts: (AI_SANDBOX_MOUNTS, phase-07/003)' unit
+    # AI_SANDBOX_MOUNTS is set directly here rather than produced via
+    # bin/profile-installer.js, exactly as this block's sibling above sets
+    # AI_SANDBOX_MARKETPLACES directly -- task 003's task doc calls this out
+    # explicitly as the intended coupling: these tests exercise
+    # generate_volume_override()'s consumption of the already-resolved
+    # '|'-joined "<src>:<dst>:<mode>" transport
+    # (docs/ai-sandbox-profiles-spec.md, "Transport from the installer to
+    # bash"), independent of task 002's JSON parsing.
+    setup() {
+      export TMPDIR_MT="$(mktemp -d)"
+      export HOME="${TMPDIR_MT}"
+      export OUT="${TMPDIR_MT}/compose-override.yaml"
+      unset AI_SANDBOX_MARKETPLACES
+      unset AI_SANDBOX_CLEAN_SLATE
+      unset AI_SANDBOX_MOUNTS
+    }
+    cleanup() {
+      rm -rf "${TMPDIR_MT}"
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'adds a read-write bind mount for a declared mounts: entry (default/rw mode)'
+      export AI_SANDBOX_MOUNTS="/host/data:/opt/data:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/data:/opt/data'"
+      The status should be success
+    End
+
+    It 'adds a read-only bind mount for a declared mounts: entry with mode ro'
+      export AI_SANDBOX_MOUNTS="/host/data:/opt/data:ro"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/data:/opt/data:ro'"
+      The status should be success
+    End
+
+    It 'handles multiple pipe-separated declared mount entries'
+      export AI_SANDBOX_MOUNTS="/host/a:/opt/a:rw|/host/b:/opt/b:ro"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/a:/opt/a'"
+      The contents of file "${OUT}" should include "'/host/b:/opt/b:ro'"
+      The status should be success
+    End
+
+    It 'skips (with a warning) a declared mount whose destination resolves under HOME/playground'
+      mkdir -p "${HOME}/playground"
+      export AI_SANDBOX_MOUNTS="/host/data:${HOME}/playground/sub:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should not include "${HOME}/playground/sub"
+      # shellcheck disable=SC2016 # literal '${HOME}/playground' text in the
+      # warning message this assertion matches -- must not expand here.
+      The stderr should include '${HOME}/playground'
+      The status should be success
+    End
+
+    It 'emits a declared mount as a single-quoted YAML scalar, doubling an embedded single quote (task 001 quoting fix)'
+      export AI_SANDBOX_MOUNTS="/host/da'ta:/opt/dst:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "da''ta:/opt/dst"
+      The status should be success
+    End
+
+    It 'emits a declared mount destination containing a literal space and # without truncating it (task 001 latent-defect fix)'
+      # An unquoted ' #' would start a YAML comment mid-scalar and truncate
+      # the entry -- the exact pre-existing defect task 001 flagged and this
+      # task fixes by single-quoting every emitted volumes: entry.
+      export AI_SANDBOX_MOUNTS="/host/data:/opt/we ird # not-a-comment:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/data:/opt/we ird # not-a-comment'"
+      The status should be success
+    End
+  End
+
+  Describe 'generate_volume_override() cross-source dedup and precedence (phase-07/003)' unit
+    # Task 001's empirical finding (carried into this task's doc): a
+    # same-destination collision does not fail at container create through
+    # the Compose path -- Compose silently merges same-target `volumes:`
+    # entries before the container is created, last-wins. This block
+    # reproduces that pre-existing defect against the *unfixed* shape (a
+    # volume-maps entry colliding with a file:// marketplace auto-mount) and
+    # confirms generate_volume_override()'s destination-keyed precedence
+    # rule (volume-maps > profile mounts: > dot-dir auto-mount > file://
+    # marketplace auto-mount, docs/ai-sandbox-profiles-spec.md "Precedence")
+    # now resolves it deterministically, with a warning rather than a silent
+    # drop, whenever the losing entry differs from the winner.
+    setup() {
+      export TMPDIR_XD="$(mktemp -d)"
+      export HOME="${TMPDIR_XD}"
+      export OUT="${TMPDIR_XD}/compose-override.yaml"
+      mkdir -p "${HOME}/.config/ai-sandbox"
+      unset AI_SANDBOX_MARKETPLACES
+      unset AI_SANDBOX_CLEAN_SLATE
+      unset AI_SANDBOX_MOUNTS
+      unset EFFECTIVE_MODE
+      unset NO_ISOLATE_CONFIG
+    }
+    cleanup() {
+      rm -rf "${TMPDIR_XD}"
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'volume-maps beats a colliding file:// marketplace auto-mount at the same destination (regression: pre-existing silent read-write-to-read-only downgrade, phase-07/001 empirical finding)'
+      printf '%s\n' '/host/rw-data:/opt/shared' > "${HOME}/.config/ai-sandbox/volume-maps"
+      export AI_SANDBOX_MARKETPLACES="file:///opt/shared"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/rw-data:/opt/shared'"
+      The contents of file "${OUT}" should not include "/opt/shared:/opt/shared:ro"
+      The stderr should include 'already claimed'
+      The stderr should include 'volume-maps'
+      The status should be success
+    End
+
+    It 'a declared mounts: entry outranks a colliding ~/.<plugin> dot-dir auto-mount (explicit beats inferred)'
+      mkdir -p "${HOME}/.myplugin" "${HOME}/.claude/plugins"
+      printf '{"plugins":{"myplugin@test":{}}}' > "${HOME}/.claude/plugins/installed_plugins.json"
+      export AI_SANDBOX_MOUNTS="/host/declared:${HOME}/.myplugin:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/declared:${HOME}/.myplugin'"
+      The contents of file "${OUT}" should not include "'${HOME}/.myplugin:${HOME}/.myplugin'"
+      The stderr should include 'already claimed'
+      The status should be success
+    End
+
+    It 'a ~/.<plugin> dot-dir auto-mount outranks a colliding file:// marketplace auto-mount (never silently downgrades write access)'
+      mkdir -p "${HOME}/.myplugin" "${HOME}/.claude/plugins"
+      printf '{"plugins":{"myplugin@test":{}}}' > "${HOME}/.claude/plugins/installed_plugins.json"
+      export AI_SANDBOX_MARKETPLACES="file://${HOME}/.myplugin"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'${HOME}/.myplugin:${HOME}/.myplugin'"
+      The contents of file "${OUT}" should not include "${HOME}/.myplugin:${HOME}/.myplugin:ro"
+      The stderr should include 'already claimed'
+      The status should be success
+    End
+
+    It 'silently drops an identical duplicate across two sources (same source path and mode) -- no warning'
+      printf '%s\n' '/host/data:/opt/data' > "${HOME}/.config/ai-sandbox/volume-maps"
+      export AI_SANDBOX_MOUNTS="/host/data:/opt/data:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/data:/opt/data'"
+      The stderr should eq ''
+      The status should be success
+    End
+
+    It 'nested destinations are not a collision -- both a parent and a child mount survive'
+      printf '%s\n' '/host/parent:/opt/parent' > "${HOME}/.config/ai-sandbox/volume-maps"
+      export AI_SANDBOX_MOUNTS="/host/child:/opt/parent/child:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/parent:/opt/parent'"
+      The contents of file "${OUT}" should include "'/host/child:/opt/parent/child'"
+      The stderr should eq ''
+      The status should be success
+    End
+
+    It 'dedup keys on the normalized destination -- a trailing-slash duplicate still collides and yields the higher-precedence winner'
+      printf '%s\n' '/host/data:/opt/data/' > "${HOME}/.config/ai-sandbox/volume-maps"
+      export AI_SANDBOX_MOUNTS="/host/other:/opt/data:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/data:/opt/data/'"
+      The contents of file "${OUT}" should not include "/host/other:/opt/data"
+      The stderr should include 'already claimed'
+      The status should be success
+    End
+
+    It 'warns naming both sources when dropping a differing duplicate at the same destination'
+      printf '%s\n' '/host/data-A:/opt/data' > "${HOME}/.config/ai-sandbox/volume-maps"
+      export AI_SANDBOX_MOUNTS="/host/data-B:/opt/data:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/data-A:/opt/data'"
+      The stderr should include '/host/data-A'
+      The stderr should include '/host/data-B'
+    End
+
+    It 'warns (does not skip) a surviving mount under HOME/.config when the config overlay is active (mirror mode, default)'
+      export AI_SANDBOX_MOUNTS="/host/data:${HOME}/.config/foo:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/data:${HOME}/.config/foo'"
+      # shellcheck disable=SC2016 # literal '${HOME}/.config' text in the
+      # warning message this assertion matches -- must not expand here.
+      The stderr should include '${HOME}/.config'
+      The stderr should include '--no-isolate-config'
+      The status should be success
+    End
+
+    It 'does not warn about the HOME/.config overlay shadow when --no-isolate-config is active'
+      export NO_ISOLATE_CONFIG=true
+      export AI_SANDBOX_MOUNTS="/host/data:${HOME}/.config/foo:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/data:${HOME}/.config/foo'"
+      The stderr should eq ''
       The status should be success
     End
   End
@@ -3858,19 +5336,50 @@ Describe 'ai-sandbox.sh'
 printf '%s\n' "$*" >> "${DISPATCH_DOCKER_LOG}"
 case "$1" in
   info) exit 0 ;;
-  inspect) exit 1 ;;
+  # exec_shim_label_state() (src/utils.sh) reads the image's
+  # ai.sandbox.exec-shim label -- whose value is the shim's protocol version
+  # -- to decide whether the exec signal shim can be relied on. Report it
+  # from DISPATCH_EXEC_SHIM_LABEL so the default here is
+  # the normal (shim-capable) path, and the stale-container example below can
+  # blank it to exercise the pre-shim-image fallback. Every other inspect
+  # keeps the original "no such container" answer.
+  inspect)
+    if [[ "$*" == *"ai.sandbox.exec-shim"* ]]; then
+      printf '%s\n' "${DISPATCH_EXEC_SHIM_LABEL}"
+      exit 0
+    fi
+    exit 1
+    ;;
   # resolve_name_kind()'s instance_exists() check queries `docker ps -a
   # --filter name=^ai-sandbox-<name>$ --format {{.Names}}`; echo the
   # matching container name so "dispatchtest" resolves as SANDBOX_NAME_KIND=
   # instance and Phase 3.5's verb-gating doesn't reject it (see
   # plan/followups.yaml entry rUS7).
   ps) echo "ai-sandbox-dispatchtest"; exit 0 ;;
+  # The shimmed exec's own exit status, so the end-to-end status-propagation
+  # example below can pin a non-zero code through index.sh's `set -e`.
+  compose)
+    if [[ "$*" == *"sandbox-exec-shim"* ]]; then exit "${DISPATCH_SHIM_EXEC_STATUS:-0}"; fi
+    exit 0
+    ;;
   *) exit 0 ;;
 esac
 MOCK_DOCKER
       chmod +x "${DISPATCH_MOCK_BIN}/docker"
       export PATH="${DISPATCH_MOCK_BIN}:${PATH}"
       export AI_SANDBOX_SKIP_PLUGIN_CHECK=1
+      export DISPATCH_EXEC_SHIM_LABEL=2
+      export DISPATCH_SHIM_EXEC_STATUS=0
+      # Exported-but-empty, not `unset`: bash 3.2 (the shebang the dispatched
+      # script actually execs under) defaults an absent $TERM to "dumb" at
+      # shell start-up (verified empirically against /bin/bash), so a
+      # genuinely absent $TERM can never survive the exec boundary into the
+      # dispatched script anyway. Pinning it here keeps every example in this
+      # Describe deterministic regardless of the invoking shell's own TERM
+      # (e.g. an ambient `-e TERM=...` would otherwise land between `exec -u
+      # ...` and `ai-sandbox` and break substring assertions that don't
+      # expect it); the TERM-forwarding examples below override it per-case.
+      export TERM=
     }
     cleanup() {
       rm -rf "${DISPATCH_WORK_DIR}"
@@ -3899,22 +5408,102 @@ MOCK_DOCKER
       The status should be success
       The output should eq ''
       The stderr should not include 'unbound variable'
-      The contents of file "${DISPATCH_DOCKER_LOG}" should include 'exec -u root ai-sandbox'
+      The contents of file "${DISPATCH_DOCKER_LOG}" should match pattern "*exec -u root -e AI_SANDBOX_EXEC_PID_FILE=* ai-sandbox /usr/local/bin/sandbox-exec-shim*"
     End
 
-    It 'still forwards trailing ARGS to user-exec unchanged (regression: the empty-array guard must not break the non-empty case)'
+    # The two examples below still prove the original property -- the caller's
+    # trailing ARGS reach the exec'd command line byte-for-byte, with nothing
+    # consumed or reordered by ai-sandbox -- but now assert it *after* the
+    # signal shim token, which phase-06 task 004 interposes between the
+    # `ai-sandbox` service name and the caller's argv. The pid-file token
+    # rides `-e` rather than an argv slot precisely so this stays true.
+    It 'still forwards trailing ARGS to user-exec unchanged, immediately after the shim token (regression: the empty-array guard must not break the non-empty case)'
       When run script "$PWD/bin/ai-sandbox.sh" dispatchtest user-exec echo hi
       The status should be success
       The output should eq ''
       The contents of file "${DISPATCH_DOCKER_LOG}" should include 'exec -u'
-      The contents of file "${DISPATCH_DOCKER_LOG}" should include 'ai-sandbox echo hi'
+      The contents of file "${DISPATCH_DOCKER_LOG}" should include 'ai-sandbox /usr/local/bin/sandbox-exec-shim echo hi'
     End
 
-    It 'still forwards trailing ARGS to root-exec unchanged (regression: the empty-array guard must not break the non-empty case)'
+    It 'still forwards trailing ARGS to root-exec unchanged, immediately after the shim token (regression: the empty-array guard must not break the non-empty case)'
       When run script "$PWD/bin/ai-sandbox.sh" dispatchtest root-exec echo hi
       The status should be success
       The output should eq ''
-      The contents of file "${DISPATCH_DOCKER_LOG}" should include 'exec -u root ai-sandbox echo hi'
+      The contents of file "${DISPATCH_DOCKER_LOG}" should match pattern "*exec -u root -e AI_SANDBOX_EXEC_PID_FILE=* ai-sandbox /usr/local/bin/sandbox-exec-shim echo hi*"
+    End
+
+    It 'passes the per-invocation pid-file token as an -e flag ahead of the service name (phase-06 task 004)'
+      # The token must land on the tmpfs the shim writes into
+      # (/run/ai-sandbox/exec-pids, docker/docker-compose.yaml) and must
+      # precede `ai-sandbox`, exactly like the -e TERM flag task 002 added.
+      When run script "$PWD/bin/ai-sandbox.sh" dispatchtest user-exec echo hi
+      The status should be success
+      The contents of file "${DISPATCH_DOCKER_LOG}" should match pattern "*exec -u * -e AI_SANDBOX_EXEC_PID_FILE=/run/ai-sandbox/exec-pids/* ai-sandbox *"
+    End
+
+    It 'propagates the forwarded commands exit status out of the wrapper (phase-06 task 004)'
+      # End-to-end guard on the `set -e` interaction: forward_exec() now sits
+      # between index.sh and the compose exec, waits on a backgrounded client,
+      # and returns its status -- the wrapper must exit with that code, not 0
+      # and not 128+sig.
+      export DISPATCH_SHIM_EXEC_STATUS=7
+      When run script "$PWD/bin/ai-sandbox.sh" dispatchtest user-exec some-command
+      The status should eq 7
+      The stderr should not include 'unbound variable'
+    End
+
+    It 'falls back to a direct exec with a warning when the container predates the exec shim (phase-06 task 004)'
+      # A pre-shim image carries no ai.sandbox.exec-shim label. Forwarding is
+      # impossible there, so the command must still run -- unshimmed, and
+      # without the signal traps, which could not deliver anything and would
+      # instead swallow the SIGTERM that currently aborts the wrapper.
+      export DISPATCH_EXEC_SHIM_LABEL=
+      When run script "$PWD/bin/ai-sandbox.sh" dispatchtest user-exec echo hi
+      The status should be success
+      The stderr should include 'image built before the exec signal shim'
+      The stderr should include "Run 'ai-sandbox dispatchtest build'"
+      The contents of file "${DISPATCH_DOCKER_LOG}" should include 'ai-sandbox echo hi'
+      The contents of file "${DISPATCH_DOCKER_LOG}" should not include 'sandbox-exec-shim'
+      The contents of file "${DISPATCH_DOCKER_LOG}" should not include 'AI_SANDBOX_EXEC_PID_FILE'
+    End
+
+    It 'forwards the callers TERM into user-exec when set (regression: TERM forwarding, phase-06 task 002)'
+      export TERM=xterm-256color
+      When run script "$PWD/bin/ai-sandbox.sh" dispatchtest user-exec
+      The status should be success
+      The contents of file "${DISPATCH_DOCKER_LOG}" should include 'exec -u'
+      The contents of file "${DISPATCH_DOCKER_LOG}" should match pattern "*-e TERM=xterm-256color -e AI_SANDBOX_EXEC_PID_FILE=* ai-sandbox *"
+    End
+
+    It 'omits -e TERM from user-exec when the caller has no TERM (regression: TERM forwarding, phase-06 task 002)'
+      # Exported-but-empty, not `unset` -- bash 3.2 (the shebang this script
+      # actually execs under) defaults an absent $TERM to "dumb" at shell
+      # start-up (verified empirically against /bin/bash), so a genuinely
+      # absent $TERM can never survive the exec boundary into the dispatched
+      # script; empty-string $TERM is the reachable "no TERM" case the
+      # term_forward_args() helper actually degrades for.
+      export TERM=
+      When run script "$PWD/bin/ai-sandbox.sh" dispatchtest user-exec
+      The status should be success
+      The contents of file "${DISPATCH_DOCKER_LOG}" should include 'exec -u'
+      The contents of file "${DISPATCH_DOCKER_LOG}" should not include '-e TERM='
+    End
+
+    It 'forwards the callers TERM into root-exec when set (regression: TERM forwarding, phase-06 task 002)'
+      export TERM=xterm-256color
+      When run script "$PWD/bin/ai-sandbox.sh" dispatchtest root-exec
+      The status should be success
+      The contents of file "${DISPATCH_DOCKER_LOG}" should match pattern "*exec -u root -e TERM=xterm-256color -e AI_SANDBOX_EXEC_PID_FILE=* ai-sandbox *"
+    End
+
+    It 'omits -e TERM from root-exec when the caller has no TERM (regression: TERM forwarding, phase-06 task 002)'
+      # See the user-exec TERM-unset example above for why this uses an
+      # exported-but-empty $TERM rather than `unset`.
+      export TERM=
+      When run script "$PWD/bin/ai-sandbox.sh" dispatchtest root-exec
+      The status should be success
+      The contents of file "${DISPATCH_DOCKER_LOG}" should include 'exec -u root -e AI_SANDBOX_EXEC_PID_FILE='
+      The contents of file "${DISPATCH_DOCKER_LOG}" should not include '-e TERM='
     End
 
     It 'forwards the unrecognized verb word itself as the docker compose subcommand (regression: CMD dropped from the fall-through arm)'
@@ -3990,7 +5579,15 @@ MOCK_DOCKER
       When run script "$PWD/bin/ai-sandbox.sh" dispatchtest delete
       The status should be success
       The stderr should include "dropping restored profile 'ghost-profile'"
-      The output should include "deleted"
+      # No stdout confirmation-text assertion here: QUIET defaults to 1 for
+      # delete/stop/clean/fix-ssh (src/options.sh parse_options() Phase 5),
+      # so the qecho'd "deleted."/"stopped"/"confirmed."/SSH_AUTH_SOCK lines
+      # legitimately never print under this scenario. The regression this
+      # Describe block protects (profile-restore hard-failure aborting
+      # teardown commands before CMD dispatch) is instead caught by "The
+      # status should be success" above (a hard-abort would exit non-zero)
+      # and the docker-invocation-log assertions below (a hard-abort would
+      # never reach `docker compose ... down/stop`).
       The contents of file "${DISPATCH_DOCKER_LOG}" should include 'compose -p ai-sandbox-dispatchtest'
       The contents of file "${DISPATCH_DOCKER_LOG}" should include ' down'
     End
@@ -3999,7 +5596,8 @@ MOCK_DOCKER
       When run script "$PWD/bin/ai-sandbox.sh" dispatchtest stop
       The status should be success
       The stderr should include "dropping restored profile 'ghost-profile'"
-      The output should include "stopped"
+      # See the "lets delete ..." example above for why there is no stdout
+      # confirmation-text assertion here (QUIET defaults to 1 for this verb).
       The contents of file "${DISPATCH_DOCKER_LOG}" should include 'compose -p ai-sandbox-dispatchtest'
       The contents of file "${DISPATCH_DOCKER_LOG}" should include ' stop'
     End
@@ -4007,7 +5605,8 @@ MOCK_DOCKER
     It 'lets clean (no --profile flag) succeed with a warning instead of hard-aborting on an unresolvable restored profile'
       When run script "$PWD/bin/ai-sandbox.sh" dispatchtest clean
       The status should be success
-      The output should include 'confirmed.'
+      # See the "lets delete ..." example above for why there is no stdout
+      # confirmation-text assertion here (QUIET defaults to 1 for this verb).
       The stderr should include "dropping restored profile 'ghost-profile'"
       The contents of file "${DISPATCH_DOCKER_LOG}" should include 'compose -p ai-sandbox-dispatchtest'
       The contents of file "${DISPATCH_DOCKER_LOG}" should include ' down'
@@ -4082,7 +5681,13 @@ MOCK_DOCKER
       When run script "$PWD/bin/ai-sandbox.sh" dispatchtest delete
       The status should be success
       The stderr should include "dropping restored profile 'ghost-profile'"
-      The output should include "deleted"
+      # No stdout confirmation-text assertion here: QUIET defaults to 1 for
+      # delete/stop/clean (src/options.sh parse_options() Phase 5), so the
+      # qecho'd "deleted."/"stopped"/"confirmed." lines legitimately never
+      # print under this scenario. This test's regression (dropped profile
+      # silently losing the docker capability and orphaning the sidecar) is
+      # caught below by asserting docker-compose.proxy.yaml is present in
+      # the actual docker-invocation log.
       The contents of file "${DISPATCH_DOCKER_LOG}" should include 'compose -p ai-sandbox-dispatchtest'
       The contents of file "${DISPATCH_DOCKER_LOG}" should include 'docker-compose.proxy.yaml'
       The contents of file "${DISPATCH_DOCKER_LOG}" should include ' down'
@@ -4092,7 +5697,8 @@ MOCK_DOCKER
       When run script "$PWD/bin/ai-sandbox.sh" dispatchtest stop
       The status should be success
       The stderr should include "dropping restored profile 'ghost-profile'"
-      The output should include "stopped"
+      # See the "includes docker-compose.proxy.yaml ... for delete" example
+      # above for why there is no stdout confirmation-text assertion here.
       The contents of file "${DISPATCH_DOCKER_LOG}" should include 'compose -p ai-sandbox-dispatchtest'
       The contents of file "${DISPATCH_DOCKER_LOG}" should include 'docker-compose.proxy.yaml'
       The contents of file "${DISPATCH_DOCKER_LOG}" should include ' stop'
@@ -4101,7 +5707,8 @@ MOCK_DOCKER
     It 'includes docker-compose.proxy.yaml in the down call for clean (no --profile flag) despite the dropped profile'
       When run script "$PWD/bin/ai-sandbox.sh" dispatchtest clean
       The status should be success
-      The output should include 'confirmed.'
+      # See the "includes docker-compose.proxy.yaml ... for delete" example
+      # above for why there is no stdout confirmation-text assertion here.
       The stderr should include "dropping restored profile 'ghost-profile'"
       The contents of file "${DISPATCH_DOCKER_LOG}" should include 'compose -p ai-sandbox-dispatchtest'
       The contents of file "${DISPATCH_DOCKER_LOG}" should include 'docker-compose.proxy.yaml'
@@ -4200,9 +5807,1686 @@ time.sleep(30)
     It 'includes docker-compose.claude-auth.yaml in the force-recreate compose call so credentials survive'
       When run script "$PWD/bin/ai-sandbox.sh" dispatchtest fix-ssh
       The status should be success
-      The output should include 'Container recreated with SSH_AUTH_SOCK='
+      # No stdout confirmation-text assertion here: QUIET defaults to 1 for
+      # fix-ssh (src/options.sh parse_options() Phase 5), so the qecho'd
+      # "Container recreated with SSH_AUTH_SOCK=..." line legitimately never
+      # prints under this scenario. This test's regression (credentials
+      # lost across --force-recreate on a clean-slate instance) is instead
+      # caught below by asserting docker-compose.claude-auth.yaml and
+      # --force-recreate both appear in the actual docker-invocation log.
       The contents of file "${DISPATCH_DOCKER_LOG}" should include 'docker-compose.claude-auth.yaml'
       The contents of file "${DISPATCH_DOCKER_LOG}" should include 'force-recreate'
+    End
+
+    # Clean-slate's compose arm is EXACTLY today's behavior and must stay
+    # that way now that mirror mode has gained a credential overlay of its
+    # own: claude-auth.yaml when AI_SANDBOX_CREDENTIALS_JSON_B64 is set, and
+    # neither of the other two ~/.claude-related files, ever. Asserted
+    # explicitly so it cannot regress silently.
+    # Deliberately no stdout assertion here -- see the note in the mirror-mode
+    # credential dispatch block below.
+    It 'assembles clean-slate credentials WITHOUT mirror-claude.yaml or claude-credentials.yaml'
+      When run script "$PWD/bin/ai-sandbox.sh" dispatchtest fix-ssh
+      The status should be success
+      The contents of file "${DISPATCH_DOCKER_LOG}" should include 'docker-compose.claude-auth.yaml'
+      The contents of file "${DISPATCH_DOCKER_LOG}" should not include 'docker-compose.mirror-claude.yaml'
+      The contents of file "${DISPATCH_DOCKER_LOG}" should not include 'docker-compose.claude-credentials.yaml'
+      # Clean-slate mode never pre-creates a mount point either: the whole
+      # mirror-mode credential path is skipped.
+      The path "${DISPATCH_FAKE_HOME}/.claude/.credentials.json" should be file
+      The path "${XDG_CACHE_HOME}/ai-sandbox/dispatchtest/claude-credentials-mountpoint.created" should not be exist
+    End
+  End
+
+  # -------------------------------------------------------------------------
+  # Mirror-mode Claude credential intake (src/claude-credentials.sh).
+  #
+  # Every token string in this section is a FAKE, structurally-valid-looking
+  # value. Nothing here reads the host Keychain, the host's ~/.claude, or any
+  # real credential: src/claude-credentials.sh has no code path that could,
+  # which is half of what these examples exist to pin down.
+  # -------------------------------------------------------------------------
+
+  # A fake, correctly-shaped `claude setup-token` value.
+  FAKE_SETUP_TOKEN='sk-ant-oat01-FAKEUNITTEST-00000000000000000000'
+
+  # Portable inode / permission-bit readers. Named cred_* rather than file_*
+  # so they don't collide with the assemble-dockerfile block's own,
+  # Describe-scoped file_inode() above. The inode reader follows that block's
+  # `ls -i` idiom (portable across BSD and GNU); the mode reader has no
+  # portable non-stat form, so it tries BSD stat first and falls back to GNU.
+  #
+  # Prints the inode number of a single, already-known file path (not a glob),
+  # so SC2012's "use find instead of ls" concern does not apply here.
+  # shellcheck disable=SC2012 # single known path, not a directory listing
+  cred_file_inode() {
+    ls -i "$1" | awk '{print $1}'
+  }
+  cred_file_mode() {
+    stat -f '%Lp' "$1" 2>/dev/null || stat -c '%a' "$1"
+  }
+
+  Describe 'claude_credentials_artifact_path()'
+    setup() {
+      CRED_ORIG_XDG="${XDG_CACHE_HOME:-}"
+      CRED_ORIG_NAME="${SANDBOX_NAME:-}"
+    }
+    cleanup() {
+      XDG_CACHE_HOME="${CRED_ORIG_XDG}"
+      SANDBOX_NAME="${CRED_ORIG_NAME}"
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'derives the path from XDG_CACHE_HOME and SANDBOX_NAME alone'
+      XDG_CACHE_HOME='/tmp/xdg'
+      SANDBOX_NAME='myinstance'
+      When call claude_credentials_artifact_path
+      The output should eq '/tmp/xdg/ai-sandbox/myinstance/claude-credentials.json'
+      The status should be success
+    End
+
+    It 'falls back to the HOME-relative .cache directory when XDG_CACHE_HOME is unset'
+      unset XDG_CACHE_HOME
+      HOME='/tmp/fakehome'
+      SANDBOX_NAME='myinstance'
+      When call claude_credentials_artifact_path
+      The output should eq '/tmp/fakehome/.cache/ai-sandbox/myinstance/claude-credentials.json'
+      The status should be success
+    End
+
+    It 'lands in the same per-instance directory src/index.sh uses for the generated compose file'
+      # Guards the coupling requirement 5 states: tasks 002/003 recompute this
+      # path from SANDBOX_NAME alone, and it must be the directory
+      # docker-compose.generated.yaml already lives in -- including for the
+      # anonymous instance, where SANDBOX_NAME is empty and the existing
+      # expression yields a doubled separator.
+      XDG_CACHE_HOME='/tmp/xdg'
+      SANDBOX_NAME=''
+      generated_dir() {
+        dirname "${XDG_CACHE_HOME:-$HOME/.cache}/ai-sandbox/${SANDBOX_NAME}/docker-compose.generated.yaml"
+      }
+      compare_dirs() {
+        [ "$(dirname "$(claude_credentials_artifact_path)")" = "$(generated_dir)" ] \
+          && echo same || echo different
+      }
+      When call compare_dirs
+      The output should eq 'same'
+    End
+  End
+
+  Describe 'validate_claude_token_file()'
+    setup() {
+      TOKV_DIR="$(mktemp -d)"
+    }
+    cleanup() {
+      rm -rf "${TOKV_DIR}"
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'accepts a single-line setup-token value'
+      printf '%s\n' "${FAKE_SETUP_TOKEN}" > "${TOKV_DIR}/tok"
+      When call validate_claude_token_file "${TOKV_DIR}/tok"
+      The status should be success
+      The output should eq ''
+    End
+
+    It 'accepts a value with no trailing newline'
+      printf '%s' "${FAKE_SETUP_TOKEN}" > "${TOKV_DIR}/tok"
+      When call validate_claude_token_file "${TOKV_DIR}/tok"
+      The status should be success
+    End
+
+    It 'accepts surrounding whitespace and extra blank lines'
+      printf '  %s  \n\n' "${FAKE_SETUP_TOKEN}" > "${TOKV_DIR}/tok"
+      When call validate_claude_token_file "${TOKV_DIR}/tok"
+      The status should be success
+    End
+
+    It 'rejects a path that does not exist'
+      When call validate_claude_token_file "${TOKV_DIR}/nope"
+      The status should be failure
+      The output should eq 'missing'
+    End
+
+    It 'rejects a directory'
+      When call validate_claude_token_file "${TOKV_DIR}"
+      The status should be failure
+      The output should eq 'not-a-file'
+    End
+
+    It 'rejects an unreadable file'
+      printf '%s\n' "${FAKE_SETUP_TOKEN}" > "${TOKV_DIR}/tok"
+      chmod 000 "${TOKV_DIR}/tok"
+      When call validate_claude_token_file "${TOKV_DIR}/tok"
+      The status should be failure
+      The output should eq 'unreadable'
+    End
+
+    It 'rejects an empty file'
+      : > "${TOKV_DIR}/tok"
+      When call validate_claude_token_file "${TOKV_DIR}/tok"
+      The status should be failure
+      The output should eq 'empty'
+    End
+
+    It 'rejects a whitespace-only file'
+      printf '   \n\t\n' > "${TOKV_DIR}/tok"
+      When call validate_claude_token_file "${TOKV_DIR}/tok"
+      The status should be failure
+      The output should eq 'empty'
+    End
+
+    It 'rejects more than one non-blank line'
+      printf '%s\n%s\n' "${FAKE_SETUP_TOKEN}" "${FAKE_SETUP_TOKEN}" > "${TOKV_DIR}/tok"
+      When call validate_claude_token_file "${TOKV_DIR}/tok"
+      The status should be failure
+      The output should eq 'multiline'
+    End
+
+    It 'rejects a value too short to be a token'
+      printf 'sk-ant-x\n' > "${TOKV_DIR}/tok"
+      When call validate_claude_token_file "${TOKV_DIR}/tok"
+      The status should be failure
+      The output should eq 'too-short'
+    End
+
+    It 'rejects an implausibly long value'
+      # 5000 'a's behind the prefix -- e.g. a whole file handed in by mistake.
+      { printf 'sk-ant-'; awk 'BEGIN{ for (i=0;i<5000;i++) printf "a" }'; printf '\n'; } \
+        > "${TOKV_DIR}/tok"
+      When call validate_claude_token_file "${TOKV_DIR}/tok"
+      The status should be failure
+      The output should eq 'too-long'
+    End
+
+    It 'rejects a value that is not token-shaped'
+      printf 'this-is-definitely-not-a-token\n' > "${TOKV_DIR}/tok"
+      When call validate_claude_token_file "${TOKV_DIR}/tok"
+      The status should be failure
+      The output should eq 'bad-shape'
+    End
+
+    It 'rejects a full claudeAiOauth object (requirement 3: no refreshToken can ever be carried in)'
+      printf '%s\n' '{"claudeAiOauth":{"accessToken":"sk-ant-oat01-x","refreshToken":"FAKE-REFRESH-TOKEN"}}' \
+        > "${TOKV_DIR}/tok"
+      When call validate_claude_token_file "${TOKV_DIR}/tok"
+      The status should be failure
+      The output should eq 'bad-shape'
+    End
+  End
+
+  Describe 'ensure_mirror_mode_credentials()'
+    qecho() { :; }
+
+    setup() {
+      CRED_WORK_DIR="$(mktemp -d)"
+      CRED_ORIG_XDG="${XDG_CACHE_HOME:-}"
+      CRED_ORIG_NAME="${SANDBOX_NAME:-}"
+      export XDG_CACHE_HOME="${CRED_WORK_DIR}/cache"
+      export SANDBOX_NAME='credtest'
+      CRED_TOKEN_FILE="${CRED_WORK_DIR}/token"
+      ( umask 077; printf '%s\n' "${FAKE_SETUP_TOKEN}" > "${CRED_TOKEN_FILE}" )
+      unset AI_SANDBOX_CLAUDE_TOKEN_FILE
+      unset AI_SANDBOX_CLAUDE_CREDENTIALS_FILE
+    }
+    cleanup() {
+      rm -rf "${CRED_WORK_DIR}"
+      XDG_CACHE_HOME="${CRED_ORIG_XDG}"
+      SANDBOX_NAME="${CRED_ORIG_NAME}"
+      unset AI_SANDBOX_CLAUDE_TOKEN_FILE
+      unset AI_SANDBOX_CLAUDE_CREDENTIALS_FILE
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    Describe 'with no input at all (the overwhelmingly common existing-user case)'
+      It 'succeeds silently, writes nothing, and exports nothing'
+        no_input_result() {
+          ensure_mirror_mode_credentials || return 1
+          printf 'artifact=%s cachedir=%s exported=%s\n' \
+            "$([ -e "$(claude_credentials_artifact_path)" ] && echo yes || echo no)" \
+            "$([ -d "${XDG_CACHE_HOME}" ] && echo yes || echo no)" \
+            "${AI_SANDBOX_CLAUDE_CREDENTIALS_FILE:-none}"
+        }
+        When call no_input_result
+        The status should be success
+        The output should eq 'artifact=no cachedir=no exported=none'
+        The stderr should eq ''
+      End
+    End
+
+    Describe 'with a usable token file'
+      It 'writes the artifact and exports its path'
+        export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CRED_TOKEN_FILE}"
+        When call ensure_mirror_mode_credentials
+        The status should be success
+        The stderr should eq ''
+        The variable AI_SANDBOX_CLAUDE_CREDENTIALS_FILE should be present
+      End
+
+      It 'creates the artifact at mode 0600'
+        export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CRED_TOKEN_FILE}"
+        artifact_mode() {
+          ensure_mirror_mode_credentials || return 1
+          cred_file_mode "$(claude_credentials_artifact_path)"
+        }
+        When call artifact_mode
+        The output should eq '600'
+        The status should be success
+      End
+
+      It 'creates the enclosing per-instance cache directory at 0700, not at the ambient umask default'
+        # The 0600 on the artifact is only half the story: the directory it
+        # sits in holds nothing but a plaintext credential, and at a typical
+        # 0755 ambient default any other local user could traverse in and
+        # stat its name, size, and mtime.
+        export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CRED_TOKEN_FILE}"
+        cred_dir_mode() {
+          ensure_mirror_mode_credentials || return 1
+          cred_file_mode "$(dirname "$(claude_credentials_artifact_path)")"
+        }
+        When call cred_dir_mode
+        The output should eq '700'
+        The status should be success
+      End
+
+      It 'emits a claudeAiOauth wrapper carrying the token and the user:inference scope'
+        export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CRED_TOKEN_FILE}"
+        artifact_summary() {
+          ensure_mirror_mode_credentials || return 1
+          jq -r '[.claudeAiOauth.accessToken, (.claudeAiOauth.scopes | join(","))] | join(" ")' \
+            "$(claude_credentials_artifact_path)"
+        }
+        When call artifact_summary
+        The output should eq "${FAKE_SETUP_TOKEN} user:inference"
+        The status should be success
+      End
+
+      It 'never emits a refreshToken (requirement 3), and uses null rather than the empty string'
+        # `""` is not equivalent to null here: Claude Code's own Q0()/Z0()
+        # treat refreshToken === "" as "this credential is logged out", while
+        # null is what the proven CLAUDE_CODE_OAUTH_TOKEN route produces.
+        export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CRED_TOKEN_FILE}"
+        artifact_refresh_token() {
+          ensure_mirror_mode_credentials || return 1
+          jq -r '.claudeAiOauth.refreshToken | type' "$(claude_credentials_artifact_path)"
+        }
+        When call artifact_refresh_token
+        The output should eq 'null'
+        The status should be success
+      End
+
+      It 'sets expiresAt in the future so no proactive refresh fires'
+        export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CRED_TOKEN_FILE}"
+        artifact_expiry_is_future() {
+          ensure_mirror_mode_credentials || return 1
+          jq --argjson now "$(( $(date +%s) * 1000 ))" \
+            -r 'if .claudeAiOauth.expiresAt > $now then "future" else "past" end' \
+            "$(claude_credentials_artifact_path)"
+        }
+        When call artifact_expiry_is_future
+        The output should eq 'future'
+        The status should be success
+      End
+
+      It 'trims surrounding whitespace from the token value'
+        printf '  %s  \n' "${FAKE_SETUP_TOKEN}" > "${CRED_TOKEN_FILE}"
+        export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CRED_TOKEN_FILE}"
+        artifact_token() {
+          ensure_mirror_mode_credentials || return 1
+          jq -r '.claudeAiOauth.accessToken' "$(claude_credentials_artifact_path)"
+        }
+        When call artifact_token
+        The output should eq "${FAKE_SETUP_TOKEN}"
+        The status should be success
+      End
+
+      It 'strips a CR from a CRLF-terminated token file rather than carrying it into the token'
+        # accessToken is emitted verbatim as an `Authorization: Bearer ...`
+        # header value, so a surviving CR or LF would be a control character
+        # in an HTTP header. Byte-exact equality is the assertion that matters
+        # here, not merely "starts with".
+        printf '%s\r\n' "${FAKE_SETUP_TOKEN}" > "${CRED_TOKEN_FILE}"
+        export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CRED_TOKEN_FILE}"
+        artifact_token_length_and_value() {
+          ensure_mirror_mode_credentials || return 1
+          _tok="$(jq -r '.claudeAiOauth.accessToken' "$(claude_credentials_artifact_path)")"
+          printf '%s|%s\n' "${#_tok}" "${_tok}"
+        }
+        When call artifact_token_length_and_value
+        The output should eq "${#FAKE_SETUP_TOKEN}|${FAKE_SETUP_TOKEN}"
+        The status should be success
+      End
+
+      It 'emits a clean token when the file has several trailing blank lines'
+        printf '%s\n\n\n' "${FAKE_SETUP_TOKEN}" > "${CRED_TOKEN_FILE}"
+        export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CRED_TOKEN_FILE}"
+        artifact_token_exact() {
+          ensure_mirror_mode_credentials || return 1
+          _tok="$(jq -r '.claudeAiOauth.accessToken' "$(claude_credentials_artifact_path)")"
+          printf '%s|%s\n' "${#_tok}" "${_tok}"
+        }
+        When call artifact_token_exact
+        The output should eq "${#FAKE_SETUP_TOKEN}|${FAKE_SETUP_TOKEN}"
+        The status should be success
+      End
+
+      It 'rewrites the artifact IN PLACE: a second write leaves the inode unchanged'
+        # The load-bearing transport constraint. A host-side rename-replace of
+        # this file while a container holds it as a nested bind source leaves
+        # the container path permanently ENOENT, so this must never become
+        # mktemp + mv.
+        export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CRED_TOKEN_FILE}"
+        inode_stable_across_writes() {
+          ensure_mirror_mode_credentials || return 1
+          _first_inode="$(cred_file_inode "$(claude_credentials_artifact_path)")"
+          printf '%s\n' 'sk-ant-oat01-FAKESECONDWRITE-000000000000' > "${CRED_TOKEN_FILE}"
+          ensure_mirror_mode_credentials || return 1
+          _second_inode="$(cred_file_inode "$(claude_credentials_artifact_path)")"
+          if [ "${_first_inode}" = "${_second_inode}" ]; then
+            printf 'inode-stable content=%s\n' \
+              "$(jq -r '.claudeAiOauth.accessToken' "$(claude_credentials_artifact_path)")"
+          else
+            printf 'inode-changed %s -> %s\n' "${_first_inode}" "${_second_inode}"
+          fi
+        }
+        When call inode_stable_across_writes
+        The output should eq 'inode-stable content=sk-ant-oat01-FAKESECONDWRITE-000000000000'
+        The status should be success
+      End
+
+      It 'keeps mode 0600 across the in-place rewrite'
+        export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CRED_TOKEN_FILE}"
+        mode_after_two_writes() {
+          ensure_mirror_mode_credentials || return 1
+          ensure_mirror_mode_credentials || return 1
+          cred_file_mode "$(claude_credentials_artifact_path)"
+        }
+        When call mode_after_two_writes
+        The output should eq '600'
+        The status should be success
+      End
+    End
+
+    Describe 'with an input present but unusable (fail closed)'
+      It 'fails with a non-zero status and names the variable and the fault'
+        : > "${CRED_WORK_DIR}/empty-token"
+        export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CRED_WORK_DIR}/empty-token"
+        When call ensure_mirror_mode_credentials
+        The status should be failure
+        The stderr should include 'AI_SANDBOX_CLAUDE_TOKEN_FILE'
+        The stderr should include 'is unusable'
+        The stderr should include 'file is empty'
+      End
+
+      It 'states that it will not fall back to another credential source'
+        printf 'not-a-token\n' > "${CRED_WORK_DIR}/bad-token"
+        export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CRED_WORK_DIR}/bad-token"
+        When call ensure_mirror_mode_credentials
+        The status should be failure
+        The stderr should include 'will not fall back'
+      End
+
+      It 'writes no artifact when the input is rejected'
+        printf 'not-a-token\n' > "${CRED_WORK_DIR}/bad-token"
+        export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CRED_WORK_DIR}/bad-token"
+        rejected_leaves_nothing() {
+          ensure_mirror_mode_credentials 2>/dev/null && return 1
+          printf 'artifact=%s exported=%s\n' \
+            "$([ -e "$(claude_credentials_artifact_path)" ] && echo yes || echo no)" \
+            "${AI_SANDBOX_CLAUDE_CREDENTIALS_FILE:-none}"
+        }
+        When call rejected_leaves_nothing
+        The output should eq 'artifact=no exported=none'
+        The status should be success
+      End
+
+      It 'fails when the token file path does not exist'
+        export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CRED_WORK_DIR}/does-not-exist"
+        When call ensure_mirror_mode_credentials
+        The status should be failure
+        The stderr should include 'no such file'
+      End
+    End
+  End
+
+  Describe 'warn_claude_token_ignored_under_clean_slate()'
+    setup() {
+      unset AI_SANDBOX_CLAUDE_TOKEN_FILE
+    }
+    cleanup() {
+      unset AI_SANDBOX_CLAUDE_TOKEN_FILE
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'warns, without failing, when a token was supplied alongside --clean'
+      export AI_SANDBOX_CLAUDE_TOKEN_FILE='/tmp/some-token-file'
+      When call warn_claude_token_ignored_under_clean_slate
+      The status should be success
+      The stderr should include 'warn:'
+      The stderr should include 'IGNORED'
+      The stderr should include 'clean-slate'
+    End
+
+    It 'is silent when no token was supplied (the normal --clean case)'
+      When call warn_claude_token_ignored_under_clean_slate
+      The status should be success
+      The stderr should eq ''
+      The output should eq ''
+    End
+  End
+
+  Describe 'command dispatch: a token supplied alongside --clean is warned about, not silently dropped'
+    # End-to-end coverage of the src/index.sh intake call site's CLEAN_SLATE
+    # arm: the gate itself is inline top-level script logic, not a function,
+    # so -- same rationale as the other end-to-end Describe blocks in this
+    # file -- this runs the real built bin/ai-sandbox.sh via `When run script`.
+    #
+    # Mirrors the fix-ssh clean-slate block above (same docker/security mocks,
+    # same persisted clean_slate=true config, same SSH listener) because
+    # fix-ssh is the cheapest of the five intake commands to drive end to end.
+    # What this adds on top: AI_SANDBOX_CLAUDE_TOKEN_FILE is set, so the run
+    # must warn, must NOT write a per-instance credential artifact, and must
+    # still assemble clean-slate's own credential overlay exactly as before.
+    setup() {
+      CLEANTOK_WORK_DIR="$(mktemp -d)"
+      export XDG_CACHE_HOME="${CLEANTOK_WORK_DIR}/cache"
+      CLEANTOK_MOCK_BIN="${CLEANTOK_WORK_DIR}/mockbin"
+      mkdir -p "${CLEANTOK_MOCK_BIN}"
+      CLEANTOK_DOCKER_LOG="${CLEANTOK_WORK_DIR}/docker_calls.log"
+      : > "${CLEANTOK_DOCKER_LOG}"
+      export DISPATCH_DOCKER_LOG="${CLEANTOK_DOCKER_LOG}"
+      config_json='{"version":1,"profiles":[],"mode":"","no_isolate_config":false,"clean_slate":true,"marketplaces":[],"plugins":[],"enable_all_plugins":false}'
+      export DISPATCH_CONFIG_B64="$(printf '%s' "${config_json}" | base64 | tr -d '\n')"
+      cat > "${CLEANTOK_MOCK_BIN}/docker" <<'MOCK_DOCKER'
+#!/bin/bash
+printf '%s\n' "$*" >> "${DISPATCH_DOCKER_LOG}"
+case "$1" in
+  info) exit 0 ;;
+  ps) echo "ai-sandbox-cleantoktest"; exit 0 ;;
+  inspect)
+    if [[ "$*" == *"ai.sandbox.config"* ]]; then
+      echo "${DISPATCH_CONFIG_B64}"
+    fi
+    exit 0
+    ;;
+  *) exit 0 ;;
+esac
+MOCK_DOCKER
+      chmod +x "${CLEANTOK_MOCK_BIN}/docker"
+      # Shadow `security` so the test never reads the real host Keychain.
+      cat > "${CLEANTOK_MOCK_BIN}/security" <<'MOCK_SECURITY'
+#!/bin/bash
+exit 1
+MOCK_SECURITY
+      chmod +x "${CLEANTOK_MOCK_BIN}/security"
+      export PATH="${CLEANTOK_MOCK_BIN}:${PATH}"
+      export AI_SANDBOX_SKIP_PLUGIN_CHECK=1
+
+      CLEANTOK_FAKE_HOME="${CLEANTOK_WORK_DIR}/home"
+      mkdir -p "${CLEANTOK_FAKE_HOME}/.claude"
+      printf '%s' '{"claudeAiOauth":{"accessToken":"file-tok","refreshToken":"file-ref","expiresAt":9999999999000}}' \
+        > "${CLEANTOK_FAKE_HOME}/.claude/.credentials.json"
+      export HOME="${CLEANTOK_FAKE_HOME}"
+
+      CLEANTOK_TOKEN_FILE="${CLEANTOK_WORK_DIR}/token"
+      ( umask 077; printf '%s\n' 'sk-ant-oat01-FAKECLEANSLATE-0000000000000' > "${CLEANTOK_TOKEN_FILE}" )
+      export AI_SANDBOX_CLAUDE_TOKEN_FILE="${CLEANTOK_TOKEN_FILE}"
+
+      CLEANTOK_SSH_SOCK="${CLEANTOK_WORK_DIR}/agent.sock"
+      python3 -c "
+import socket, time
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.bind('${CLEANTOK_SSH_SOCK}')
+s.listen(1)
+time.sleep(30)
+" &
+      CLEANTOK_SSH_LISTENER_PID=$!
+      sleep 0.3
+      export SSH_AUTH_SOCK="${CLEANTOK_SSH_SOCK}"
+    }
+    cleanup() {
+      kill "${CLEANTOK_SSH_LISTENER_PID}" 2>/dev/null || true
+      rm -rf "${CLEANTOK_WORK_DIR}"
+      unset AI_SANDBOX_CLAUDE_TOKEN_FILE
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    # Deliberately asserts only on stderr, the recorded docker argv, and host
+    # filesystem state -- never on the script's stdout. The per-instance
+    # informational lines all go through qecho(), which is silenced by the
+    # QUIET=1 default that src/utils.sh exports unconditionally, so a stdout
+    # assertion here would be testing the logging default rather than the
+    # behavior under test. (The pre-existing dispatch blocks above do assert
+    # on qecho output and currently fail for exactly that reason; that is a
+    # separate, pre-existing issue.)
+    It 'warns that the token is ignored, writes no artifact, and leaves clean-slate mode unchanged'
+      When run script "$PWD/bin/ai-sandbox.sh" cleantoktest fix-ssh
+      The status should be success
+      The stderr should include 'AI_SANDBOX_CLAUDE_TOKEN_FILE is set'
+      The stderr should include 'IGNORED'
+      # Clean-slate's own credential overlay is still assembled, unchanged.
+      The contents of file "${CLEANTOK_DOCKER_LOG}" should include 'docker-compose.claude-auth.yaml'
+      # ...and no mirror-mode credential artifact was staged.
+      The path "${XDG_CACHE_HOME}/ai-sandbox/cleantoktest/claude-credentials.json" should not be exist
+    End
+  End
+
+  # -------------------------------------------------------------------------
+  # Mirror-mode credential compose wiring: the nested single-file bind's host
+  # mount point, and the COMPOSE_FILES gating that carries it.
+  #
+  # Every example below stages its own throwaway HOME. Nothing here reads,
+  # writes, or even stats the real ~/.claude -- which is the point, since the
+  # code under test creates files in $HOME/.claude by design.
+  # -------------------------------------------------------------------------
+
+  Describe 'ensure_claude_credentials_mount_point()'
+    qecho() { :; }
+
+    setup() {
+      MP_WORK_DIR="$(mktemp -d)"
+      MP_ORIG_HOME="${HOME}"
+      MP_ORIG_XDG="${XDG_CACHE_HOME:-}"
+      MP_ORIG_NAME="${SANDBOX_NAME:-}"
+      export HOME="${MP_WORK_DIR}/home"
+      mkdir -p "${HOME}"
+      export XDG_CACHE_HOME="${MP_WORK_DIR}/cache"
+      export SANDBOX_NAME='mptest'
+      # The per-instance cache dir is created by
+      # ensure_mirror_mode_credentials() before this function ever runs, so
+      # stage it here the same way rather than making the function responsible
+      # for a directory it does not own.
+      mkdir -p "${XDG_CACHE_HOME}/ai-sandbox/${SANDBOX_NAME}"
+      export AI_SANDBOX_CLAUDE_CREDENTIALS_FILE="${XDG_CACHE_HOME}/ai-sandbox/${SANDBOX_NAME}/claude-credentials.json"
+      ( umask 077; printf '%s' '{"claudeAiOauth":{}}' > "${AI_SANDBOX_CLAUDE_CREDENTIALS_FILE}" )
+    }
+    cleanup() {
+      rm -rf "${MP_WORK_DIR}"
+      export HOME="${MP_ORIG_HOME}"
+      XDG_CACHE_HOME="${MP_ORIG_XDG}"
+      SANDBOX_NAME="${MP_ORIG_NAME}"
+      unset AI_SANDBOX_CLAUDE_CREDENTIALS_FILE
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    Describe 'when the mount point is absent'
+      It 'creates it empty at mode 0600'
+        created_state() {
+          ensure_claude_credentials_mount_point || return 1
+          printf 'mode=%s size=%s\n' \
+            "$(cred_file_mode "${HOME}/.claude/.credentials.json")" \
+            "$(wc -c < "${HOME}/.claude/.credentials.json" | tr -d ' ')"
+        }
+        When call created_state
+        The output should eq 'mode=600 size=0'
+        The status should be success
+      End
+
+      It 'creates ~/.claude itself at mode 0700 when it does not exist'
+        claude_dir_mode() {
+          ensure_claude_credentials_mount_point || return 1
+          cred_file_mode "${HOME}/.claude"
+        }
+        When call claude_dir_mode
+        The output should eq '700'
+        The status should be success
+      End
+
+      It 'records the marker naming the created path and the created directory'
+        marker_contents() {
+          ensure_claude_credentials_mount_point || return 1
+          cat "$(claude_credentials_mount_point_marker_path)"
+        }
+        When call marker_contents
+        The line 1 of output should eq "mountpoint=${HOME}/.claude/.credentials.json"
+        The line 2 of output should eq 'claude_dir_created=true'
+        The status should be success
+      End
+
+      It 'records claude_dir_created=false when ~/.claude already existed'
+        mkdir -p "${HOME}/.claude"
+        marker_dir_flag() {
+          ensure_claude_credentials_mount_point || return 1
+          grep '^claude_dir_created=' "$(claude_credentials_mount_point_marker_path)"
+        }
+        When call marker_dir_flag
+        The output should eq 'claude_dir_created=false'
+        The status should be success
+      End
+
+      It 'puts the marker in the same per-instance directory as the artifact'
+        When call claude_credentials_mount_point_marker_path
+        The output should eq "${XDG_CACHE_HOME}/ai-sandbox/mptest/claude-credentials-mountpoint.created"
+        The status should be success
+      End
+    End
+
+    Describe 'when the path is taken between the existence check and the write (TOCTOU)'
+      # The window between "does the mount point exist?" and the `>` that
+      # creates it is not reachable from outside, so these two examples enter
+      # it deliberately, by shadowing the first command the write subshell
+      # runs (`umask`). That couples them to the write's shape on purpose:
+      # the whole point is to stand inside the window a plain
+      # check-then-truncate would have been vulnerable in. ~/.claude is
+      # pre-created in both so the earlier `( umask 077; mkdir -p ... )` arm
+      # -- which would otherwise trip the shadow first -- is skipped.
+
+      It 'refuses to write through a symlink planted in the window'
+        # Without `set -o noclobber` the redirection would follow the link and
+        # truncate whatever it points at -- a file this function never checked
+        # and has no authority over.
+        mkdir -p "${HOME}/.claude"
+        MP_LINK_TARGET="${MP_WORK_DIR}/host-secret"
+        printf '%s' 'REAL-HOST-CREDENTIAL' > "${MP_LINK_TARGET}"
+        umask() {
+          command umask "$@"
+          if [ ! -L "${HOME}/.claude/.credentials.json" ]; then
+            ln -s "${MP_LINK_TARGET}" "${HOME}/.claude/.credentials.json"
+          fi
+        }
+        raced_symlink() {
+          ensure_claude_credentials_mount_point || return 1
+          printf 'target=%s link=%s marker=%s\n' \
+            "$(cat "${MP_LINK_TARGET}")" \
+            "$([ -L "${HOME}/.claude/.credentials.json" ] && echo yes || echo no)" \
+            "$([ -e "$(claude_credentials_mount_point_marker_path)" ] && echo yes || echo no)"
+        }
+        When call raced_symlink
+        # The link is left exactly as found, its target untouched, and no
+        # marker is written -- this run did not create the path, so it may
+        # never claim the authority to remove it.
+        The output should eq 'target=REAL-HOST-CREDENTIAL link=yes marker=no'
+        The status should be success
+      End
+
+      It 'refuses to truncate a real file planted in the window'
+        mkdir -p "${HOME}/.claude"
+        umask() {
+          command umask "$@"
+          if [ ! -e "${HOME}/.claude/.credentials.json" ]; then
+            printf '%s' '{"claudeAiOauth":{"accessToken":"HOST-LOGIN-MID-CREATE"}}' \
+              > "${HOME}/.claude/.credentials.json"
+          fi
+        }
+        raced_file() {
+          ensure_claude_credentials_mount_point || return 1
+          printf 'content=%s marker=%s\n' \
+            "$(cat "${HOME}/.claude/.credentials.json")" \
+            "$([ -e "$(claude_credentials_mount_point_marker_path)" ] && echo yes || echo no)"
+        }
+        When call raced_file
+        The output should eq 'content={"claudeAiOauth":{"accessToken":"HOST-LOGIN-MID-CREATE"}} marker=no'
+        The status should be success
+      End
+    End
+
+    Describe 'when the mount-point write fails after ~/.claude was just created'
+      # The partial-failure shape: the marker that authorizes teardown to
+      # remove ~/.claude is only written once the mount-point file exists, so
+      # a bare `return 1` here would strand an empty, ai-sandbox-created
+      # ~/.claude on the host that nothing is ever allowed to clean up --
+      # exactly the unconsented-host-state defect this function exists for.
+      # `mkdir` is shadowed to leave the directory it creates unwritable,
+      # which is what makes the write below it fail.
+      It 'rolls the directory back rather than leaving it orphaned and untracked'
+        mkdir() { command mkdir "$@" && command chmod 500 "${HOME}/.claude"; }
+        rollback_state() {
+          ensure_claude_credentials_mount_point && return 1
+          printf 'claudedir=%s marker=%s\n' \
+            "$([ -e "${HOME}/.claude" ] && echo yes || echo no)" \
+            "$([ -e "$(claude_credentials_mount_point_marker_path)" ] && echo yes || echo no)"
+        }
+        When call rollback_state
+        The output should eq 'claudedir=no marker=no'
+        The status should be success
+        The stderr should include 'could not create the Claude credential mount point'
+      End
+
+      It 'leaves a pre-existing ~/.claude alone -- it only ever rolls back what it created itself'
+        mkdir -p "${HOME}/.claude"
+        chmod 500 "${HOME}/.claude"
+        preexisting_dir_kept() {
+          ensure_claude_credentials_mount_point && return 1
+          printf 'claudedir=%s\n' "$([ -e "${HOME}/.claude" ] && echo yes || echo no)"
+        }
+        When call preexisting_dir_kept
+        The output should eq 'claudedir=yes'
+        The status should be success
+        The stderr should include 'could not create the Claude credential mount point'
+      End
+    End
+
+    Describe 'when a host file is already there (a real user credential)'
+      # The single most important rule on this path: an existing host file is
+      # never truncated, rewritten, chmod'ed, or removed, and ai-sandbox never
+      # claims -- via the marker -- the authority to delete it later.
+      It 'leaves its content, mode, and inode exactly as found and writes no marker'
+        mkdir -p "${HOME}/.claude"
+        printf '%s' '{"claudeAiOauth":{"accessToken":"PRE-EXISTING-HOST-VALUE"}}' \
+          > "${HOME}/.claude/.credentials.json"
+        chmod 644 "${HOME}/.claude/.credentials.json"
+        existing_untouched() {
+          _before_inode="$(cred_file_inode "${HOME}/.claude/.credentials.json")"
+          ensure_claude_credentials_mount_point || return 1
+          _after_inode="$(cred_file_inode "${HOME}/.claude/.credentials.json")"
+          printf 'content=%s mode=%s inode=%s marker=%s\n' \
+            "$(cat "${HOME}/.claude/.credentials.json")" \
+            "$(cred_file_mode "${HOME}/.claude/.credentials.json")" \
+            "$([ "${_before_inode}" = "${_after_inode}" ] && echo same || echo changed)" \
+            "$([ -e "$(claude_credentials_mount_point_marker_path)" ] && echo yes || echo no)"
+        }
+        When call existing_untouched
+        The output should eq 'content={"claudeAiOauth":{"accessToken":"PRE-EXISTING-HOST-VALUE"}} mode=644 inode=same marker=no'
+        The status should be success
+      End
+
+      It 'leaves an existing empty mount point alone and claims no ownership of it'
+        # The concurrent-instance case: a second instance finds the mount
+        # point another one pre-created. It must not write its own marker, or
+        # two instances would each believe they may remove the same file.
+        mkdir -p "${HOME}/.claude"
+        ( umask 077; : > "${HOME}/.claude/.credentials.json" )
+        second_instance() {
+          ensure_claude_credentials_mount_point || return 1
+          printf 'exists=%s marker=%s\n' \
+            "$([ -e "${HOME}/.claude/.credentials.json" ] && echo yes || echo no)" \
+            "$([ -e "$(claude_credentials_mount_point_marker_path)" ] && echo yes || echo no)"
+        }
+        When call second_instance
+        The output should eq 'exists=yes marker=no'
+        The status should be success
+      End
+    End
+
+    Describe 'when no credential was staged (no container is being started)'
+      It 'creates nothing at all -- not the mount point, not ~/.claude, not the marker'
+        unset AI_SANDBOX_CLAUDE_CREDENTIALS_FILE
+        no_host_state() {
+          ensure_claude_credentials_mount_point || return 1
+          printf 'claudedir=%s mountpoint=%s marker=%s\n' \
+            "$([ -e "${HOME}/.claude" ] && echo yes || echo no)" \
+            "$([ -e "${HOME}/.claude/.credentials.json" ] && echo yes || echo no)" \
+            "$([ -e "$(claude_credentials_mount_point_marker_path)" ] && echo yes || echo no)"
+        }
+        When call no_host_state
+        The output should eq 'claudedir=no mountpoint=no marker=no'
+        The status should be success
+        The stderr should eq ''
+      End
+    End
+  End
+
+  Describe 'warn_anthropic_api_key_precedence()'
+    setup() {
+      WARNKEY_ORIG_KEY="${ANTHROPIC_API_KEY:-}"
+      unset ANTHROPIC_API_KEY
+      unset AI_SANDBOX_CLAUDE_CREDENTIALS_FILE
+    }
+    cleanup() {
+      if [ -n "${WARNKEY_ORIG_KEY}" ]; then export ANTHROPIC_API_KEY="${WARNKEY_ORIG_KEY}"; else unset ANTHROPIC_API_KEY; fi
+      unset AI_SANDBOX_CLAUDE_CREDENTIALS_FILE
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'warns when a staged credential and a host ANTHROPIC_API_KEY are both present'
+      export AI_SANDBOX_CLAUDE_CREDENTIALS_FILE='/tmp/fake-artifact.json'
+      export ANTHROPIC_API_KEY='fake-key-not-a-real-credential'
+      When call warn_anthropic_api_key_precedence
+      The status should be success
+      The stderr should include 'ANTHROPIC_API_KEY'
+      The stderr should include 'OUTRANKS'
+      The output should eq ''
+    End
+
+    It 'is silent when no credential was staged'
+      export ANTHROPIC_API_KEY='fake-key-not-a-real-credential'
+      When call warn_anthropic_api_key_precedence
+      The status should be success
+      The stderr should eq ''
+    End
+
+    It 'is silent when ANTHROPIC_API_KEY is unset'
+      export AI_SANDBOX_CLAUDE_CREDENTIALS_FILE='/tmp/fake-artifact.json'
+      When call warn_anthropic_api_key_precedence
+      The status should be success
+      The stderr should eq ''
+    End
+
+    It 'is silent when ANTHROPIC_API_KEY is set but empty'
+      export AI_SANDBOX_CLAUDE_CREDENTIALS_FILE='/tmp/fake-artifact.json'
+      export ANTHROPIC_API_KEY=''
+      When call warn_anthropic_api_key_precedence
+      The status should be success
+      The stderr should eq ''
+    End
+  End
+
+  Describe 'resolve_claude_credentials_dimension()'
+    setup() {
+      DIM_WORK_DIR="$(mktemp -d)"
+      DIM_ORIG_HOME="${HOME}"
+      DIM_ORIG_XDG="${XDG_CACHE_HOME:-}"
+      DIM_ORIG_NAME="${SANDBOX_NAME:-}"
+      export HOME="${DIM_WORK_DIR}/home"
+      mkdir -p "${HOME}"
+      export XDG_CACHE_HOME="${DIM_WORK_DIR}/cache"
+      export SANDBOX_NAME='dimtest'
+      mkdir -p "${XDG_CACHE_HOME}/ai-sandbox/${SANDBOX_NAME}"
+      DIM_ARTIFACT="${XDG_CACHE_HOME}/ai-sandbox/${SANDBOX_NAME}/claude-credentials.json"
+      CLEAN_SLATE=false
+      CLAUDE_CREDENTIALS=false
+      unset AI_SANDBOX_CLAUDE_TOKEN_FILE
+    }
+    cleanup() {
+      rm -rf "${DIM_WORK_DIR}"
+      export HOME="${DIM_ORIG_HOME}"
+      XDG_CACHE_HOME="${DIM_ORIG_XDG}"
+      SANDBOX_NAME="${DIM_ORIG_NAME}"
+      unset AI_SANDBOX_CLAUDE_TOKEN_FILE
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    stage_artifact() {
+      ( umask 077; printf '%s' '{"claudeAiOauth":{}}' > "${DIM_ARTIFACT}" )
+    }
+
+    It 'is true when a token file is supplied to this run'
+      export AI_SANDBOX_CLAUDE_TOKEN_FILE="${DIM_WORK_DIR}/token"
+      When call resolve_claude_credentials_dimension enter
+      The variable CLAUDE_CREDENTIALS should eq true
+      The status should be success
+    End
+
+    It 'is false under --clean, whose credential path is a different mechanism entirely'
+      CLEAN_SLATE=true
+      export AI_SANDBOX_CLAUDE_TOKEN_FILE="${DIM_WORK_DIR}/token"
+      When call resolve_claude_credentials_dimension enter
+      The variable CLAUDE_CREDENTIALS should eq false
+    End
+
+    It 'is false for a command that starts no container, even with a token in the environment'
+      # AI_SANDBOX_CLAUDE_TOKEN_FILE may be exported globally by the caller,
+      # so `detail`/`stop`/`delete` must not record a dimension for a
+      # container they never create.
+      export AI_SANDBOX_CLAUDE_TOKEN_FILE="${DIM_WORK_DIR}/token"
+      When call resolve_claude_credentials_dimension detail
+      The variable CLAUDE_CREDENTIALS should eq false
+    End
+
+    It 'honors a restored true when the per-instance artifact is still there, and remembers the path'
+      # The flagless-invocation case: `ai-sandbox <name> enter` with no
+      # environment at all reproduces the instance's actual composition.
+      CLAUDE_CREDENTIALS=true
+      stage_artifact
+      When call resolve_claude_credentials_dimension enter
+      The variable CLAUDE_CREDENTIALS should eq true
+      The variable CLAUDE_CREDENTIALS_RESTORED_FILE should eq "${DIM_ARTIFACT}"
+      The variable CLAUDE_CREDENTIALS_ARTIFACT_MISSING should eq false
+    End
+
+    It 'refuses a restored true whose artifact is gone (a cleared cache), so no bind of a nonexistent path is ever emitted'
+      # Docker creates a DIRECTORY at a missing bind source, which would mount
+      # a directory over the container's credential path.
+      CLAUDE_CREDENTIALS=true
+      When call resolve_claude_credentials_dimension enter
+      The variable CLAUDE_CREDENTIALS should eq false
+      The variable CLAUDE_CREDENTIALS_RESTORED_FILE should eq ''
+      The variable CLAUDE_CREDENTIALS_ARTIFACT_MISSING should eq true
+    End
+
+    It 'refuses a restored true whose artifact is present but empty'
+      CLAUDE_CREDENTIALS=true
+      : > "${DIM_ARTIFACT}"
+      When call resolve_claude_credentials_dimension enter
+      The variable CLAUDE_CREDENTIALS should eq false
+      The variable CLAUDE_CREDENTIALS_ARTIFACT_MISSING should eq true
+    End
+
+    It 'is false when nothing was restored and nothing was supplied (the overwhelmingly common case)'
+      stage_artifact
+      When call resolve_claude_credentials_dimension enter
+      The variable CLAUDE_CREDENTIALS should eq false
+      The variable CLAUDE_CREDENTIALS_ARTIFACT_MISSING should eq false
+    End
+
+    It 'says nothing on any path -- it runs on every invocation'
+      CLAUDE_CREDENTIALS=true
+      When call resolve_claude_credentials_dimension delete
+      The output should eq ''
+      The stderr should eq ''
+    End
+  End
+
+  Describe 'adopt_restored_claude_credentials()'
+    qecho() { :; }
+
+    setup() {
+      ADOPT_ORIG_NAME="${SANDBOX_NAME:-}"
+      SANDBOX_NAME='adopttest'
+      CLAUDE_CREDENTIALS_RESTORED_FILE=''
+      CLAUDE_CREDENTIALS_ARTIFACT_MISSING=false
+      unset AI_SANDBOX_CLAUDE_CREDENTIALS_FILE
+    }
+    cleanup() {
+      SANDBOX_NAME="${ADOPT_ORIG_NAME}"
+      unset AI_SANDBOX_CLAUDE_CREDENTIALS_FILE
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'points AI_SANDBOX_CLAUDE_CREDENTIALS_FILE at the surviving artifact'
+      CLAUDE_CREDENTIALS_RESTORED_FILE='/tmp/xdg/ai-sandbox/adopttest/claude-credentials.json'
+      When call adopt_restored_claude_credentials
+      The variable AI_SANDBOX_CLAUDE_CREDENTIALS_FILE should eq '/tmp/xdg/ai-sandbox/adopttest/claude-credentials.json'
+      The status should be success
+      The stderr should eq ''
+    End
+
+    It 'leaves a credential staged by this run alone -- a supplied token always wins over a restored one'
+      export AI_SANDBOX_CLAUDE_CREDENTIALS_FILE='/tmp/fresh/claude-credentials.json'
+      CLAUDE_CREDENTIALS_RESTORED_FILE='/tmp/stale/claude-credentials.json'
+      When call adopt_restored_claude_credentials
+      The variable AI_SANDBOX_CLAUDE_CREDENTIALS_FILE should eq '/tmp/fresh/claude-credentials.json'
+      The stderr should eq ''
+    End
+
+    It 'says once, on stderr, that the container will start unauthenticated when the restored artifact is gone'
+      # On stderr rather than through qecho: QUIET=1 is the unconditional
+      # default, and this is the one thing the user cannot otherwise discover
+      # until `claude` says "Not logged in" inside the container.
+      CLAUDE_CREDENTIALS_ARTIFACT_MISSING=true
+      adopt_then_report() {
+        adopt_restored_claude_credentials || return 1
+        printf 'file=%s\n' "${AI_SANDBOX_CLAUDE_CREDENTIALS_FILE:-none}"
+      }
+      When call adopt_then_report
+      The status should be success
+      The output should eq 'file=none'
+      The stderr should include 'UNAUTHENTICATED'
+      The stderr should include 'adopttest'
+    End
+
+    It 'does nothing at all when no credential dimension is in play'
+      adopt_then_report() {
+        adopt_restored_claude_credentials || return 1
+        printf 'file=%s\n' "${AI_SANDBOX_CLAUDE_CREDENTIALS_FILE:-none}"
+      }
+      When call adopt_then_report
+      The status should be success
+      The output should eq 'file=none'
+      The stderr should eq ''
+    End
+  End
+
+  Describe 'other_credentialed_instances_running()'
+    setup() {
+      OCI_ORIG_NAME="${SANDBOX_NAME:-}"
+      SANDBOX_NAME='self'
+    }
+    cleanup() {
+      SANDBOX_NAME="${OCI_ORIG_NAME}"
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'is false when no managed container is running with a credential'
+      docker() { if [ "$1" = "ps" ]; then printf ''; return 0; fi; }
+      When call other_credentialed_instances_running
+      The status should be failure
+    End
+
+    It 'is false when the only such container is this instance itself'
+      # delete/clean run this AFTER `compose down`, but a container that is
+      # slow to go away (or a `down` that failed) must not make an instance
+      # block its own teardown.
+      docker() { if [ "$1" = "ps" ]; then echo 'ai-sandbox-self'; return 0; fi; }
+      When call other_credentialed_instances_running
+      The status should be failure
+    End
+
+    It 'is true when another instance is running with a credential'
+      docker() {
+        if [ "$1" = "ps" ]; then printf '%s\n' 'ai-sandbox-self' 'ai-sandbox-other'; return 0; fi
+      }
+      When call other_credentialed_instances_running
+      The status should be success
+    End
+
+    It 'asks docker only about managed containers that carry a credential'
+      # A running instance with no credential binds nothing over the shared
+      # mount point and so has no stake in it; narrowing the filter is what
+      # keeps a busy multi-instance host from never cleaning up.
+      # The query is recorded to a file, not to stderr: the call site
+      # redirects the docker invocation's own stderr to /dev/null.
+      OCI_QUERY_LOG="$(mktemp)"
+      docker() {
+        if [ "$1" = "ps" ]; then printf '%s\n' "$*" > "${OCI_QUERY_LOG}"; printf ''; return 0; fi
+      }
+      seen_query() {
+        other_credentialed_instances_running || true
+        cat "${OCI_QUERY_LOG}"
+        rm -f "${OCI_QUERY_LOG}"
+      }
+      When call seen_query
+      The status should be success
+      The output should include 'label=ai.sandbox.managed=true'
+      The output should include 'label=ai.sandbox.claude-credentials=true'
+    End
+
+    It 'fails closed when the docker query itself fails -- an unlinked live bind is worse than a leftover empty file'
+      docker() { if [ "$1" = "ps" ]; then return 1; fi; }
+      When call other_credentialed_instances_running
+      The status should be success
+    End
+  End
+
+  Describe 'remove_claude_credentials_state() / remove_claude_credentials_mount_point()'
+    qecho() { :; }
+
+    setup() {
+      TD_WORK_DIR="$(mktemp -d)"
+      TD_ORIG_HOME="${HOME}"
+      TD_ORIG_XDG="${XDG_CACHE_HOME:-}"
+      TD_ORIG_NAME="${SANDBOX_NAME:-}"
+      export HOME="${TD_WORK_DIR}/home"
+      mkdir -p "${HOME}/.claude"
+      export XDG_CACHE_HOME="${TD_WORK_DIR}/cache"
+      export SANDBOX_NAME='tdtest'
+      TD_INSTANCE_DIR="${XDG_CACHE_HOME}/ai-sandbox/${SANDBOX_NAME}"
+      mkdir -p "${TD_INSTANCE_DIR}"
+      TD_ARTIFACT="${TD_INSTANCE_DIR}/claude-credentials.json"
+      TD_MARKER="${TD_INSTANCE_DIR}/claude-credentials-mountpoint.created"
+      TD_MOUNT_POINT="${HOME}/.claude/.credentials.json"
+      ( umask 077; printf '%s' '{"claudeAiOauth":{}}' > "${TD_ARTIFACT}" )
+      # The other per-instance file in this directory. Removing the whole
+      # directory is explicitly out of scope, so it must survive teardown.
+      printf '%s\n' 'services: {}' > "${TD_INSTANCE_DIR}/docker-compose.generated.yaml"
+    }
+    cleanup() {
+      rm -rf "${TD_WORK_DIR}"
+      export HOME="${TD_ORIG_HOME}"
+      XDG_CACHE_HOME="${TD_ORIG_XDG}"
+      SANDBOX_NAME="${TD_ORIG_NAME}"
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    # No other instance is running unless an example says otherwise.
+    docker() { if [ "$1" = "ps" ]; then printf ''; return 0; fi; }
+
+    stage_mount_point() {
+      ( umask 077; : > "${TD_MOUNT_POINT}" )
+      ( umask 077; printf 'mountpoint=%s\nclaude_dir_created=%s\n' "${TD_MOUNT_POINT}" "${1:-false}" > "${TD_MARKER}" )
+    }
+
+    exists() { if [ -e "$1" ]; then echo yes; else echo no; fi; }
+
+    It 'removes the per-instance artifact and marker, and the empty mount point this instance created'
+      stage_mount_point
+      teardown_state() {
+        remove_claude_credentials_state || return 1
+        printf 'artifact=%s marker=%s mountpoint=%s generated=%s\n' \
+          "$(exists "${TD_ARTIFACT}")" "$(exists "${TD_MARKER}")" \
+          "$(exists "${TD_MOUNT_POINT}")" "$(exists "${TD_INSTANCE_DIR}/docker-compose.generated.yaml")"
+      }
+      When call teardown_state
+      The output should eq 'artifact=no marker=no mountpoint=no generated=yes'
+      The status should be success
+    End
+
+    It 'never removes a mount point that has content -- the marker says ai-sandbox created it, not that its content is disposable'
+      # The case this gate exists for: between creation and teardown the user
+      # ran `claude` on the host, which writes a real credential to that exact
+      # (machine-default) path.
+      stage_mount_point
+      printf '%s' '{"claudeAiOauth":{"accessToken":"REAL-HOST-LOGIN-SINCE"}}' > "${TD_MOUNT_POINT}"
+      teardown_state() {
+        remove_claude_credentials_state || return 1
+        printf 'mountpoint=%s content=%s artifact=%s\n' \
+          "$(exists "${TD_MOUNT_POINT}")" "$(cat "${TD_MOUNT_POINT}")" "$(exists "${TD_ARTIFACT}")"
+      }
+      When call teardown_state
+      The output should eq 'mountpoint=yes content={"claudeAiOauth":{"accessToken":"REAL-HOST-LOGIN-SINCE"}} artifact=no'
+    End
+
+    It 'never removes a mount point that gained content DURING the teardown -- gate (c) is re-tested at the unlink'
+      # Gate (c) first runs above gate (d), which is a `docker ps` round trip
+      # -- wide enough to lose a real credential in. Writing from the `docker`
+      # stub is exactly that race: a host-side `claude login` landing after
+      # the emptiness check but before the removal.
+      stage_mount_point
+      docker() {
+        if [ "$1" = "ps" ]; then
+          printf '%s' '{"claudeAiOauth":{"accessToken":"REAL-HOST-LOGIN-MID-TEARDOWN"}}' \
+            > "${TD_MOUNT_POINT}"
+          printf ''
+          return 0
+        fi
+      }
+      teardown_state() {
+        remove_claude_credentials_state || return 1
+        printf 'mountpoint=%s content=%s artifact=%s marker=%s\n' \
+          "$(exists "${TD_MOUNT_POINT}")" "$(cat "${TD_MOUNT_POINT}")" \
+          "$(exists "${TD_ARTIFACT}")" "$(exists "${TD_MARKER}")"
+      }
+      When call teardown_state
+      The output should eq 'mountpoint=yes content={"claudeAiOauth":{"accessToken":"REAL-HOST-LOGIN-MID-TEARDOWN"}} artifact=no marker=no'
+      The stderr should include 'between this teardown'
+    End
+
+    It 'never unlinks a symlink that replaced the mount point DURING the teardown -- gate (b) is re-tested too'
+      stage_mount_point
+      TD_RACE_TARGET="${TD_WORK_DIR}/race-target"
+      printf '%s' 'REAL' > "${TD_RACE_TARGET}"
+      docker() {
+        if [ "$1" = "ps" ]; then
+          rm -f "${TD_MOUNT_POINT}"
+          ln -s "${TD_RACE_TARGET}" "${TD_MOUNT_POINT}"
+          printf ''
+          return 0
+        fi
+      }
+      teardown_state() {
+        remove_claude_credentials_state || return 1
+        printf 'link=%s target=%s\n' \
+          "$([ -L "${TD_MOUNT_POINT}" ] && echo yes || echo no)" "$(exists "${TD_RACE_TARGET}")"
+      }
+      When call teardown_state
+      The output should eq 'link=yes target=yes'
+      The stderr should include 'between this teardown'
+    End
+
+    It 'never removes a mount point no marker claims -- a file ai-sandbox found already there is user state'
+      ( umask 077; : > "${TD_MOUNT_POINT}" )
+      teardown_state() {
+        remove_claude_credentials_state || return 1
+        printf 'mountpoint=%s marker=%s artifact=%s\n' \
+          "$(exists "${TD_MOUNT_POINT}")" "$(exists "${TD_MARKER}")" "$(exists "${TD_ARTIFACT}")"
+      }
+      When call teardown_state
+      The output should eq 'mountpoint=yes marker=no artifact=no'
+    End
+
+    It 'leaves the mount point alone while another instance is running with a credential (the cross-instance gate)'
+      stage_mount_point
+      docker() {
+        if [ "$1" = "ps" ]; then printf '%s\n' 'ai-sandbox-other'; return 0; fi
+      }
+      teardown_state() {
+        remove_claude_credentials_state || return 1
+        printf 'mountpoint=%s artifact=%s marker=%s\n' \
+          "$(exists "${TD_MOUNT_POINT}")" "$(exists "${TD_ARTIFACT}")" "$(exists "${TD_MARKER}")"
+      }
+      When call teardown_state
+      # The instance's own state still goes; only the shared host path stays,
+      # as a zero-length 0600 file the next instance reuses.
+      The output should eq 'mountpoint=yes artifact=no marker=no'
+      # Said out loud: this is the one outcome that leaves ai-sandbox-created
+      # host state behind permanently.
+      The stderr should include 'left the empty Claude credential mount point'
+    End
+
+    It 'reads the mount-point path from the marker rather than re-deriving it from the current HOME'
+      # A teardown running under a different HOME than the run that created
+      # the file would otherwise target the wrong path -- and, worse, could
+      # remove a path this instance never created.
+      TD_OTHER_HOME="${TD_WORK_DIR}/other-home"
+      mkdir -p "${TD_OTHER_HOME}/.claude"
+      ( umask 077; : > "${TD_OTHER_HOME}/.claude/.credentials.json" )
+      ( umask 077; printf 'mountpoint=%s\nclaude_dir_created=false\n' \
+          "${TD_OTHER_HOME}/.claude/.credentials.json" > "${TD_MARKER}" )
+      # A decoy at the path a HOME-derived teardown would have picked.
+      ( umask 077; : > "${TD_MOUNT_POINT}" )
+      teardown_state() {
+        remove_claude_credentials_state || return 1
+        printf 'marked=%s decoy=%s\n' \
+          "$(exists "${TD_OTHER_HOME}/.claude/.credentials.json")" "$(exists "${TD_MOUNT_POINT}")"
+      }
+      When call teardown_state
+      The output should eq 'marked=no decoy=yes'
+    End
+
+    It 'ignores a marker whose mountpoint is not an absolute path -- a corrupt marker authorizes nothing'
+      ( umask 077; : > "${TD_MOUNT_POINT}" )
+      ( umask 077; printf 'mountpoint=%s\nclaude_dir_created=false\n' 'relative/path' > "${TD_MARKER}" )
+      teardown_state() {
+        remove_claude_credentials_state || return 1
+        printf 'mountpoint=%s marker=%s\n' "$(exists "${TD_MOUNT_POINT}")" "$(exists "${TD_MARKER}")"
+      }
+      When call teardown_state
+      The output should eq 'mountpoint=yes marker=no'
+      The status should be success
+    End
+
+    It 'tolerates a marker with no trailing newline and ignores unknown keys'
+      ( umask 077; : > "${TD_MOUNT_POINT}" )
+      ( umask 077; printf 'future_field=whatever\nmountpoint=%s\nclaude_dir_created=false' "${TD_MOUNT_POINT}" > "${TD_MARKER}" )
+      teardown_state() {
+        remove_claude_credentials_state || return 1
+        exists "${TD_MOUNT_POINT}"
+      }
+      When call teardown_state
+      The output should eq 'no'
+    End
+
+    It 'never follows a symlink standing where the mount point was'
+      stage_mount_point
+      rm -f "${TD_MOUNT_POINT}"
+      TD_LINK_TARGET="${TD_WORK_DIR}/real-secret"
+      printf '%s' 'REAL' > "${TD_LINK_TARGET}"
+      ln -s "${TD_LINK_TARGET}" "${TD_MOUNT_POINT}"
+      teardown_state() {
+        remove_claude_credentials_state || return 1
+        printf 'link=%s target=%s\n' \
+          "$([ -L "${TD_MOUNT_POINT}" ] && echo yes || echo no)" "$(exists "${TD_LINK_TARGET}")"
+      }
+      When call teardown_state
+      The output should eq 'link=yes target=yes'
+    End
+
+    It 'removes the ~/.claude directory it created, but only when nothing else is in it'
+      rm -rf "${HOME}/.claude"
+      mkdir -p "${HOME}/.claude"
+      stage_mount_point true
+      teardown_state() {
+        remove_claude_credentials_state || return 1
+        exists "${HOME}/.claude"
+      }
+      When call teardown_state
+      The output should eq 'no'
+    End
+
+    It 'keeps a ~/.claude that holds anything else, even when the marker says ai-sandbox created it'
+      stage_mount_point true
+      printf '%s' '{}' > "${HOME}/.claude/.claude.json"
+      teardown_state() {
+        remove_claude_credentials_state || return 1
+        printf 'dir=%s other=%s mountpoint=%s\n' \
+          "$(exists "${HOME}/.claude")" "$(exists "${HOME}/.claude/.claude.json")" \
+          "$(exists "${TD_MOUNT_POINT}")"
+      }
+      When call teardown_state
+      The output should eq 'dir=yes other=yes mountpoint=no'
+    End
+
+    It 'keeps ~/.claude when the marker says ai-sandbox did not create it'
+      stage_mount_point false
+      teardown_state() {
+        remove_claude_credentials_state || return 1
+        printf 'dir=%s mountpoint=%s\n' "$(exists "${HOME}/.claude")" "$(exists "${TD_MOUNT_POINT}")"
+      }
+      When call teardown_state
+      The output should eq 'dir=yes mountpoint=no'
+    End
+
+    It 'is a no-op with no error when this instance has no credential state at all'
+      rm -f "${TD_ARTIFACT}"
+      When call remove_claude_credentials_state
+      The status should be success
+      The stderr should eq ''
+    End
+  End
+
+  Describe 'command dispatch: mirror-mode credential compose wiring'
+    # End-to-end coverage of src/index.sh's regated CLEAN_SLATE either/or.
+    # The gate is inline top-level script logic, not a function, so -- same
+    # rationale as the other end-to-end Describe blocks in this file -- this
+    # runs the real built bin/ai-sandbox.sh via `When run script`.
+    #
+    # Same shape as the clean-slate fix-ssh block above (docker/security
+    # mocks, staged HOME, SSH listener), with clean_slate=false in the
+    # persisted config so the run takes the mirror-mode path. fix-ssh is the
+    # cheapest of the five intake commands to drive end to end.
+    #
+    # Assertions are on stderr, the recorded docker argv, and host filesystem
+    # state only -- never on stdout, whose per-instance informational lines
+    # all go through qecho() and are silenced by src/utils.sh's unconditional
+    # QUIET=1 default.
+    setup() {
+      MIRRORCRED_WORK_DIR="$(mktemp -d)"
+      export XDG_CACHE_HOME="${MIRRORCRED_WORK_DIR}/cache"
+      MIRRORCRED_MOCK_BIN="${MIRRORCRED_WORK_DIR}/mockbin"
+      mkdir -p "${MIRRORCRED_MOCK_BIN}"
+      MIRRORCRED_DOCKER_LOG="${MIRRORCRED_WORK_DIR}/docker_calls.log"
+      : > "${MIRRORCRED_DOCKER_LOG}"
+      export DISPATCH_DOCKER_LOG="${MIRRORCRED_DOCKER_LOG}"
+      config_json='{"version":1,"profiles":[],"mode":"","no_isolate_config":false,"clean_slate":false,"marketplaces":[],"plugins":[],"enable_all_plugins":false}'
+      export DISPATCH_CONFIG_B64="$(printf '%s' "${config_json}" | base64 | tr -d '\n')"
+      cat > "${MIRRORCRED_MOCK_BIN}/docker" <<'MOCK_DOCKER'
+#!/bin/bash
+printf '%s\n' "$*" >> "${DISPATCH_DOCKER_LOG}"
+case "$1" in
+  info) exit 0 ;;
+  ps) echo "ai-sandbox-mirrorcredtest"; exit 0 ;;
+  inspect)
+    if [[ "$*" == *"ai.sandbox.config"* ]]; then
+      echo "${DISPATCH_CONFIG_B64}"
+    fi
+    exit 0
+    ;;
+  *) exit 0 ;;
+esac
+MOCK_DOCKER
+      chmod +x "${MIRRORCRED_MOCK_BIN}/docker"
+      # Shadow `security` so the test never reads the real host Keychain.
+      cat > "${MIRRORCRED_MOCK_BIN}/security" <<'MOCK_SECURITY'
+#!/bin/bash
+exit 1
+MOCK_SECURITY
+      chmod +x "${MIRRORCRED_MOCK_BIN}/security"
+      export PATH="${MIRRORCRED_MOCK_BIN}:${PATH}"
+      export AI_SANDBOX_SKIP_PLUGIN_CHECK=1
+
+      # A staged HOME with NO ~/.claude at all -- the Keychain-only host that
+      # the stray-0644-file hazard is about.
+      MIRRORCRED_FAKE_HOME="${MIRRORCRED_WORK_DIR}/home"
+      mkdir -p "${MIRRORCRED_FAKE_HOME}"
+      export HOME="${MIRRORCRED_FAKE_HOME}"
+
+      MIRRORCRED_TOKEN_FILE="${MIRRORCRED_WORK_DIR}/token"
+      ( umask 077; printf '%s\n' 'sk-ant-oat01-FAKEMIRRORWIRING-000000000000' > "${MIRRORCRED_TOKEN_FILE}" )
+      unset AI_SANDBOX_CLAUDE_TOKEN_FILE
+      unset AI_SANDBOX_CLAUDE_CREDENTIALS_FILE
+      unset ANTHROPIC_API_KEY
+
+      MIRRORCRED_SSH_SOCK="${MIRRORCRED_WORK_DIR}/agent.sock"
+      python3 -c "
+import socket, time
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.bind('${MIRRORCRED_SSH_SOCK}')
+s.listen(1)
+time.sleep(30)
+" &
+      MIRRORCRED_SSH_LISTENER_PID=$!
+      sleep 0.3
+      export SSH_AUTH_SOCK="${MIRRORCRED_SSH_SOCK}"
+    }
+    cleanup() {
+      kill "${MIRRORCRED_SSH_LISTENER_PID}" 2>/dev/null || true
+      rm -rf "${MIRRORCRED_WORK_DIR}"
+      unset AI_SANDBOX_CLAUDE_TOKEN_FILE
+      unset AI_SANDBOX_CLAUDE_CREDENTIALS_FILE
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'stacks claude-credentials.yaml on top of mirror-claude.yaml when a credential is supplied'
+      export AI_SANDBOX_CLAUDE_TOKEN_FILE="${MIRRORCRED_TOKEN_FILE}"
+      When run script "$PWD/bin/ai-sandbox.sh" mirrorcredtest fix-ssh
+      The status should be success
+      # The either/or is no longer an either/or: BOTH are present.
+      The contents of file "${MIRRORCRED_DOCKER_LOG}" should include 'docker-compose.mirror-claude.yaml'
+      The contents of file "${MIRRORCRED_DOCKER_LOG}" should include 'docker-compose.claude-credentials.yaml'
+      # Clean-slate's own overlay is never applied on this path.
+      The contents of file "${MIRRORCRED_DOCKER_LOG}" should not include 'docker-compose.claude-auth.yaml'
+      # ...and the credential fragment is listed after the directory bind.
+      The contents of file "${MIRRORCRED_DOCKER_LOG}" should match pattern '*mirror-claude.yaml*claude-credentials.yaml*'
+      # The artifact and the pre-created mount point both exist.
+      The path "${XDG_CACHE_HOME}/ai-sandbox/mirrorcredtest/claude-credentials.json" should be file
+      The path "${MIRRORCRED_FAKE_HOME}/.claude/.credentials.json" should be file
+      The path "${XDG_CACHE_HOME}/ai-sandbox/mirrorcredtest/claude-credentials-mountpoint.created" should be file
+    End
+
+    It 'never puts the token into the compose invocation (requirement 6: no argv/env/label exposure)'
+      export AI_SANDBOX_CLAUDE_TOKEN_FILE="${MIRRORCRED_TOKEN_FILE}"
+      When run script "$PWD/bin/ai-sandbox.sh" mirrorcredtest fix-ssh
+      The status should be success
+      The contents of file "${MIRRORCRED_DOCKER_LOG}" should not include 'sk-ant-'
+      The stderr should not include 'sk-ant-'
+    End
+
+    It 'warns when the host ANTHROPIC_API_KEY would outrank the staged credential'
+      export AI_SANDBOX_CLAUDE_TOKEN_FILE="${MIRRORCRED_TOKEN_FILE}"
+      export ANTHROPIC_API_KEY='fake-key-not-a-real-credential'
+      When run script "$PWD/bin/ai-sandbox.sh" mirrorcredtest fix-ssh
+      The status should be success
+      The stderr should include 'OUTRANKS'
+    End
+
+    It 'leaves the compose list and the host ~/.claude exactly as before when no credential is supplied'
+      When run script "$PWD/bin/ai-sandbox.sh" mirrorcredtest fix-ssh
+      The status should be success
+      The contents of file "${MIRRORCRED_DOCKER_LOG}" should include 'docker-compose.mirror-claude.yaml'
+      The contents of file "${MIRRORCRED_DOCKER_LOG}" should not include 'docker-compose.claude-credentials.yaml'
+      The contents of file "${MIRRORCRED_DOCKER_LOG}" should not include 'docker-compose.claude-auth.yaml'
+      # No credential means no new host state anywhere: no artifact, no
+      # marker, and -- the stray-file check in miniature -- ~/.claude is not
+      # even created.
+      The path "${XDG_CACHE_HOME}/ai-sandbox/mirrorcredtest/claude-credentials.json" should not be exist
+      The path "${XDG_CACHE_HOME}/ai-sandbox/mirrorcredtest/claude-credentials-mountpoint.created" should not be exist
+      The path "${MIRRORCRED_FAKE_HOME}/.claude" should not be exist
+    End
+
+    It 'never removes or rewrites a pre-existing host credential file'
+      mkdir -p "${MIRRORCRED_FAKE_HOME}/.claude"
+      printf '%s' '{"claudeAiOauth":{"accessToken":"PRE-EXISTING-HOST-VALUE"}}' \
+        > "${MIRRORCRED_FAKE_HOME}/.claude/.credentials.json"
+      export AI_SANDBOX_CLAUDE_TOKEN_FILE="${MIRRORCRED_TOKEN_FILE}"
+      When run script "$PWD/bin/ai-sandbox.sh" mirrorcredtest fix-ssh
+      The status should be success
+      The contents of file "${MIRRORCRED_FAKE_HOME}/.claude/.credentials.json" should eq '{"claudeAiOauth":{"accessToken":"PRE-EXISTING-HOST-VALUE"}}'
+      # ai-sandbox did not create it, so it claims no authority to remove it.
+      The path "${XDG_CACHE_HOME}/ai-sandbox/mirrorcredtest/claude-credentials-mountpoint.created" should not be exist
+      # The bind still applies -- the container gets this instance's artifact.
+      The contents of file "${MIRRORCRED_DOCKER_LOG}" should include 'docker-compose.claude-credentials.yaml'
+    End
+  End
+
+  Describe 'command dispatch: credential lifecycle and teardown (phase-08/003)'
+    # End-to-end coverage of the three lifecycle pieces that are inline
+    # top-level script logic rather than functions: the eleventh config-input
+    # dimension's round trip, the compose gate that refuses to bind a vanished
+    # artifact, and the delete/clean/stop teardown arms.
+    #
+    # Same shape as the compose-wiring block above (docker/security mocks,
+    # staged HOME, SSH listener), plus an env log the mocked `docker` writes
+    # on every invocation: the config record and the presence label are
+    # exported into compose's environment rather than passed on argv, so the
+    # docker argv log cannot see them.
+    setup() {
+      LIFECYCLE_WORK_DIR="$(mktemp -d)"
+      export XDG_CACHE_HOME="${LIFECYCLE_WORK_DIR}/cache"
+      LIFECYCLE_MOCK_BIN="${LIFECYCLE_WORK_DIR}/mockbin"
+      mkdir -p "${LIFECYCLE_MOCK_BIN}"
+      LIFECYCLE_DOCKER_LOG="${LIFECYCLE_WORK_DIR}/docker_calls.log"
+      : > "${LIFECYCLE_DOCKER_LOG}"
+      export DISPATCH_DOCKER_LOG="${LIFECYCLE_DOCKER_LOG}"
+      LIFECYCLE_ENV_LOG="${LIFECYCLE_WORK_DIR}/docker_env.log"
+      : > "${LIFECYCLE_ENV_LOG}"
+      export LIFECYCLE_ENV_LOG
+      # No other instance is running unless an example says otherwise.
+      export LIFECYCLE_OTHER_INSTANCES=''
+      # A container created WITH a mirror-mode credential: the eleventh field
+      # is what a flagless invocation rehydrates.
+      config_json='{"version":1,"profiles":[],"mode":"","no_isolate_config":false,"clean_slate":false,"marketplaces":[],"plugins":[],"enable_all_plugins":false,"claude_credentials":true}'
+      export DISPATCH_CONFIG_B64="$(printf '%s' "${config_json}" | base64 | tr -d '\n')"
+      cat > "${LIFECYCLE_MOCK_BIN}/docker" <<'MOCK_DOCKER'
+#!/bin/bash
+printf '%s\n' "$*" >> "${DISPATCH_DOCKER_LOG}"
+{
+  printf 'AI_SANDBOX_CLAUDE_CREDENTIALS=%s\n' "${AI_SANDBOX_CLAUDE_CREDENTIALS:-unset}"
+  # Decoded here rather than in the assertion: the config record reaches
+  # compose base64-encoded in the environment, and what matters about it is
+  # that it carries a boolean and no token.
+  printf 'CONFIG_JSON=%s\n' "$(printf '%s' "${AI_SANDBOX_CONFIG_B64:-}" | base64 -d 2>/dev/null)"
+} >> "${LIFECYCLE_ENV_LOG}"
+case "$1" in
+  info) exit 0 ;;
+  ps)
+    if [[ "$*" == *"ai.sandbox.claude-credentials=true"* ]]; then
+      # The teardown cross-instance gate's own query.
+      printf '%s' "${LIFECYCLE_OTHER_INSTANCES}"
+    else
+      echo "ai-sandbox-lifecycletest"
+    fi
+    exit 0
+    ;;
+  inspect)
+    if [[ "$*" == *"ai.sandbox.config"* ]]; then
+      echo "${DISPATCH_CONFIG_B64}"
+    elif [[ "$*" == *"State.Status"* ]]; then
+      # Reported as exited so delete/stop/clean skip confirm_stop_running().
+      echo "exited"
+    fi
+    exit 0
+    ;;
+  *) exit 0 ;;
+esac
+MOCK_DOCKER
+      chmod +x "${LIFECYCLE_MOCK_BIN}/docker"
+      cat > "${LIFECYCLE_MOCK_BIN}/security" <<'MOCK_SECURITY'
+#!/bin/bash
+exit 1
+MOCK_SECURITY
+      chmod +x "${LIFECYCLE_MOCK_BIN}/security"
+      export PATH="${LIFECYCLE_MOCK_BIN}:${PATH}"
+      export AI_SANDBOX_SKIP_PLUGIN_CHECK=1
+
+      LIFECYCLE_FAKE_HOME="${LIFECYCLE_WORK_DIR}/home"
+      mkdir -p "${LIFECYCLE_FAKE_HOME}/.claude"
+      export HOME="${LIFECYCLE_FAKE_HOME}"
+
+      LIFECYCLE_INSTANCE_DIR="${XDG_CACHE_HOME}/ai-sandbox/lifecycletest"
+      LIFECYCLE_ARTIFACT="${LIFECYCLE_INSTANCE_DIR}/claude-credentials.json"
+      LIFECYCLE_MARKER="${LIFECYCLE_INSTANCE_DIR}/claude-credentials-mountpoint.created"
+      LIFECYCLE_MOUNT_POINT="${LIFECYCLE_FAKE_HOME}/.claude/.credentials.json"
+
+      # A syntactically-valid but entirely fabricated token string: it
+      # authenticates nothing and exists only to get past
+      # validate_claude_token_file()'s shape check. Same convention as the
+      # compose-wiring block above.
+      LIFECYCLE_TOKEN_FILE="${LIFECYCLE_WORK_DIR}/token"
+      ( umask 077; printf '%s\n' 'sk-ant-oat01-NOT-A-REAL-TOKEN-000000000' > "${LIFECYCLE_TOKEN_FILE}" )
+      unset AI_SANDBOX_CLAUDE_TOKEN_FILE
+      unset AI_SANDBOX_CLAUDE_CREDENTIALS_FILE
+      unset ANTHROPIC_API_KEY
+
+      LIFECYCLE_SSH_SOCK="${LIFECYCLE_WORK_DIR}/agent.sock"
+      python3 -c "
+import socket, time
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.bind('${LIFECYCLE_SSH_SOCK}')
+s.listen(1)
+time.sleep(30)
+" &
+      LIFECYCLE_SSH_LISTENER_PID=$!
+      sleep 0.3
+      export SSH_AUTH_SOCK="${LIFECYCLE_SSH_SOCK}"
+    }
+    cleanup() {
+      kill "${LIFECYCLE_SSH_LISTENER_PID}" 2>/dev/null || true
+      rm -rf "${LIFECYCLE_WORK_DIR}"
+      unset AI_SANDBOX_CLAUDE_TOKEN_FILE
+      unset AI_SANDBOX_CLAUDE_CREDENTIALS_FILE
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    # The state a previous credentialed run of this instance would have left.
+    stage_prior_run_state() {
+      mkdir -p "${LIFECYCLE_INSTANCE_DIR}"
+      ( umask 077; printf '%s' '{"claudeAiOauth":{"accessToken":"FAKE-PRIOR-RUN-VALUE"}}' > "${LIFECYCLE_ARTIFACT}" )
+      ( umask 077; : > "${LIFECYCLE_MOUNT_POINT}" )
+      ( umask 077; printf 'mountpoint=%s\nclaude_dir_created=false\n' "${LIFECYCLE_MOUNT_POINT}" > "${LIFECYCLE_MARKER}" )
+    }
+
+    It 'records the credential dimension as a boolean in the config record, with no token anywhere near it'
+      export AI_SANDBOX_CLAUDE_TOKEN_FILE="${LIFECYCLE_TOKEN_FILE}"
+      When run script "$PWD/bin/ai-sandbox.sh" lifecycletest fix-ssh
+      The status should be success
+      The contents of file "${LIFECYCLE_ENV_LOG}" should include '"claude_credentials": true'
+      The contents of file "${LIFECYCLE_ENV_LOG}" should include 'AI_SANDBOX_CLAUDE_CREDENTIALS=true'
+      # The record is base64 but not secret -- `detail` renders it decoded
+      # straight back to the user -- so it must never carry the token.
+      The contents of file "${LIFECYCLE_ENV_LOG}" should not include 'sk-ant-'
+      The contents of file "${LIFECYCLE_DOCKER_LOG}" should not include 'sk-ant-'
+    End
+
+    It 'reproduces the instance composition on a flagless invocation, from the restored dimension and the surviving artifact'
+      # The whole point of persisting the dimension: no token in the
+      # environment at all, and the credential fragment still applies -- so
+      # running_config_matches() sees the same presence value the container
+      # was created with and nothing prompts a recreate.
+      stage_prior_run_state
+      When run script "$PWD/bin/ai-sandbox.sh" lifecycletest fix-ssh
+      The status should be success
+      The contents of file "${LIFECYCLE_DOCKER_LOG}" should include 'docker-compose.claude-credentials.yaml'
+      The contents of file "${LIFECYCLE_ENV_LOG}" should include 'AI_SANDBOX_CLAUDE_CREDENTIALS=true'
+      The contents of file "${LIFECYCLE_ENV_LOG}" should include '"claude_credentials": true'
+      The stderr should not include 'UNAUTHENTICATED'
+    End
+
+    It 'refuses to bind a vanished artifact and says the container will start unauthenticated'
+      # Docker would create a DIRECTORY at a missing bind source. The restored
+      # dimension is not enough on its own; the artifact has to be there.
+      When run script "$PWD/bin/ai-sandbox.sh" lifecycletest fix-ssh
+      The status should be success
+      The contents of file "${LIFECYCLE_DOCKER_LOG}" should include 'docker-compose.mirror-claude.yaml'
+      The contents of file "${LIFECYCLE_DOCKER_LOG}" should not include 'docker-compose.claude-credentials.yaml'
+      The contents of file "${LIFECYCLE_ENV_LOG}" should include 'AI_SANDBOX_CLAUDE_CREDENTIALS=false'
+      The contents of file "${LIFECYCLE_ENV_LOG}" should include '"claude_credentials": false'
+      The stderr should include 'UNAUTHENTICATED'
+    End
+
+    It 'delete removes the artifact, the marker, and the empty mount point it created'
+      stage_prior_run_state
+      When run script "$PWD/bin/ai-sandbox.sh" lifecycletest delete
+      The status should be success
+      The contents of file "${LIFECYCLE_DOCKER_LOG}" should include ' down'
+      The path "${LIFECYCLE_ARTIFACT}" should not be exist
+      The path "${LIFECYCLE_MARKER}" should not be exist
+      The path "${LIFECYCLE_MOUNT_POINT}" should not be exist
+      # Out of scope (task doc Assumptions): the per-instance cache directory
+      # itself, and the generated compose file in it, survive.
+      The path "${LIFECYCLE_INSTANCE_DIR}/docker-compose.generated.yaml" should be file
+    End
+
+    It 'clean removes the same credential state as delete'
+      stage_prior_run_state
+      When run script "$PWD/bin/ai-sandbox.sh" lifecycletest clean
+      The status should be success
+      The path "${LIFECYCLE_ARTIFACT}" should not be exist
+      The path "${LIFECYCLE_MARKER}" should not be exist
+      The path "${LIFECYCLE_MOUNT_POINT}" should not be exist
+    End
+
+    It 'delete leaves a mount point that has content, even though the marker names it'
+      stage_prior_run_state
+      printf '%s' '{"claudeAiOauth":{"accessToken":"REAL-HOST-LOGIN-SINCE"}}' > "${LIFECYCLE_MOUNT_POINT}"
+      When run script "$PWD/bin/ai-sandbox.sh" lifecycletest delete
+      The status should be success
+      The contents of file "${LIFECYCLE_MOUNT_POINT}" should eq '{"claudeAiOauth":{"accessToken":"REAL-HOST-LOGIN-SINCE"}}'
+      The path "${LIFECYCLE_ARTIFACT}" should not be exist
+    End
+
+    It 'delete leaves the shared mount point alone while another credentialed instance is running'
+      stage_prior_run_state
+      export LIFECYCLE_OTHER_INSTANCES='ai-sandbox-otherinstance'
+      When run script "$PWD/bin/ai-sandbox.sh" lifecycletest delete
+      The status should be success
+      # The empty 0600 file stays, and the next instance to start reuses it.
+      The path "${LIFECYCLE_MOUNT_POINT}" should be file
+      The path "${LIFECYCLE_ARTIFACT}" should not be exist
+      The path "${LIFECYCLE_MARKER}" should not be exist
+      The stderr should include 'left the empty Claude credential mount point'
+    End
+
+    It 'stop removes nothing -- the same container is started again through the same bind'
+      stage_prior_run_state
+      When run script "$PWD/bin/ai-sandbox.sh" lifecycletest stop
+      The status should be success
+      The contents of file "${LIFECYCLE_DOCKER_LOG}" should include ' stop'
+      The path "${LIFECYCLE_ARTIFACT}" should be file
+      The path "${LIFECYCLE_MARKER}" should be file
+      The path "${LIFECYCLE_MOUNT_POINT}" should be file
     End
   End
 End
