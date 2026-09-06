@@ -858,3 +858,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: '[phase-review, phase-07-profile-declared-mounts, correctness lens] `ai-sandbox detail`''s optional ''Mounts:'' section (src/status.sh''s _status_gather_mounts()/_render_status_human()/_render_status_json(), added by task 004) reads the ai.sandbox.mounts container-identity label directly, which per docs/ai-sandbox-profiles-spec.md is deliberately the pre-dedup, pre-playground-skip ''declared, composed'' set (correct for the container-identity/recreate comparison it was designed for). But task 004''s own Requirement asked to ''surface the effective mount set'', so the status display can silently disagree with what generate_volume_override() actually bound: e.g. if a lower-precedence profile mounts: entry loses a destination collision to a higher-precedence volume-maps entry, or a declared mount under ${HOME}/playground is skipped-with-warning at emission time, ai-sandbox detail still shows the declared (not actually-mounted) src/dst/mode. Fix: either reword the section to make clear it shows the declared set (e.g. ''Declared mounts:'' with a note that volume-maps/playground can override), or expose the post-precedence, post-skip winners from generate_volume_override() so do_status() can render what is actually mounted.'
+    - title: docs/architecture.md is now stale in two plac
+      id: PMFk
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:mirror-mode-credentials
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 'docs/architecture.md is now stale in two places (deliberately not edited, out of this task''s scope per task 005''s ownership, and to avoid conflicting with a concurrently-dispatched task 005): the config-record field enumeration (currently states ten fields) and the running_config_matches() label list both need claude_credentials/ai.sandbox.claude-credentials added. Note: that label list already separately omits ai.sandbox.mounts from phase-07 task 004, independent of this task.'
