@@ -260,3 +260,162 @@ architectural_impact: true
 - `src/credentials.sh` — read to confirm the boundary, not to extend.
 - `src/index.sh` lines ~431–479 — the existing credential-snapshot guard (and its `fix-ssh`
   rationale) plus the compose either/or the intake call site sits above.
+
+## Status
+
+**Outcome: succeeded.** Implemented 2026-09-05.
+
+### Requirement 1 — settled: the file route DOES serve a bare setup-token
+
+**Bundle** (host binary `/Users/zane/.local/share/claude/versions/2.1.261`; the image's Linux
+`arm64` binary self-reports the same `2.1.261`):
+
+```javascript
+function D0(e=["user:inference"]){
+  let t=a.CLAUDE_CODE_OAUTH_SCOPES?.split(/\s+/).filter(Boolean);
+  return t?.length?t:[...e]
+}
+var py="user:inference";
+function lx(e){return Array.isArray(e)&&e.includes(py)}
+```
+
+So the **`D0()` scope list is exactly `["user:inference"]`** (absent `CLAUDE_CODE_OAUTH_SCOPES`),
+and `lx()` passes for any scopes array containing that one value. `Gl()`'s last rung
+(`lx(r?.scopes) && r?.accessToken`) is therefore satisfiable by a synthesized wrapper.
+
+**Container** (image's own Linux `claude` 2.1.261, `--network none`, local HTTP sink at
+`ANTHROPIC_BASE_URL=http://127.0.0.1:8899`, with `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` /
+`CLAUDE_CODE_OAUTH_TOKEN` all unset). Four arms, all with **fake** token strings:
+
+| arm | credential shape | result |
+| --- | --- | --- |
+| 1 | wrapper, `scopes:["user:inference"]`, `refreshToken:""` | `authorization: Bearer sk-ant-oat01-FAKEFILE-…`, no refresh |
+| 2 | same, `scopes:[]` | `Not logged in · Please run /login` — the negative control |
+| 3 | `CLAUDE_SECURESTORAGE_CONFIG_DIR` relocation, decoy in the mirrored dir | bearer = the **relocated** file's token |
+| 5 | the exact bytes `ensure_mirror_mode_credentials()` emits | `authorization: Bearer sk-ant-oat01-FAKEPRODSHAPE-…`, no refresh |
+
+Arm 2 proves the scope list is the load-bearing element; arm 5 closes the loop against the real
+implementation's own output. **Transport B is therefore not needed.**
+
+The exact JSON shape that passed (arm 5, produced by `ensure_mirror_mode_credentials()`):
+
+```json
+{
+  "claudeAiOauth": {
+    "accessToken": "sk-ant-oat01-<token>",
+    "refreshToken": null,
+    "expiresAt": 1820187123000,
+    "scopes": ["user:inference"],
+    "subscriptionType": null,
+    "rateLimitTier": null
+  }
+}
+```
+
+**`refreshToken` must be `null`, not `""`** — a correction to Requirement 1's method, which
+treated them as interchangeable. **Bundle:**
+
+```javascript
+function Q0(e){if(e){let t=e.refreshToken;return t===""||!!t&&Ki.has(t)}if(Fc())return!1;return}
+function Z0(e){return e?.claudeAiOauth?.refreshToken===""}
+```
+
+`Q0()`/`Z0()` are a "this credential is logged out" predicate that `refreshToken:""` trips and
+`null` does not. `null` is also exactly what the proven `CLAUDE_CODE_OAUTH_TOKEN` route's own
+`Ife()` arm produces, so the wrapper mirrors it. `expiresAt` is a far-future sentinel purely to
+keep the proactive-refresh path quiet.
+
+### Requirement 2 — transport decided: **A2** (nested single-file bind)
+
+**A1 was evaluated and it works** — this is a verified negative choice, not an unverified one.
+`CLAUDE_SECURESTORAGE_CONFIG_DIR` relocates *only* `.credentials.json` (arm 3: the decoy in the
+mirrored `~/.claude` was ignored, while `.claude.json`, `settings.json`, `projects/`, `sessions/`,
+`telemetry/` and `backups/` all still resolved there), and every credential-adjacent artifact
+follows `A_()`: the write and its `.tmp.<hex>` staging file (`c()` → `{storageDir:A_(), …}`),
+the `.storage-write` lock (`Vxn()`: `let a=A_(); … Cs(U(a,".storage-write"), …)`), the
+`.oauth_refresh.lock` (`TZe()`: `let r=A_(); … Csr(r)` → `jm(r,".oauth_refresh.lock")`), and the
+mtime-poll push channel (`xfe()`: `Km(jm(A_(),".credentials.json"))`).
+
+**A1 was nonetheless rejected, for one decisive reason:** its credential is visible only while the
+env var survives, and this ecosystem's own primary launcher deliberately removes it.
+`flow-claude`'s token-free branch runs `CLAUDE_CONFIG_DIR=$SHADOW_CONFIG_DIR
+CLAUDE_SECURESTORAGE_CONFIG_DIR= claude …` (`flow-claude.sh:664`), and its account branch
+`unset`s any inherited one (`flow-claude.sh:1026–1029`). Because `A_()`'s empty-string arm
+returns `join(homedir(),".claude")` — the *mirrored* directory, not `CLAUDE_CONFIG_DIR` — an
+in-container `flow-claude` under A1 would look for the credential in a directory that has none,
+and die at `/login`: precisely the defect this phase exists to remove. Under A2 the credential
+sits at the machine-default path, so **every** route finds it: bare `claude`, a redirected
+`CLAUDE_CONFIG_DIR`, and `CLAUDE_SECURESTORAGE_CONFIG_DIR=""` alike. Secondary points against A1:
+it is an internal, undocumented, version-pinned variable (`flow-claude.sh:173` says so), and it
+requires a *directory* bind where A2 binds exactly one file.
+
+**Transport B (`CLAUDE_CODE_OAUTH_TOKEN`) is off the table** because Requirement 1 passed. It would
+also have disabled the credentials-file watcher (`uvt()`) and hence the live host→container push
+channel, and exposed the token through `docker inspect` / `/proc/1/environ`.
+
+Choosing A2 adopts all four hard constraints; they are restated in `src/claude-credentials.sh`'s
+header where an implementer will see them. Tasks 002–005 proceed against A2 unchanged.
+
+### Requirement 4 — the input contract (hand this to the `flow` side verbatim)
+
+```
+AI_SANDBOX_CLAUDE_TOKEN_FILE=<absolute path>
+```
+
+- **Shape:** a regular, readable file whose single non-blank line is a `claude setup-token` value.
+  Surrounding whitespace and trailing blank lines are tolerated and trimmed. Validation requires
+  `^sk-ant-[A-Za-z0-9_-]+$`, 20–4096 characters, exactly one non-blank line.
+- **The token value itself is never an `ai-sandbox` input.** It never appears in argv, and it never
+  enters a shell variable or a `set -x` trace either — `awk` validates the file directly and
+  `jq --rawfile` reads it straight into the artifact.
+- **A file path was chosen over a direct `AI_SANDBOX_CLAUDE_TOKEN` value** because `ai-sandbox`
+  shells out to many helpers (`docker`, `jq`, `node bin/profile-installer.js`,
+  `docker/scripts/assemble-dockerfile.sh`, `security`) both before and after intake, and a token in
+  `ai-sandbox`'s environment would be inherited by all of them — the exact hazard `flow-claude`
+  avoids by never `export`ing its own token. `ps eww` on the launcher shows only a path. The direct
+  env var remains worth adding later as a documented weaker-hygiene convenience input; it should
+  not be the primary contract.
+- **Nothing secret is re-exported.** On success the module exports only
+  `AI_SANDBOX_CLAUDE_CREDENTIALS_FILE` (a path), which task 002 consumes as the bind source and
+  as the "a credential was staged" signal.
+- **In-place-write constraint on ANY host-side writer of the bind source:** write with `> file` or
+  `open`+`truncate`+`write`; **never** `mktemp` + `mv`. A host-side rename-replace while the
+  container is live leaves the mount root at `…//deleted` and the container path permanently
+  `ENOENT`. This contradicts `account-config.sh`'s deliberate atomic-write contract, so it cannot
+  be left implicit on the `flow` side either.
+
+### Requirement 5 — the artifact
+
+`${XDG_CACHE_HOME:-$HOME/.cache}/ai-sandbox/${SANDBOX_NAME}/claude-credentials.json`, mode `0600`
+created via `umask` (never create-then-`chmod`), written in place. Derivable from `SANDBOX_NAME`
+alone via `claude_credentials_artifact_path()`, which tasks 002/003 should call rather than
+re-deriving the path.
+
+### Affected source files
+
+- `src/claude-credentials.sh` *(new)* — `claude_credentials_artifact_path()`,
+  `validate_claude_token_file()`, `claude_token_file_error_detail()`,
+  `ensure_mirror_mode_credentials()`, `warn_claude_token_ignored_under_clean_slate()`.
+- `src/index.sh` — one `source` line and one intake call site above the compose-assembly phase.
+- `test/unit/ai_sandbox_spec.sh` — 32 new examples.
+
+`src/credentials.sh`, `docker/`, and `src/index.sh`'s compose-assembly block are untouched.
+
+### Validation summary
+
+`make lint` clean; `make build` includes the new module; `make test.unit` 549 examples / 7 failures,
+all 7 **pre-existing** and reproduced on the untouched task-start baseline (517 examples / 7
+failures) — they assert on `qecho` output that the exported `QUIET=1` default suppresses, and are
+unrelated to this task. In-place write confirmed mechanically (`stat -f %i` unchanged across a
+second write, mode `600` both times). With no credential input, `docker compose config` output and
+the full compose `-f` list are byte-identical to the pre-change build, the per-instance cache
+directory holds only `docker-compose.generated.yaml`, and nothing is written to the host's
+`~/.claude`.
+
+### Assumptions relied on
+
+All three `## Assumptions` held: Docker Desktop was available and an `ai-sandbox` image was already
+built; every verification used fake token strings against a local sink (no real credential was read,
+minted, or transmitted — the verification containers ran with `--network none`); and the host was
+Keychain-only throughout — `~/.claude/.credentials.json` still does not exist, verified as a
+post-condition.
