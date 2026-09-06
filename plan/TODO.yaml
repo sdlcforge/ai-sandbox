@@ -232,7 +232,7 @@ phases:
             branch: plan/flow-claude-ai-sandbox-07-007
             commit:
                 - 584c2fe
-            merge: null
+            merge: 1577a962512f24ae422ddba3f05861ff5100460f
     - number: 8
       slug: mirror-mode-credentials
       title: Mirror-Mode Container Credentials
