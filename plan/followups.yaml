@@ -770,3 +770,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: The 7 pre-existing make test.unit failures (already tracked in followups.yaml) continue to block a clean make test.unit exit for every task's own Validation checklist item in this environment - re-confirming the followup's own recommendation that how validation passes should be interpreted needs settling once rather than re-verified per task.
+    - title: 7 pre-existing make test.unit failures (unrel
+      id: l9mO
+      date: "2026-09-06"
+      tags:
+        - type:ambiguity
+        - plan/phase:mirror-mode-credentials
+        - plan/slug:flow-claude-ai-sandbox
+        - priority:unspecified
+        - effort:unspecified
+      text: 7 pre-existing make test.unit failures (unrelated to this task, root-caused this time to src/utils.sh's unconditional export QUIET=1 defeating parse_options' Phase-5 qecho-message default) confirmed identical on the untouched task-start commit. Same class as followup Trit; recommend a small dedicated follow-up task to fix the 7 stale assertions (or the underlying QUIET default) once, since this keeps re-surfacing across tasks.
