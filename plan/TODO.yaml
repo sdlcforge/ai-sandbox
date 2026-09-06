@@ -193,7 +193,8 @@ phases:
           tier: sonnet-med
           git:
             branch: plan/flow-claude-ai-sandbox-07-004
-            commit: []
+            commit:
+                - 78f017b
             merge: null
         - number: 5
           slug: integration-coverage-declared-mounts
