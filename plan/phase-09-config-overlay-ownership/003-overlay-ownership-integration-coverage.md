@@ -186,3 +186,97 @@ so in the task report — do not invent a substitute.
   coverage this must not duplicate or disturb.
 - `test/integration/support/stage-home.sh` — why `$HOME/.config` is empty under
   `make test.integration` and what that means for the fixtures.
+
+## Status
+
+Implementation outcome: **succeeded** (2026-09-05).
+
+- Added `test/integration/config_overlay_ownership_spec.sh` (one new file, 248 lines; no production
+  code changes; `test/integration/container_spec.sh` untouched). Follows `static_playground_spec.sh`'s
+  structural model: a dedicated, per-run-unique named instance (`unique_instance_name`), its own
+  `instances create`/`delete` lifecycle, host probe cleanup before and after, and a bounded 15×1s
+  readiness poll — generalized from "topmost mount is overlay" to "the fixture stats as the host
+  uid", since the ownership pass finishes strictly after the mount lands.
+- Host fixtures (a `0600` file, a `0700` directory with a readable file inside, and a symlink to the
+  `0600` file) are created under a disposable `$HOME/.config` probe subdirectory in a `BeforeAll`
+  that runs before the create-instance `BeforeAll`, per the ordering requirement.
+- Four `Describe` groups, in the required order: behavioral assertions (stat uid/gid, content
+  read-back, `0700` traversal, un-dereferenced symlink) → mechanism guards (`metacopy=on` in
+  `findmnt` OPTIONS; the overlay upper's allocated-block count is `0`, with a secondary `du -sk`
+  check) → preserved properties (host in-place edit read through; container write stays
+  container-local, with the write-isolation marker removed immediately after the isolation check so
+  it doesn't linger as a genuine block-allocated file and contaminate the reown group's later
+  "upper still holds no copied-up file data" check) → `reown` coverage (task 002 shipped the verb, so
+  this group runs: a post-boot `0600` file pins the documented residual limitation — non-host uid,
+  unreadable — `sandbox-volumes --help` lists `reown`, `sandbox-volumes reown` repairs both the stat
+  and the content read-back, and the upper stays free of file data afterward).
+- `chown -Rh` through a *non*-metacopy overlay (task 002's gate) means a `reown` invocation against an
+  unfixed image would refuse rather than fix — this is exactly what the deliberately-vacuous check
+  below exercises and confirms.
+
+Validation summary:
+- `shellspec test/integration/config_overlay_ownership_spec.sh` passes on its own: 16 examples,
+  0 failures (re-confirmed on a second standalone run after the deliberately-vacuous check below,
+  to rule out a one-off pass).
+- `make lint`: passed (`shellcheck` clean on the new file under its `# shellcheck shell=bash`
+  header, no new disables needed beyond the file-level `SC2016` the sibling specs already carry).
+- `git diff --stat` / `git status --porcelain`: exactly one new, untracked file
+  (`test/integration/config_overlay_ownership_spec.sh`); `test/integration/container_spec.sh` and
+  every other tracked file are unmodified; `bin/ai-sandbox.sh` did not regenerate into the diff.
+- `make test.integration`: full suite, 182 examples (166 baseline + this file's 16), 15 failures /
+  14 warnings / 3 skips — one fewer failure than task 001/002's own documented 16-failure baseline
+  (environmental flake in this sandboxed host's network/Docker-socket-proxy/SSH/Keychain-dependent
+  specs, not attributable to this change), and confirmed by name that the pre-existing failures are
+  the same categories task 001/002 already documented (Docker-socket-proxy CLI, firewall/network
+  egress reachability, SSH agent forwarding, Keychain-sourced credential injection). Confirmed the
+  new spec's 16 examples actually ran (not just glob-discovered): the example count is exactly
+  166 + 16, and the report (`qa/integration-shell-test.txt`) contains this run's
+  `sandbox-volumes: reown config (…/.config) -> owner zane` line and the
+  `ai-sandbox-overlay-ownership-<pid>-<n>_firewall-handshake` volume-teardown line unique to this
+  spec's per-run instance name.
+- Teardown is clean after every run performed during this task (the passing runs, the vacuous-check
+  failing run, and the full-suite run): `docker ps -a`, `docker volume ls`, and `docker network ls`
+  show no leftover `overlay-ownership`-named instance, sidecar, network, or volume, and
+  `$HOME/.config` has no leftover probe directory.
+- **Deliberately-vacuous check**: reverted `docker/rootfs/etc/cont-init.d/02-overlay-config` to its
+  pre-task-001 content (no `metacopy=on`, no unconditional `chown -Rh` pass — retrieved via
+  `git show <pre-001-commit>:docker/rootfs/etc/cont-init.d/02-overlay-config`), rebuilt the image, and
+  ran the new spec alone twice. First run: 6 of 16 examples failed (content read-back, `0700`
+  traversal, the `metacopy=on` guard, read-through-after-edit, and both post-`reown` repair
+  assertions) — the readiness poll itself happened to observe a stray host-uid match on the `stat`
+  check due to the already-documented virtiofs/overlayfs guest attribute-cache non-determinism (task
+  002's own flagged quirk), which is why that one assertion did not fail on this run. Second run: all
+  16 examples failed, via a clean `BeforeAll` hook failure (`wait_for_config_overlay_ownership` timed
+  out after 15 attempts, never observing the host uid — the expected, deterministic failure mode
+  against a genuinely unfixed image) that ShellSpec correctly cascades to every example as "failure
+  due to a preceding hook error". Both runs conclusively demonstrate the spec is not vacuous — it
+  fails against the unfixed build, for the reasons the fix addresses. Reverted the simulation
+  (`git checkout -- docker/rootfs/etc/cont-init.d/02-overlay-config`, confirmed byte-identical to the
+  pre-simulation content via `diff`), rebuilt, and re-ran the spec once more on the restored (fixed)
+  image: 16 examples, 0 failures, clean teardown.
+
+Assumptions applied: tasks 001 and 002 have merged (confirmed via `git log` and by reading both
+tasks' own `## Status` sections in this worktree) and task 002 did ship the `reown` verb (it did not
+halt on its premise check), so the `reown` coverage group was included rather than omitted.
+
+Flagged for the manager / for task 004 (per the dispatch instructions' existing hand-off chain):
+- **Task 001/002's documented `status`/`diff` stale-size quirk** (a boot-chown metadata-copied-up
+  file's cached overlay-side stat size stays frozen after a later host-side in-place edit, which can
+  read as spurious `sandbox-volumes status`/`diff -qr` drift) is **not naturally exercised by this
+  spec**: this file deliberately never calls `sandbox-volumes status`/`diff` (that coverage already
+  lives in `container_spec.sh`'s `sandbox-volumes` `Describe`, which this task must not duplicate or
+  disturb), and the read-through assertion here checks `cat` content only, never a `stat`-reported
+  size. No regression-avoiding test was added for it here because it is out of this task's
+  file-scope (one new spec file, asserting this phase's own behavioral goal) and the existing
+  `sandbox-volumes` coverage this task must not touch is the file that would exercise it. Left for
+  task 004 to document, as task 002 already flagged.
+- The virtiofs/overlayfs guest attribute-cache non-determinism task 002 also flagged (a `stat`-reported
+  uid that can read one way or another depending on which process resolved a given inode's virtiofs
+  attributes first, and for how long the cache entry is sticky) is a pre-existing platform quirk, not
+  a defect in this task's own coverage — it is exactly why the deliberately-vacuous check's first run
+  showed 6 (not 16) failures while the second run showed all 16; both runs still independently
+  confirm the spec is not vacuous. Surfaced here as a factual observation from live testing, not a
+  required follow-up beyond what task 002 already flagged.
+
+Affected source files:
+- `test/integration/config_overlay_ownership_spec.sh` (new)
