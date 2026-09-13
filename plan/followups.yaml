@@ -1035,3 +1035,12 @@ items:
         - cross-repo/origin:flow
         - effort:unspecified
       text: '[docker/, cont-init.d/11-flow-tools-provision] The 11-flow-tools-provision cont-init stage fails when the mounted marketplace-source directory is a secondary git worktree (its .git is a file, not a directory), emitting "Error: ... is a secondary git worktree checkout (its .git is a file, not a directory). Run this from the canonical (non-worktree) checkout instead." and then "warn: provisioning failed for marketplace <name>." The stage exits 0, so this is warn-not-fail and does not block a container -- but it is the one thing that stage is load-bearing for, so a consumer''s own launcher is silently absent from the PATH of an interactive container shell (<instance> enter / attach) on any host whose marketplace snapshot happens to be a worktree checkout. Reproduced on every boot of every instance on such a host.'
+    - title: reown misses mount-parent dirs
+      id: IL38
+      date: "2026-09-13"
+      tags:
+        - type:bug
+        - priority:medium
+        - cross-repo/origin:flow
+        - effort:unspecified
+      text: '[src/, docker/, sandbox-volumes] When a profile declares a mount whose destination is nested under the invoking user''s $HOME (for example ${HOME}/.local/share/<something>), Docker materializes the intermediate parent directories -- here $HOME/.local and $HOME/.local/share -- as root-owned (drwxr-xr-x root root) inside the container, because the container''s own init has not yet run as the invoking user when Docker''s mount setup creates them. The invoking uid then cannot create any sibling path under them: mkdir -p $HOME/.local/state/... fails with Permission denied. sandbox-volumes reown does not reach this -- it reowns ~/.config only ("sandbox-volumes: reown config (/Users/zane/.config) -> owner zane"), leaving $HOME/.local root-owned. This is a generic hazard for any profile declaring a mount under $HOME, not specific to one consumer. A consumer can work around it with a non-recursive root-exec chown of the materialized parents, which is what the affected project now does -- but the natural place to fix it is where the mount is composed. Do not recurse into the mount destination itself: its contents correctly reflect the host directory and recursing fights the bind mount.'
