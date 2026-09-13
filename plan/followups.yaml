@@ -1044,3 +1044,12 @@ items:
         - cross-repo/origin:flow
         - effort:unspecified
       text: '[src/, docker/, sandbox-volumes] When a profile declares a mount whose destination is nested under the invoking user''s $HOME (for example ${HOME}/.local/share/<something>), Docker materializes the intermediate parent directories -- here $HOME/.local and $HOME/.local/share -- as root-owned (drwxr-xr-x root root) inside the container, because the container''s own init has not yet run as the invoking user when Docker''s mount setup creates them. The invoking uid then cannot create any sibling path under them: mkdir -p $HOME/.local/state/... fails with Permission denied. sandbox-volumes reown does not reach this -- it reowns ~/.config only ("sandbox-volumes: reown config (/Users/zane/.config) -> owner zane"), leaving $HOME/.local root-owned. This is a generic hazard for any profile declaring a mount under $HOME, not specific to one consumer. A consumer can work around it with a non-recursive root-exec chown of the materialized parents, which is what the affected project now does -- but the natural place to fix it is where the mount is composed. Do not recurse into the mount destination itself: its contents correctly reflect the host directory and recursing fights the bind mount.'
+    - title: Three cosmetic CLI leftovers
+      id: 5bp3
+      date: "2026-09-13"
+      tags:
+        - type:enhancement
+        - priority:low
+        - cross-repo/origin:flow
+        - effort:unspecified
+      text: '[src/, bin/ai-sandbox.sh] Three small, independently-reproduced leftovers, each observed on every instance across a long verification pass. (a) <name> delete removes the container, network, and _firewall-handshake volume cleanly, but leaves ~/.cache/ai-sandbox/<instance>/ behind holding a 141-byte docker-compose.generated.yaml; every consumer ends up removing it by hand. (b) instances ls renders a spurious blank-named exited row for each "...-firewall-init-1" sidecar, so the instance count a reader sees is wrong. (c) <name> start prints Recreate / Recreated and genuinely recreates the container rather than restarting the stopped one, even with no configuration change requested -- which means there is no true "restart" verb on this CLI at all, and a caller that expects start to be a no-op against a running instance silently loses whatever was inside it.'
