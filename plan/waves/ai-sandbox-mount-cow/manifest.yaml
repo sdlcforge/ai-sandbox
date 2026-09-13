@@ -1,0 +1,18 @@
+version: 1
+name: ai-sandbox Copy-on-Write Mounts
+leadProject: ai-sandbox
+waves:
+    - name: ai-sandbox-cow-feature
+      planGroups:
+        - name: Per-mount copy-on-write for ai-sandbox profiles
+          slug: mounts-copy-on-write
+          description: 'Add a copy_on_write: true option to ai-sandbox''s mounts: profile-schema entries, implemented as a per-entry overlayfs mount (mirroring --static-playground''s existing whole-playground overlay mechanism at docker/rootfs/etc/cont-init.d/06-overlay-playground, but scoped to one declared mount rather than the whole playground). Requires: new compose-fragment generation (extending src/volume-override.sh''s generate_volume_override()), a new/parameterized cont-init stage, interaction rules with the existing four-source mount-precedence/dedup system (volume-maps > mounts: > dot-dir > file://), reserved-destination checks, and a docs/ai-sandbox-profiles-spec.md update. Motivated by a phase-2 security review finding in the flow-claude-ai-sandbox plan (flow project): the shipped Flow profile''s marketplace-source mount is read-write by design necessity, creating a container-to-host code-injection path if a sandboxed session is compromised, since that same directory is the host''s own trusted marketplace source. This feature lets that mount (and others like it) get copy-on-write semantics without sacrificing the read-write capability the container itself needs.'
+          plans:
+            ai-sandbox: PLACEHOLDER
+    - name: flow-cow-adoption
+      planGroups:
+        - name: Adopt copy_on_write in flow's shipped profile
+          slug: adopt-mounts-cow
+          description: 'Once ai-sandbox ships the mounts: copy_on_write field (wave 1, plan-group mounts-copy-on-write), add copy_on_write: true to src/flow-claude/ai-sandbox/profiles/flow.yaml''s marketplace-source mount entry, re-validate against a real container (mirroring flow-claude-ai-sandbox plan phase 2 task 5''s methodology), and update plan/notes/flow-profile-mounts-contract.md''s Decision 1 to record the closed gap. Resolves the flow-side half of the phase-2 security review finding (security-001) that motivated wave 1.'
+          plans:
+            flow: PLACEHOLDER
