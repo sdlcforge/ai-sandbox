@@ -1008,3 +1008,12 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'plan/followups.yaml has diverged between this plan branch and main: followup XZgW exists on main (added there directly, predating or outside this plan branch''s own history) but not in this plan branch''s copy. This is expected, by-design divergence for an in-progress plan - followups.yaml reconciles naturally at plan close-out when the plan branch merges into main (git merge combines both changesets; the random ID scheme avoids collisions). No action needed now; will resolve at close-out.'
+    - title: stop is a one-way door
+      id: 2ST6
+      date: "2026-09-13"
+      tags:
+        - type:bug
+        - priority:high
+        - cross-repo/origin:flow
+        - effort:unspecified
+      text: '[src/, docker/, bin/ai-sandbox.sh] An instance is effectively single-boot: after its first stop, the <instance>_firewall-handshake volume''s handshake state is never re-armed (or the marker is never re-detected), so every subsequent start comes up, serves user-exec normally for about a minute, then exits 1 at ~66s. The container''s /etc/cont-init.d/03-init-firewall reports "error: firewall-init sidecar did not signal completion within 60s; refusing to start the sandbox without a confirmed egress firewall", while the firewall-init sidecar''s own log on that same boot reports "egress firewall applied and verified; wrote /var/lib/ai-sandbox-firewall/applied" -- so the marker is written and the waiting side never accepts it. The fail-closed posture itself is correct; refusing to run without a confirmed egress firewall is right. The defect is that the refusal fires on a firewall that was in fact applied. The only recovery is delete (which removes the handshake volume) plus a fresh create; a fresh volume boots cleanly every time and a reused one never does. Reproduced on three independent instances, each of which had been completely stable -- dozens of user-exec invocations, RestartCount=0 -- until its first stop. The poisoning is triggered by the first stop regardless of how long or how heavily the instance had been used beforehand.'
