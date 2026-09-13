@@ -1026,3 +1026,12 @@ items:
         - cross-repo/origin:flow
         - effort:unspecified
       text: '[src/, docker/, bin/ai-sandbox.sh, README.md] <name> start returns as soon as docker compose up -d returns, before the container''s own cont-init chain (the ~/.config overlay, the egress firewall) has completed, and there is no readiness verb a caller can wait on. A caller that treats exit 0 as "the container is ready" and immediately execs into it races that chain: the ~/.config overlay is not yet mounted, so a mirrored configuration file the in-container process needs is missing or unreadable, and the process aborts with a message blaming the operator''s configuration for what is a timing bug. Measured deterministically (2 of 2) and independently re-confirmed: a probe issued immediately after start returned EACCES on a file that the identical probe read successfully at t+10s, and the overlay and file were both present by t+1s on a clean boot. A readiness verb, or a start that does not return until cont-init has completed, would remove this entirely.'
+    - title: flow-tools provision rejects worktree
+      id: OykC
+      date: "2026-09-13"
+      tags:
+        - type:bug
+        - priority:low
+        - cross-repo/origin:flow
+        - effort:unspecified
+      text: '[docker/, cont-init.d/11-flow-tools-provision] The 11-flow-tools-provision cont-init stage fails when the mounted marketplace-source directory is a secondary git worktree (its .git is a file, not a directory), emitting "Error: ... is a secondary git worktree checkout (its .git is a file, not a directory). Run this from the canonical (non-worktree) checkout instead." and then "warn: provisioning failed for marketplace <name>." The stage exits 0, so this is warn-not-fail and does not block a container -- but it is the one thing that stage is load-bearing for, so a consumer''s own launcher is silently absent from the PATH of an interactive container shell (<instance> enter / attach) on any host whose marketplace snapshot happens to be a worktree checkout. Reproduced on every boot of every instance on such a host.'
