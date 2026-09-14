@@ -1293,6 +1293,41 @@ function running_config_matches() {
     return 0
 }
 
+# Return 0 (true) if src/index.sh's start/enter arm should call
+# reset_firewall_handshake() before this invocation's `up -d`, 1 (false)
+# otherwise.
+#
+# reset_firewall_handshake() (task 001, followup 2ST6) must run before every
+# `up -d` that will actually (re)start the `ai-sandbox` container -- a
+# genuine stop -> start cycle, or a fresh/mismatched-config recreate -- since
+# that's the only time 03-init-firewall reruns and regenerates
+# expected-token, and clearing the volume's leftover files ahead of that
+# regeneration is exactly what closes 2ST6's stale-token race.
+#
+# It must NOT run when `ai-sandbox` is already running with a matching
+# config (phase-01/002 review of task 001): `docker compose up -d` is then a
+# no-op for the `ai-sandbox` service itself, so 03-init-firewall never
+# reruns to regenerate expected-token -- but `up -d` unconditionally restarts
+# the already-Exited, `restart: "no"`, `network_mode: service:ai-sandbox`
+# `firewall-init` sidecar on every invocation regardless of whether
+# `ai-sandbox` itself changes (verified empirically against a real Docker
+# daemon). Clearing expected-token immediately before that no-op `up -d`
+# would leave the restarted sidecar waiting out
+# AI_SANDBOX_FIREWALL_TOKEN_WAIT_TIMEOUT for a token that never arrives, and
+# exiting 1 with a spurious "did not write a boot token" error on every
+# plain `enter`/`start` against an already-running, unchanged instance.
+#
+# Reuses the same is_container_running() + running_config_matches()
+# combination the confirm_stop_running() gate a few lines above this
+# function's call site (src/index.sh) already uses to detect a
+# running-but-mismatched instance, rather than inventing a new check: that
+# gate acts on "running AND NOT matching" (prompt before recreating), this
+# one is its complement, "running AND matching" (skip the reset — the
+# inverse of "needs a reset").
+function should_reset_firewall_handshake() {
+    ! { is_container_running && running_config_matches; }
+}
+
 # Prompt the user to confirm a destructive action that would stop the running
 # container. Returns 0 on confirmation, 1 on rejection. Auto-confirms when
 # AUTO_YES is set or when stdin is not a TTY (scripted/test environments).
