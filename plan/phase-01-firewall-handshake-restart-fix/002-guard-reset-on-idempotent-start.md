@@ -30,6 +30,50 @@ The `ai-sandbox` container itself keeps running (it never depends on `firewall-i
 - `make lint` (shellcheck) passes with no new findings.
 - `shellspec test/unit/ai_sandbox_spec.sh` passes in full (611+ examples, 0 failures — no regressions in the existing suite).
 
+## Status
+
+**Outcome: succeeded** (2026-09-14).
+
+Added `should_reset_firewall_handshake()` (`src/utils.sh`), a small predicate
+combining the existing `is_container_running()` + `running_config_matches()`
+helpers (the same combination already used, negated, by the
+`confirm_stop_running()` gate a few lines above the call site in
+`src/index.sh`) — returns false only when the instance is already running
+with a matching config. `src/index.sh`'s `start`/`enter` arm now calls
+`reset_firewall_handshake()` only when this predicate is true, guarding
+exactly the already-running/matching-config no-op case the phase review
+flagged, while every case task 001 fixed (no container running, or a
+running-but-mismatched config that will genuinely recreate) still resets
+unchanged.
+
+Extracted a named predicate function (rather than inlining the boolean
+combination at the call site) to make the guard directly unit-testable —
+following this file's own established pattern (`should_restore_config()`,
+`should_force_proxy_label_fallback()`) for boolean helpers `src/index.sh`
+consumes and `test/unit/ai_sandbox_spec.sh` exercises in isolation.
+
+Validation:
+- `make lint` (shellcheck): passed, no new findings.
+- `shellspec test/unit/ai_sandbox_spec.sh`: 614 examples, 0 failures (includes
+  3 new examples for `should_reset_firewall_handshake()`).
+- New integration coverage:
+  `test/integration/firewall_handshake_idempotent_start_spec.sh` — exercises,
+  against a real Docker daemon: (a) a fresh create boots cleanly and the
+  firewall-init sidecar exits 0; (b) a second `enter` against the same,
+  already-running, matching-config instance succeeds, and the sidecar's
+  unavoidable `up -d` restart (compose restarts the one-shot sidecar on every
+  invocation regardless of whether `ai-sandbox` itself changes — confirmed
+  empirically, not something this fix can or should prevent) still exits 0
+  against the untouched, still-valid token, with no spurious "did not write a
+  boot token" error; (c) a genuine `stop` → `start` cycle on the same instance
+  still resets and still succeeds. Ran together with the existing
+  `test/integration/firewall_handshake_restart_spec.sh` (task 001's own
+  regression spec, unmodified): 15 examples, 0 failures, 0 warnings.
+
+Files touched: `src/index.sh`, `src/utils.sh`,
+`test/unit/ai_sandbox_spec.sh`,
+`test/integration/firewall_handshake_idempotent_start_spec.sh` (new).
+
 ## Metadata
 
 architectural_impact: false

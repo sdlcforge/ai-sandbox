@@ -2549,6 +2549,45 @@ Describe 'ai-sandbox.sh'
     End
   End
 
+  Describe 'should_reset_firewall_handshake()'
+    # Regression coverage for phase-01/002 (boundary review of task 001,
+    # 001-fix-stale-handshake-state-on-restart.md, followup 2ST6): guards the
+    # reset_firewall_handshake() call in src/index.sh's start/enter arm so it
+    # is skipped exactly in the one case where task 001's unconditional call
+    # turned a previously-harmless idempotent `up -d` into a guaranteed
+    # spurious firewall-init failure -- an already-running instance whose
+    # config already matches this invocation. Every other case (no container
+    # running yet, or running with a mismatched config) must still reset, so
+    # task 001's own fix is unchanged for the restarts it actually targets.
+    #
+    # Stubs is_container_running()/running_config_matches() directly (the
+    # same technique the do_create() ordering test above uses for
+    # ensure_image()/reset_firewall_handshake()) rather than reconstructing a
+    # full docker-inspect mock line: this function's own logic is a pure
+    # boolean combination of those two helpers' return codes, already
+    # covered in isolation by their own Describe blocks above.
+    It 'returns false (skip the reset) when the container is already running and its config matches'
+      is_container_running() { return 0; }
+      running_config_matches() { return 0; }
+      When call should_reset_firewall_handshake
+      The status should be failure
+    End
+
+    It 'returns true (do reset) when the container is running but its config does not match (genuine recreate)'
+      is_container_running() { return 0; }
+      running_config_matches() { return 1; }
+      When call should_reset_firewall_handshake
+      The status should be success
+    End
+
+    It 'returns true (do reset) when no container is running at all (the genuine stop-then-start cycle task 001 fixes)'
+      is_container_running() { return 1; }
+      running_config_matches() { return 2; }
+      When call should_reset_firewall_handshake
+      The status should be success
+    End
+  End
+
   Describe 'parse_options()'
     # Stub docker so resolve_name_kind() treats any queried name as an
     # existing instance (SANDBOX_NAME_KIND=instance), which allows every
