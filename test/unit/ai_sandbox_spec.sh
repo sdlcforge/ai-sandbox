@@ -4900,6 +4900,40 @@ Describe 'ai-sandbox.sh'
       When call fix_ssh
       The output should include 'compose -p ai-sandbox-flow-rook -f docker-compose.yaml up -d --force-recreate --no-deps ai-sandbox'
     End
+
+    It 'clears stale firewall-handshake state before the force-recreate up -d (ordering regression: 2ST6)'
+      # fix_ssh() force-recreates both ai-sandbox and firewall-init against
+      # the same, possibly-stale firewall-handshake volume, so the restart
+      # race reset_firewall_handshake() fixes (followup 2ST6) applies here
+      # too. Ordering matters -- clearing after up -d would not fix
+      # anything -- so this asserts the clearing docker run appears BEFORE
+      # the up -d line in the recorded invocation sequence.
+      # reset_firewall_handshake()'s own docker invocations are deliberately
+      # silenced (>/dev/null 2>&1) at their call sites, so a docker() stub
+      # printing to stdout would have that output swallowed for those calls
+      # (while the real, unsuppressed `up -d` call would still show up) --
+      # an inconsistent log that can't prove relative order. A CALL_LOG
+      # variable side-channel (unaffected by redirection) captures every
+      # invocation uniformly instead.
+      SANDBOX_NAME="test"
+      COMPOSE_FILES="-f docker-compose.yaml"
+      COMPOSE_PROJECT="ai-sandbox-flow-rook"
+      AI_SANDBOX_IMAGE_TAG="ai-sandbox:abc123"
+      SSH_AUTH_SOCK="/tmp/agent.sock"
+      QUIET=1
+      ssh_preflight() { return 0; }
+      CALL_LOG=""
+      docker() {
+        CALL_LOG="${CALL_LOG}$* ## "
+        case "$1" in
+          volume) return 0 ;;
+          run) return 0 ;;
+          compose) return 0 ;;
+        esac
+      }
+      When call fix_ssh
+      The variable CALL_LOG should match pattern "*run --rm -u root*firewall-handshake*compose -p ai-sandbox-flow-rook -f docker-compose.yaml up -d --force-recreate*"
+    End
   End
 
   Describe 'profiles_create()'
@@ -5033,6 +5067,34 @@ Describe 'ai-sandbox.sh'
     End
   End
 
+  Describe 'do_create() — clears stale firewall-handshake state before starting containers (regression: 2ST6)'
+    # Defensive call site (see reset_firewall_handshake()'s own header
+    # comment, src/utils.sh): a genuine create gets a fresh volume with
+    # nothing to clear, but this guards against a volume left over from an
+    # interrupted prior create attempt for the same name. Ordering matters
+    # -- must run after ensure_image() (task doc Requirement 2) and before
+    # `up -d` -- so this asserts the exact call sequence via a shared log.
+    It 'calls reset_firewall_handshake after ensure_image and before up -d'
+      SANDBOX_NAME="newbox"
+      COMPOSE_PROJECT="ai-sandbox-newbox"
+      COMPOSE_FILES="-f docker-compose.yaml"
+      ENTER_AFTER_CREATE=false
+      CALL_LOG=""
+      docker() {
+        case "$1" in
+          ps) return 1 ;;
+          compose) CALL_LOG="${CALL_LOG}compose " ;;
+          *) return 0 ;;
+        esac
+      }
+      profile_exists() { return 1; }
+      ensure_image() { CALL_LOG="${CALL_LOG}ensure_image "; return 0; }
+      reset_firewall_handshake() { CALL_LOG="${CALL_LOG}reset "; return 0; }
+      When call do_create
+      The variable CALL_LOG should eq 'ensure_image reset compose '
+    End
+  End
+
   Describe 'profiles_delete()'
     # Deletion is exclusively "ai-sandbox <name> delete" (resolved via
     # resolve_name_kind()'s per-name dispatch path, see the 'parse_options()
@@ -5163,6 +5225,104 @@ Describe 'ai-sandbox.sh'
       When call cleanup_stale_container
       The output should include 'Cleaning up stale container'
       The variable removed should eq true
+    End
+  End
+
+  Describe 'reset_firewall_handshake()'
+    # Regression coverage for followup 2ST6
+    # (plan/phase-01-firewall-handshake-restart-fix/001-fix-stale-handshake-state-on-restart.md):
+    # clears the previous lifecycle's expected-token/applied/applied-ipv6
+    # files from the firewall-handshake named volume before either container
+    # of the ai-sandbox/firewall-init pair starts, closing the stale-token
+    # restart race (see plan/notes/root-cause-analysis.md).
+    # reset_firewall_handshake()'s own docker invocations are deliberately
+    # silenced (>/dev/null 2>&1, best-effort plumbing) at their call sites,
+    # so a docker() stub that logs via printf/echo to stdout would have its
+    # output swallowed by that same redirection and assert vacuously. Every
+    # example below instead records invocations into a CALL_LOG variable --
+    # a plain variable assignment inside the stub, which redirection does
+    # not touch -- mirroring the CALL_LOG technique used by the do_create()
+    # ordering regression test below.
+    It 'is a no-op (no docker run invocation) when the volume does not exist'
+      COMPOSE_PROJECT="ai-sandbox-test"
+      CALL_LOG=""
+      docker() {
+        CALL_LOG="${CALL_LOG}$1 "
+        case "$1" in
+          volume) return 1 ;;
+          run) return 0 ;;
+        esac
+      }
+      When call reset_firewall_handshake
+      The status should be success
+      The variable CALL_LOG should eq 'volume '
+    End
+
+    It 'does not create the volume as a side effect of checking it'
+      COMPOSE_PROJECT="ai-sandbox-test"
+      CALL_LOG=""
+      docker() {
+        CALL_LOG="${CALL_LOG}$* ## "
+        case "$1" in
+          volume) return 1 ;;
+        esac
+      }
+      When call reset_firewall_handshake
+      The status should be success
+      The variable CALL_LOG should eq 'volume inspect ai-sandbox-test_firewall-handshake ## '
+    End
+
+    It 'issues the clearing docker run with -u root, the volume mount, and the three target files when the volume exists'
+      COMPOSE_PROJECT="ai-sandbox-test"
+      AI_SANDBOX_IMAGE_TAG="ai-sandbox:abc123"
+      CALL_LOG=""
+      docker() {
+        CALL_LOG="${CALL_LOG}$* ## "
+        case "$1" in
+          volume) return 0 ;;
+          run) return 0 ;;
+        esac
+      }
+      When call reset_firewall_handshake
+      The status should be success
+      The variable CALL_LOG should include 'volume inspect ai-sandbox-test_firewall-handshake'
+      The variable CALL_LOG should include 'run --rm -u root --entrypoint sh -v ai-sandbox-test_firewall-handshake:/var/lib/ai-sandbox-firewall ai-sandbox:abc123'
+      # shellcheck disable=SC2016 # these are literal expected substrings of the throwaway container's own sh -c script, not expressions to expand here
+      The variable CALL_LOG should include '"$1/expected-token"'
+      # shellcheck disable=SC2016
+      The variable CALL_LOG should include '"$1/applied"'
+      # shellcheck disable=SC2016
+      The variable CALL_LOG should include '"$1/applied-ipv6"'
+    End
+
+    It 'derives the mounted marker directory from AI_SANDBOX_FIREWALL_MARKER_DIR when set'
+      COMPOSE_PROJECT="ai-sandbox-test"
+      AI_SANDBOX_IMAGE_TAG="ai-sandbox:abc123"
+      AI_SANDBOX_FIREWALL_MARKER_DIR="/custom/marker/dir"
+      CALL_LOG=""
+      docker() {
+        CALL_LOG="${CALL_LOG}$* ## "
+        case "$1" in
+          volume) return 0 ;;
+          run) return 0 ;;
+        esac
+      }
+      When call reset_firewall_handshake
+      The variable CALL_LOG should include '-v ai-sandbox-test_firewall-handshake:/custom/marker/dir'
+    End
+
+    It 'does not abort and warns on stderr when the docker run step fails (best-effort)'
+      COMPOSE_PROJECT="ai-sandbox-test"
+      SANDBOX_NAME="test"
+      docker() {
+        case "$1" in
+          volume) return 0 ;;
+          run) return 1 ;;
+        esac
+      }
+      When call reset_firewall_handshake
+      The status should be success
+      The stderr should include 'warn:'
     End
   End
 

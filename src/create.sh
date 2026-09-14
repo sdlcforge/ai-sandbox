@@ -47,6 +47,16 @@ function do_create() {
     # reliably aborts do_create() instead of silently falling through.
     ensure_image || return $?
 
+    # reset_firewall_handshake() clears any previous lifecycle's leftover
+    # handshake-protocol files from the firewall-handshake volume before this
+    # `up -d` (followup 2ST6; see reset_firewall_handshake()'s own header
+    # comment, src/utils.sh). Defensive here, not the primary bug: a genuine
+    # `create` gets a fresh volume with nothing to clear (the helper's own
+    # existence-guard makes this a no-op), but this mirrors the
+    # --remove-orphans rationale below -- guarding against a volume left over
+    # from an interrupted prior `create` attempt for the same name.
+    reset_firewall_handshake
+
     # --- 4. Start the container with the full label set ---
     # --remove-orphans: SANDBOX_NAME just passed the name-collision checks
     # above (no existing instance/profile of this name), but the compose

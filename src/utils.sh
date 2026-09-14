@@ -1467,6 +1467,75 @@ function do_clean_images() {
     fi
 }
 
+# Clears the previous lifecycle's handshake-protocol files
+# (expected-token/applied/applied-ipv6) from the firewall-handshake named
+# volume before either container of the ai-sandbox/firewall-init pair
+# starts. Fixes followup 2ST6 (see plan/notes/root-cause-analysis.md): the
+# volume persists across stop/start (only delete/clean remove it -- see
+# src/index.sh's delete/clean arms), so a leftover expected-token from the
+# previous lifecycle is still present the instant firewall-init's
+# existence-only wait loop (docker/init-firewall-sidecar.sh) starts polling
+# on a restart -- well before this boot's OWN 03-init-firewall (much later
+# in ai-sandbox's own cont-init.d chain) has overwritten it with a fresh
+# token. The sidecar then signs its completion marker with the stale token,
+# and 03-init-firewall's (otherwise-correct) content-equality check against
+# its own fresh token never matches, so it times out and exits 1. Clearing
+# the files host-side, before `up -d`, removes that window entirely: by the
+# time either container's process starts, the volume is guaranteed to carry
+# no stale handshake state for the sidecar's existence check to observe.
+#
+# This does NOT touch the in-container handshake scripts' content/nonce
+# comparison logic at all -- that logic is correct and stays exactly as-is;
+# the fix operates entirely host-side, before either container starts.
+#
+# Volume name mirrors src/index.sh's delete/clean arms
+# ("${COMPOSE_PROJECT}_firewall-handshake") exactly.
+#
+# No-op -- and does NOT create the volume -- when it does not already exist:
+# a genuinely fresh instance has nothing to clear, and a bare
+# `docker run -v <name>:/path` against a volume name Docker has never seen
+# would implicitly create it without docker compose's own
+# com.docker.compose.* labels, which could confuse a later `up -d`'s volume
+# reconciliation.
+#
+# Best-effort: a failure of the clearing `docker run` step only returns this
+# one boot to today's pre-existing (fail-closed, merely spuriously-refusing)
+# behavior -- it can never cause the fail-closed 03-init-firewall check
+# itself to be bypassed -- so it is never treated as fatal here.
+function reset_firewall_handshake() {
+    local vol="${COMPOSE_PROJECT:-}_firewall-handshake"
+    docker volume inspect "${vol}" >/dev/null 2>&1 || return 0
+
+    # Filenames are taken directly from docker/init-firewall-sidecar.sh's and
+    # docker/rootfs/etc/cont-init.d/03-init-firewall's own
+    # MARKER/IPV6_MARKER/TOKEN_FILE constants. marker_dir is derived from the
+    # same AI_SANDBOX_FIREWALL_MARKER_DIR env var those scripts default from
+    # (rather than hardcoding the in-container default path), so this stays
+    # correct if that default ever changes.
+    local marker_dir="${AI_SANDBOX_FIREWALL_MARKER_DIR:-/var/lib/ai-sandbox-firewall}"
+
+    # -u root: the marker directory is chmod 700, root-owned
+    # (docker/init-firewall-sidecar.sh, security-005), while the image's
+    # default user is the non-root ${HOST_USER} (docker/Dockerfile.base's
+    # final USER) -- same override _status_gather_host_access()
+    # (src/status.sh) already uses for the identical reason.
+    # AI_SANDBOX_IMAGE_TAG is reused deliberately (not e.g. alpine/busybox)
+    # so this introduces no new image-pull/network dependency -- it is
+    # already guaranteed present locally at every call site (start/enter
+    # after ensure_image, fix_ssh, and create after ensure_image).
+    #
+    # marker_dir is passed as $1 to the inner sh -c script (rather than
+    # interpolated into the script string) so it is expanded by the
+    # throwaway container's own shell, never by this one.
+    # shellcheck disable=SC2016 # $1 is expanded by the throwaway container's sh, not here
+    if ! docker run --rm -u root --entrypoint sh -v "${vol}:${marker_dir}" "${AI_SANDBOX_IMAGE_TAG:-}" \
+        -c 'rm -f "$1/expected-token" "$1/applied" "$1/applied-ipv6"' sh "${marker_dir}" \
+        >/dev/null 2>&1; then
+        echo "warn: failed to clear stale firewall-handshake state on volume '${vol}'; this boot may spuriously fail the firewall handshake. Run 'ai-sandbox ${SANDBOX_NAME:-<name>} delete' and recreate the instance if it does." >&2
+    fi
+    return 0
+}
+
 function cleanup_stale_container() {
     local state
     state=$(docker inspect -f '{{.State.Status}}' "$(sandbox_container_name)" 2>/dev/null) || return 0
@@ -1559,6 +1628,14 @@ function fix_ssh() {
     # already exited, so it will not re-run on its own). --no-deps is kept so
     # this does not also recreate the long-lived docker-socket-proxy sidecar
     # under --profile docker.
+    # reset_firewall_handshake() clears any previous lifecycle's leftover
+    # handshake-protocol files from the firewall-handshake volume before this
+    # force-recreate: fix_ssh() force-recreates both containers against the
+    # same, possibly-stale volume, so the restart race this fixes
+    # (followup 2ST6; see reset_firewall_handshake()'s own header comment)
+    # applies here too. Must run BEFORE `up -d` -- clearing after would not
+    # remove the window the sidecar's existence-only wait loop can observe.
+    reset_firewall_handshake
     docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} up -d --force-recreate --no-deps ai-sandbox firewall-init
     qecho "Container recreated with SSH_AUTH_SOCK=${SSH_AUTH_SOCK}"
 }

@@ -759,6 +759,17 @@ if [ "${CMD}" == "start" ] || [ "${CMD}" == "enter" ]; then
     fi
     ensure_image
     cleanup_stale_container
+    # reset_firewall_handshake() clears any previous lifecycle's leftover
+    # handshake-protocol files from the firewall-handshake volume before this
+    # (re)start -- the primary fix for followup 2ST6 (see
+    # reset_firewall_handshake()'s own header comment, src/utils.sh, and
+    # plan/notes/root-cause-analysis.md): the volume persists across
+    # stop/start, so a leftover expected-token would otherwise be read by
+    # firewall-init's existence-only wait loop before this boot's own
+    # 03-init-firewall overwrites it, causing a spurious handshake timeout on
+    # every restart. Must run BEFORE `up -d` -- clearing after would not
+    # remove the window.
+    reset_firewall_handshake
     # --remove-orphans: this invocation's own resolved composition can
     # legitimately drop a capability that adds a sidecar container/network
     # (e.g. docker-compose.proxy.yaml's docker-socket-proxy) -- most notably
