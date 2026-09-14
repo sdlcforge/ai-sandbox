@@ -296,11 +296,42 @@ that token, applies and verifies the rules (including a second, independent
 verification of the mirrored IPv6 policy — see below), then echoes the same
 token back as the content of its completion marker. `03-init-firewall`
 accepts a marker only when its content matches the token it generated *this*
-boot. Content comparison — not marker existence or clearing — is what makes
-the handshake race-free across restarts: a leftover marker from a previous
-container lifecycle carries a different, stale token and can never be
-mistaken for current-lifecycle completion, regardless of which container
+boot. Content comparison — not marker existence — is what makes the
+handshake race-free *within* a single boot: a stale-content marker can never
+be mistaken for current-lifecycle completion, regardless of which container
 reaches its checkpoint first.
+
+**Closing the restart gap: a host-side reset before every (re)start.**
+Content comparison alone does not make the handshake race-free *across* a
+`stop`/`start` boundary. The `firewall-handshake` volume persists across
+`stop`/`start` (only `delete`/`clean` remove it), so a previous lifecycle's
+`expected-token`/`applied`/`applied-ipv6` files are still present the
+instant a restart's containers start; the sidecar's wait loop treats mere
+file *existence* as sufficient to read the token, and — because the sidecar
+only needs `ai-sandbox`'s network namespace to exist while `03-init-firewall`
+runs much later in `ai-sandbox`'s own `cont-init.d` chain — it can reliably
+read that stale, previous-lifecycle token before this boot's
+`03-init-firewall` has overwritten it, defeating the (otherwise-correct)
+comparison specifically on a restart. `reset_firewall_handshake()`
+(`src/utils.sh`) closes this by clearing the previous lifecycle's
+`expected-token`, `applied`, and `applied-ipv6` files from the volume before
+either container starts, so there is no window in which a stale value can be
+observed; it is a no-op (and never creates the volume) when the volume
+doesn't yet exist, and is best-effort otherwise — a failure to clear only
+returns that one boot to the pre-fix, fail-closed-but-spuriously-refusing
+behavior, never to a fail-open one. It runs before every `up -d` that
+(re)starts the pair: `src/utils.sh`'s `fix_ssh()`, `src/create.sh`'s
+`do_create()`, and `src/index.sh`'s `start`/`enter` arm — except that the
+`start`/`enter` call is skipped, via `should_reset_firewall_handshake()`
+(combining the same `is_container_running()`/`running_config_matches()`
+checks used elsewhere in `src/index.sh` for idempotency), when the instance
+is already running with a matching config. In that no-op case `ai-sandbox`
+itself is not recreated, so `03-init-firewall` never reruns to regenerate a
+fresh token — clearing the still-valid existing one would instead strand the
+sidecar's own harmless restart (`docker compose up -d` restarts the
+one-shot `firewall-init` service on every invocation regardless of whether
+`ai-sandbox` itself changes) with no token to find, turning a routine
+`enter` into a spurious `firewall-init` failure.
 
 This handshake gates the `cont-init.d` chain, not attachment: the container
 is `docker exec`-able the moment s6-svscan starts, and `ai-sandbox enter`
