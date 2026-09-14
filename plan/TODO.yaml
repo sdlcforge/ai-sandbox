@@ -5,4 +5,14 @@ phases:
     - number: 1
       slug: firewall-handshake-restart-fix
       title: Firewall Handshake Restart Fix
-      tasks: []
+      tasks:
+        - number: 1
+          slug: fix-stale-handshake-state-on-restart
+          title: Fix Stale Handshake State On Restart
+          path: phase-01-firewall-handshake-restart-fix/001-fix-stale-handshake-state-on-restart.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
