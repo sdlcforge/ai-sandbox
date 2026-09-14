@@ -30,7 +30,7 @@ phases:
             branch: plan/restart-firewall-handshake-01-002
             commit:
                 - 3e763f6
-            merge: null
+            merge: ed6638453edbc7aa21939e95f6a56611222d502d
     - number: 2
       slug: doc-updates
       title: Documentation Updates
