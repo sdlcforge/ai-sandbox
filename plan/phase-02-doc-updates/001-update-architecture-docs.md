@@ -72,3 +72,79 @@ resulting design.
 ## Metadata
 
 architectural_impact: true
+
+## Status
+
+Implementation outcome: **succeeded**. Date: 2026-09-14.
+
+Read both phase-01 task documents' `## Status` sections (in the plan
+worktree, `plan/phase-01-firewall-handshake-restart-fix/001-*.md` and
+`002-*.md`) to confirm the shipped mechanism rather than this task doc's
+planning-time assumption, and cross-checked the function names/call sites
+directly against `src/utils.sh`, `src/index.sh`, and `src/create.sh` in this
+worktree before editing:
+
+- `reset_firewall_handshake()` (`src/utils.sh`) clears
+  `expected-token`/`applied`/`applied-ipv6` from the `firewall-handshake`
+  volume before either container starts; no-op (never creates the volume)
+  when it doesn't exist yet; best-effort (warns, doesn't abort) on failure.
+- Called before every `up -d` that (re)starts the pair: `src/utils.sh`'s
+  `fix_ssh()`, `src/create.sh`'s `do_create()`, and `src/index.sh`'s
+  `start`/`enter` arm.
+- The `start`/`enter` call site is additionally guarded by
+  `should_reset_firewall_handshake()` (`src/utils.sh`, added by the
+  phase-01 follow-up task `002-guard-reset-on-idempotent-start.md`), which
+  combines the existing `is_container_running()`/`running_config_matches()`
+  helpers and skips the reset when the instance is already running with a
+  matching config — the idempotent no-op case where `ai-sandbox` doesn't
+  actually restart, so clearing the still-valid token would otherwise strand
+  the sidecar's harmless, unavoidable `up -d` restart with no token to find.
+
+Edits:
+
+- `docs/architecture.md` — "Egress firewall" section, "**Handshake between
+  the two containers.**" paragraph: narrowed the "content comparison ... is
+  what makes the handshake race-free across restarts" claim to what it
+  actually establishes (race-free *within* a single boot, regardless of
+  container-startup ordering), and added a new "**Closing the restart gap: a
+  host-side reset before every (re)start.**" paragraph describing the actual
+  restart-race root cause (the `firewall-handshake` volume persisting across
+  `stop`/`start`, the sidecar's existence-only wait loop reading a stale
+  token before the fresh one is written) and the shipped fix, naming
+  `reset_firewall_handshake()`, its three call sites, and the
+  `should_reset_firewall_handshake()` guard on the `start`/`enter` site and
+  why it's needed. Re-read the updated section standalone afterward; it no
+  longer overstates what content comparison alone achieves and reads
+  coherently against the rest of the section (the "boot-window race"
+  paragraph immediately after, which addresses a different, `enter`-vs-
+  `docker exec` timing issue, is unaffected and unchanged).
+- `docs/ai-sandbox-profiles-spec.md` — reviewed both firewall-handshake-adjacent
+  mentions (the `/var/lib/ai-sandbox-firewall` reserved-mount-prefix entry
+  under "Reserved and skipped destinations", and the `host-access`
+  resolution-failure marker's cross-reference to `docs/architecture.md`'s
+  "Capability-driven dynamic firewall rules" section). Neither makes any
+  claim about the handshake's race-freedom or restart behavior — the first
+  only names the volume as a reserved mount destination, the second
+  cross-references an unrelated section of `docs/architecture.md`
+  (`host-access` resolution-failure visibility, not the handshake/restart
+  mechanism) whose heading is unchanged. **No change needed**; left as-is.
+- `docs/next-steps.md`'s "Boot-window race between `enter`/`docker exec` and
+  the firewall handshake" entry (the other doc cross-referencing the
+  "Egress firewall" section): spot-checked for coherence against the edit.
+  It documents a distinct timing gap (a racing `enter`'s `docker exec`
+  landing before the firewall is confirmed applied on any boot, not a
+  restart-specific stale-token issue) and does not repeat or depend on the
+  narrowed claim; still reads coherently. No change needed.
+
+### Assumptions applied
+
+- None beyond the task doc's own instruction to cross-check the shipped
+  implementation (function names, call sites) rather than the planning-time
+  suggested names — confirmed by direct `grep` against `src/utils.sh`,
+  `src/index.sh`, and `src/create.sh`, which matched the phase-01 task docs'
+  `## Status` sections exactly (no drift between the two).
+
+### Notes for the manager
+
+- No deviations from this task's Requirements. No unrelated doc drift was
+  found beyond what's described above.
