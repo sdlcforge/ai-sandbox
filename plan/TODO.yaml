@@ -19,6 +19,16 @@ phases:
             commit:
                 - e7fbd89
             merge: 90a5673ff2ca08ad358d90deff2928d99169c4ec
+        - number: 2
+          slug: guard-reset-on-idempotent-start
+          title: Guard Handshake Reset On Idempotent Start/Enter
+          path: phase-01-firewall-handshake-restart-fix/002-guard-reset-on-idempotent-start.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 2
       slug: doc-updates
       title: Documentation Updates
