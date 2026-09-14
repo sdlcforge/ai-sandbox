@@ -5,6 +5,7 @@ phases:
     - number: 1
       slug: firewall-handshake-restart-fix
       title: Firewall Handshake Restart Fix
+      diff_base: c1c2317fc35b595f84e879278ee24b3806d3403b
       tasks:
         - number: 1
           slug: fix-stale-handshake-state-on-restart
