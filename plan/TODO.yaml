@@ -23,7 +23,7 @@ phases:
           slug: guard-reset-on-idempotent-start
           title: Guard Handshake Reset On Idempotent Start/Enter
           path: phase-01-firewall-handshake-restart-fix/002-guard-reset-on-idempotent-start.md
-          done: false
+          done: true
           tier: sonnet-high
           digest: Guarded src/index.sh's start/enter reset_firewall_handshake() call behind should_reset_firewall_handshake() which skips the reset when is_container_running() && running_config_matches() both hold, fixing the phase-review-found spurious firewall-init failure on routine already-running enter. Task 001's genuine-restart fix verified unaffected via its own unmodified integration spec still passing.
           git:
