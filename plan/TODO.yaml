@@ -11,7 +11,7 @@ phases:
           slug: fix-stale-handshake-state-on-restart
           title: Fix Stale Handshake State On Restart
           path: phase-01-firewall-handshake-restart-fix/001-fix-stale-handshake-state-on-restart.md
-          done: false
+          done: true
           tier: sonnet-high
           digest: Implemented reset_firewall_handshake() in src/utils.sh and wired it into all three up -d call sites (start/enter, fix_ssh, do_create), closing followup 2ST6's stale-handshake-token restart race entirely host-side, fail-closed comparison logic untouched. Full unit suite (611 examples) and both required real-Docker integration specs pass; container logs directly confirm the fix.
           git:
