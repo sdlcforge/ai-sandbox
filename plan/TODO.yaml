@@ -40,7 +40,7 @@ phases:
           slug: update-architecture-docs
           title: Update Architecture Docs
           path: phase-02-doc-updates/001-update-architecture-docs.md
-          done: false
+          done: true
           tier: sonnet-high
           digest: 'Updated docs/architecture.md''s Egress firewall section: narrowed the overstated race-free-across-restarts claim to race-free-within-a-single-boot, and added a new paragraph naming the actual restart-race root cause and the shipped remedy (reset_firewall_handshake() at its three call sites, plus should_reset_firewall_handshake()''s idempotent-start guard from the phase-01 follow-up task).'
           git:
