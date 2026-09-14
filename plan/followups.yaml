@@ -938,15 +938,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Flow-side feedback items (informational hand-off for the separate flow project''s own plan, not actionable on the ai-sandbox side): (1) flow-claude setup is now a real prerequisite for --sandbox and must be checked/reported clearly; (2) the input contract AI_SANDBOX_CLAUDE_TOKEN_FILE requires in-place writes, contradicting flow-claude''s own account-config.sh mktemp+mv atomic-write convention; (3) ANTHROPIC_API_KEY is passed into every container and outranks the placed credential in headless mode - flow should consider suppressing it for sandbox launches or documenting the precedence loudly.'
-    - title: stop is a one-way door
-      id: 2ST6
-      date: "2026-09-13"
-      tags:
-        - type:bug
-        - priority:high
-        - cross-repo/origin:flow
-        - effort:unspecified
-      text: '[src/, docker/, bin/ai-sandbox.sh] An instance is effectively single-boot: after its first stop, the <instance>_firewall-handshake volume''s handshake state is never re-armed (or the marker is never re-detected), so every subsequent start comes up, serves user-exec normally for about a minute, then exits 1 at ~66s. The container''s /etc/cont-init.d/03-init-firewall reports "error: firewall-init sidecar did not signal completion within 60s; refusing to start the sandbox without a confirmed egress firewall", while the firewall-init sidecar''s own log on that same boot reports "egress firewall applied and verified; wrote /var/lib/ai-sandbox-firewall/applied" -- so the marker is written and the waiting side never accepts it. The fail-closed posture itself is correct; refusing to run without a confirmed egress firewall is right. The defect is that the refusal fires on a firewall that was in fact applied. The only recovery is delete (which removes the handshake volume) plus a fresh create; a fresh volume boots cleanly every time and a reused one never does. Reproduced on three independent instances, each of which had been completely stable -- dozens of user-exec invocations, RestartCount=0 -- until its first stop. The poisoning is triggered by the first stop regardless of how long or how heavily the instance had been used beforehand.'
     - title: start returns before container usable
       id: fFSX
       date: "2026-09-13"
