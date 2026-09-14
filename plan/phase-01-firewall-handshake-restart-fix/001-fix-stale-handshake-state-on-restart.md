@@ -282,3 +282,100 @@ is unrelated to what this spec verifies).
 ## Metadata
 
 architectural_impact: true
+
+## Status
+
+Implementation outcome: **succeeded**. Date: 2026-09-14.
+
+- Added `reset_firewall_handshake()` to `src/utils.sh` (placed after
+  `do_clean_images()`, immediately before `cleanup_stale_container()`):
+  computes the volume name exactly as `src/index.sh`'s `delete`/`clean` arms
+  do (`"${COMPOSE_PROJECT}_firewall-handshake"`), no-ops without creating the
+  volume when `docker volume inspect` fails, otherwise clears
+  `expected-token`/`applied`/`applied-ipv6` from the volume via a throwaway
+  `docker run --rm -u root --entrypoint sh -v <vol>:<marker_dir>
+  "${AI_SANDBOX_IMAGE_TAG}" ...` (marker dir derived from
+  `AI_SANDBOX_FIREWALL_MARKER_DIR`, defaulting to
+  `/var/lib/ai-sandbox-firewall`, per the Assumptions section), and is
+  best-effort (a failed clearing `docker run` prints a `warn:` to stderr and
+  returns success rather than aborting the caller).
+- Wired the new helper into all three call sites in the exact order the
+  Requirements specify: `src/index.sh`'s `start`/`enter` arm (after
+  `ensure_image`/`cleanup_stale_container`, before
+  `up -d --remove-orphans`), `src/utils.sh`'s `fix_ssh()` (before
+  `up -d --force-recreate --no-deps ai-sandbox firewall-init`), and
+  `src/create.sh`'s `do_create()` (after `ensure_image || return $?`, before
+  `up -d --remove-orphans`).
+- Did not touch `docker/init-firewall-sidecar.sh` or
+  `docker/rootfs/etc/cont-init.d/03-init-firewall`'s comparison logic at all,
+  per Requirement 3 — the fix is entirely host-side. The live Docker
+  validation below confirms the root-cause diagnosis in
+  `plan/notes/root-cause-analysis.md` without needing any change to the
+  in-container scripts.
+- `make build` run after every `src/` edit.
+- Unit tests (`test/unit/ai_sandbox_spec.sh`): added a `Describe
+  'reset_firewall_handshake()'` block (no-op on missing volume without
+  creating it, the clearing `docker run`'s exact flags/mount/target files,
+  `AI_SANDBOX_FIREWALL_MARKER_DIR` override, and the best-effort
+  warn-but-succeed failure path), plus one ordering-regression `It` in each
+  of the `fix_ssh()` and (new) `do_create()` Describe blocks proving the
+  reset happens before the corresponding `up -d`. The pre-existing
+  `fix_ssh()` "-p flag" test needed no changes (its stub already silently
+  no-ops non-`compose` docker invocations, so it stays valid and passing
+  unmodified). Because `reset_firewall_handshake()`'s own docker calls are
+  deliberately silenced (`>/dev/null 2>&1`) at their call sites, the new
+  ordering tests record invocations into a `CALL_LOG` variable (unaffected
+  by redirection) rather than via stdout capture — a `printf`-to-stdout stub
+  would otherwise assert vacuously against swallowed output. Full suite:
+  `shellspec test/unit/ai_sandbox_spec.sh` → 611 examples, 0 failures.
+- Added `test/integration/firewall_handshake_restart_spec.sh`: creates a
+  fresh named instance, confirms a clean boot, then runs the `stop`/`start`
+  cycle **twice** on the same instance (per the followup's explicit
+  requirement to rule out a fix that merely shifts the failure to the second
+  restart), asserting at each step — via `docker inspect`'s actual running
+  state, not `start`'s exit code — that the container reaches and stays in a
+  running state past `AI_SANDBOX_FIREWALL_WAIT_TIMEOUT` (60s default) plus an
+  80s margin, comfortably past the reported ~66s failure point. Run directly
+  against a real Docker daemon (`HOME=<staged-home> shellspec
+  test/integration/firewall_handshake_restart_spec.sh`, preflighted via
+  `./bin/ai-sandbox.sh detail --test-check`): **6 examples, 0 failures**.
+  Container logs from the first and second restarts both show
+  `egress firewall confirmed applied by firewall-init sidecar` immediately
+  (not a 60s timeout), confirming the fix in practice. Also re-ran the
+  pre-existing `test/integration/firewall_fail_closed_spec.sh` (the fail-closed
+  guard this task must not weaken): **7 examples, 0 failures**.
+- `make lint` (shellcheck across `src/`, `docker/`, `test/`): clean, no
+  findings.
+- The full `make test.integration` suite (every file under `test/integration`)
+  was not run in its entirety — it exercises many unrelated capabilities
+  (docker-proxy, profiles, chromium, etc.) with a total runtime well beyond
+  what this task's scope needs, and the task doc's own Validation section
+  only names the new spec and the fail-closed spec explicitly. Both of those
+  were run directly against a real Docker daemon per the Validation section's
+  "(or a direct `shellspec` invocation of that file)" allowance, per the
+  Assumptions section's requirement that live Docker validation actually run
+  rather than being skipped.
+
+### Assumptions applied
+
+- Followed the task doc's suggested name/placement for
+  `reset_firewall_handshake()` (added to `src/utils.sh` near
+  `cleanup_stale_container()`/`fix_ssh()`).
+- The three filenames cleared (`expected-token`, `applied`, `applied-ipv6`)
+  and the marker directory derivation (`AI_SANDBOX_FIREWALL_MARKER_DIR`,
+  defaulting to `/var/lib/ai-sandbox-firewall`) match
+  `docker/init-firewall-sidecar.sh`'s and `03-init-firewall`'s own constants
+  exactly, as instructed.
+- The live Docker validation (create → stop/start → stop/start,
+  `test/integration/firewall_handshake_restart_spec.sh`) confirms the
+  root-cause diagnosis in `plan/notes/root-cause-analysis.md` — no
+  contradiction was found; the fix resolved the reported symptom on both
+  restart cycles.
+
+### Notes for the manager
+
+- No deviations from the task doc's Requirements. No unrelated issues were
+  discovered during implementation.
+- `docs/architecture.md`'s "Egress firewall" section documentation update is
+  explicitly out of scope for this task (left to the plan's separate
+  `doc-updates` phase per the task doc's own References section).
