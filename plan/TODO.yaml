@@ -27,7 +27,8 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/restart-firewall-handshake-01-002
-            commit: []
+            commit:
+                - 3e763f6
             merge: null
     - number: 2
       slug: doc-updates
