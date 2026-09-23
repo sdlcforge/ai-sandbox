@@ -71,7 +71,7 @@ phases:
             branch: plan/decided-followups-02-002
             commit:
                 - d052350
-            merge: null
+            merge: 360dbcd7fe94463aea0a24e1a92479602e3ce3df
         - number: 3
           slug: block-start-until-cont-init-completes
           title: Block Start Until Cont-Init Completes
