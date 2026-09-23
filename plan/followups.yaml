@@ -31,12 +31,12 @@ items:
       id: RbKz
       date: "2026-07-10"
       tags:
-        - type:security
+        - type:documentation
         - priority:unspecified
         - effort:unspecified
         - plan/phase:firewall-enforcement
         - plan/phase:allow-egress-flag
-      text: '[phase-review, phase-01-firewall-enforcement security-002 & phase-03-allow-egress-flag security-001] No CIDR/prefix-length breadth floor is validated across the two mechanisms that can widen egress: (1) neither bin/profile-installer.js''s network.allow schema check nor docker/init-firewall.sh''s marketplace/network.allow ACCEPT-rule loops validate CIDR breadth -- a profile with network.allow: ["0.0.0.0/0"] silently and completely defeats the port-443 default-deny scoping; (2) is_valid_ipv4_cidr() (--allow-egress) accepts any prefix 0-32 with no lower bound, so --allow-egress 0.0.0.0/0:443 opens the port to the entire IPv4 space in one invocation. Neither is externally exploitable (profile author / --allow-egress operator is the same trust level as the sandbox operator), and the --allow-egress case is an explicit, test-exercised Requirement 1 design choice, not a bug. Worth a single manager/product decision to ratify a consistent fix across both call sites: warn/reject below a reasonable prefix floor (e.g. /16 or /24), or explicitly document that CIDR breadth is the operator''s own responsibility.'
+      text: 'DECIDED (2026-09-23): document only, no validation floor added. Neither bin/profile-installer.js''s network.allow schema check nor docker/init-firewall.sh''s marketplace/network.allow ACCEPT-rule loops validate CIDR breadth (a profile with network.allow: ["0.0.0.0/0"] silently defeats default-deny scoping), and is_valid_ipv4_cidr() (--allow-egress) accepts any prefix 0-32 with no lower bound. Manager/user decision: leave both as-is (the --allow-egress breadth is an existing, tested Requirement 1 design choice) and instead document that CIDR breadth is the operator''s own responsibility, on the same footing as README''s existing --allow-egress security-caveat language. Next session: add this documentation to README.md''s Network access "Security caveat" section (and docs/ai-sandbox-profiles-spec.md''s network.allow section if it doesn''t already carry an equivalent caveat).'
     - title: Non-atomic firewall flush window
       id: NlrG
       date: "2026-07-10"
