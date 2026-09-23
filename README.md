@@ -637,11 +637,12 @@ ai-sandbox start --add-host otel-collector:192.168.65.254 --allow-egress 192.168
 - **`--add-host <name>:<ip>`** — repeatable CLI flag that pins a
   caller-chosen hostname to a literal IPv4 address in the container's
   `/etc/hosts` (name *resolution* only). It does not by itself grant egress
-  — reaching the pinned IP still requires `--allow-egress <ip>:<port>`,
-  unless the pinned name is paired with `host-access`, which already covers
-  both resolution and egress for `host.docker.internal`.
-  `host.docker.internal` itself is a reserved name and cannot be pinned via
-  `--add-host` — it's already statically mapped. See
+  — reaching the pinned IP still requires `--allow-egress <ip>:<port>`.
+  `host.docker.internal` is a reserved name and cannot be pinned via
+  `--add-host` — it's already statically mapped, and the `host-access`
+  capability already covers both resolution and egress for it, so no
+  `--add-host`/`--allow-egress` pairing is needed for that one destination.
+  See
   [`docs/architecture.md`'s "Caller-pinned host reachability: `--add-host`"](docs/architecture.md#caller-pinned-host-reachability---add-host)
   for the full mechanism.
 
