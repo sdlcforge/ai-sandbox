@@ -6,3 +6,7 @@ phases:
       slug: fail-closed-boot-ordering
       title: Fail-Closed Boot Ordering - Critical Security Fix
       tasks: []
+    - number: 2
+      slug: decided-followup-fixes
+      title: Decided Followup Fixes
+      tasks: []
