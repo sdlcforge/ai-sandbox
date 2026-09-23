@@ -48,3 +48,20 @@ Files and the exact sections this task owns (other Phase 2 tasks edit other part
 - `README.md` `## Network access` → `### Security caveat`.
 - `docs/ai-sandbox-profiles-spec.md` `#### network (object)` and `### Merge rules by field type`.
 - `bin/profile-installer.js` `compose()` / `validateMounts()`: confirms the ratified behavior (`validateMounts` runs on post-merge winners only).
+
+## Status
+
+**Implementation outcome:** succeeded
+
+**Date:** 2026-09-23
+
+**Validation summary:** All checks passed.
+- `git diff --stat` touches only `README.md` and `docs/ai-sandbox-profiles-spec.md` (5 insertions, 1 deletion)
+- "responsib" wording appears in both files (operator/profile author responsibility for CIDR breadth)
+- "re-opened" ruling appears in the Destination-keyed list row of the merge-rules table
+- Destination-keyed list row maintains valid Markdown table structure (pipe count unchanged)
+- Other `### Security caveat` subsections (Docker access, Claude Code credentials) are unchanged
+
+**Affected source files:**
+- `README.md` (Network access → Security caveat)
+- `docs/ai-sandbox-profiles-spec.md` (network object caveat paragraph + merge-rules table)

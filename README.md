@@ -663,6 +663,8 @@ every IPv4 destination on that port. Prefer a single host/IP or the
 narrowest CIDR that covers your actual destination; the flag will not
 narrow it for you.
 
+The same breadth responsibility applies to profile `network.allow` entries: they are applied verbatim on port 443 with no validation floor, so a profile entry like `0.0.0.0/0` defeats the default-deny scoping for that port. The profile validator and the firewall will not narrow or reject a CIDR regardless of width — choosing the right breadth is the operator's responsibility for both `network.allow` and `--allow-egress`.
+
 ## Current limitations and goals
 
 - *OS support*: `ai-sandbox` is currently developed and tested on macOS. It may work on Linux, but this is untested. Full support for both Linux and Windows is planned.
