@@ -11,7 +11,7 @@ phases:
           slug: halt-boot-on-firewall-failure
           title: Halt Boot On Firewall Failure
           path: phase-01-fail-closed-boot-ordering/001-halt-boot-on-firewall-failure.md
-          done: false
+          done: true
           tier: opus-high
           digest: 'When 03-init-firewall cannot confirm the firewall, it now stops the boot itself: writes exit code 1 to /run/s6-linux-init-container-results/exitcode, calls /run/s6/basedir/bin/halt, and exits 1. Since that halt cannot take effect until s6''s cont-init runner finishes stepping through every later script, each stage after 03 now starts with a gate command, /usr/local/libexec/ai-sandbox/require-egress-firewall, which refuses to run unless a per-boot confirmation file exists; 03 deletes that file before waiting and writes it only after the nonce/token handshake succeeds. S6_BEHAVIOUR_IF_STAGE2_FAILS=2 stays as the backstop. A new unit spec fails if any stage ordered after 03 does not call the gate first. Handshake protocol unchanged, no capability added. Verified: 03 gave up at ~t+5.1s, all five later stages refused within ~11ms, container exited code 1 ~8.2s total, no 04-write-credentials probe line observed.'
           git:
