@@ -31,11 +31,13 @@ phases:
           slug: close-raw-exec-boot-window
           title: Close Raw-Exec Boot Window
           path: phase-01-fail-closed-boot-ordering/003-close-raw-exec-boot-window.md
-          done: false
+          done: true
           tier: opus-high
+          digest: Sidecar now applies an atomic iptables-restore baseline (loopback+DNS+DROP) before its token wait via init-firewall.sh --baseline; init-firewall.sh no longer flushes OUTPUT, builds rules in staging chains (AIS_STAGE_*) then atomically promotes via iptables-restore refusing unless OUTPUT ends -j DROP. W2/W3/W4 windows are now zero; W1 (container start to sidecar start) measured median 181.9ms/max 211.8ms, recorded as accepted residual per user decision. Ruleset identical as a set pre/post change. Idempotent enter/start no longer drops live firewall (64/64 curls ok across re-run, 6875/6875 samples closed).
           git:
-            branch: null
-            commit: []
+            branch: plan/decided-followups-01-003
+            commit:
+                - 4f9f603
             merge: null
     - number: 2
       slug: decided-followup-fixes
