@@ -912,3 +912,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: '[low, owned by siblings] A session attached during the wait can forge the confirmation file via docker exec + sudo touch, letting stages 04-11 run (no service starts, no new privilege gained since that session already has root/egress). Optional hardening: halt_boot could rm -f the confirmation file.'
+    - title: '[owned by siblings, relevant to fFSX] docker '
+      id: BtSU
+      date: "2026-09-23"
+      tags:
+        - type:ambiguity
+        - plan/phase:fail-closed-boot-ordering
+        - plan/slug:decided-followups
+        - priority:unspecified
+        - effort:unspecified
+      text: '[owned by siblings, relevant to fFSX] docker exec can still attach during the ~3s halt grace after 03 fails, with egress equal to whatever the sidecar had achieved (baseline, or fully open if sidecar died before baseline). Confirms launcher start/fix-ssh currently exit 0 on a boot that then halts - fFSX (Phase 2 task 003) needs to fix this.'
