@@ -26,6 +26,16 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 3
+          slug: close-raw-exec-boot-window
+          title: Close Raw-Exec Boot Window
+          path: phase-01-fail-closed-boot-ordering/003-close-raw-exec-boot-window.md
+          done: false
+          tier: opus-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 2
       slug: decided-followup-fixes
       title: Decided Followup Fixes
