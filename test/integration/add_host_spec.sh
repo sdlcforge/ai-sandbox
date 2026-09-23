@@ -34,21 +34,6 @@
 # a mocked `docker inspect`, with no behavior a real container boot would add
 # to the assertion.
 Describe '--add-host' integration
-  # test/spec_helper.sh's own `source .../unique-instance-name.sh` line is
-  # not actually reached by ShellSpec at runtime: .shellspec sets
-  # `--default-path test` but never `--helperdir test` (ShellSpec's
-  # spec_helper.sh auto-load defaults to a "spec" helperdir, which doesn't
-  # exist in this project), so spec_helper.sh is never auto-required and
-  # none of its top-level definitions (this one included) are available to
-  # any spec file as written. Confirmed empirically: unique_instance_name is
-  # "command not found" even inside a BeforeAll hook without this Include.
-  # Explicitly Include the helper directly instead (same technique
-  # lan_access_spec.sh already uses for compute_lan_cidr) -- this sidesteps
-  # the gap without touching the shared .shellspec/spec_helper.sh wiring,
-  # which is out of this task's file scope; see this task's report for the
-  # full finding.
-  Include "$PWD/test/integration/support/unique-instance-name.sh"
-
   test_name='myhost'
   # 192.168.65.254 is Docker Desktop's documented host-gateway IP on macOS
   # (the same address host.docker.internal itself resolves to) -- a stable,

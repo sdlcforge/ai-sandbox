@@ -2,13 +2,6 @@
 # shellcheck disable=SC2016 # we want unexpanded shell expressions sent into the container
 
 Describe 'Docker socket proxy (--profile docker)' integration
-  # unique_instance_name() (test/integration/support/unique-instance-name.sh)
-  # is sourced by test/spec_helper.sh, but .shellspec does not carry a
-  # project-wide `--require spec_helper`, so nothing auto-loads it -- an
-  # explicit Include is required in every spec that calls it, the same
-  # technique lan_access_spec.sh already uses to reach compute_lan_cidr()
-  # from bin/ai-sandbox.sh.
-  Include "$PWD/test/spec_helper.sh"
   # Per-run-unique instance name so two concurrent `make test.integration`
   # invocations don't collide on the shared default instance.
   instance_name="$(unique_instance_name docker-proxy)"

@@ -16,15 +16,6 @@
 # pre-existing flag-order parsing bug that makes docker_proxy_spec.sh's
 # `--profile <name> start` form unusable outside that file's own workaround.
 Describe 'lan-access capability (--profile lan-access)' integration
-  # Explicitly Include the naming helper rather than relying on
-  # test/spec_helper.sh's own source line, which .shellspec's missing
-  # `--helperdir test` currently makes unreachable at runtime -- see
-  # add_host_spec.sh's identical Include for the full explanation. (Distinct
-  # from the compute_lan_cidr Include further below, which sources
-  # bin/ai-sandbox.sh itself and is scoped to just the "active" Describe
-  # block below since only that block needs compute_lan_cidr.)
-  Include "$PWD/test/integration/support/unique-instance-name.sh"
-
   # A public IP address well outside any RFC1918 LAN range and already
   # covered as a "clearly outside the LAN" destination by other specs (see
   # web_search_spec.sh's public_host) -- guaranteed not to fall inside
