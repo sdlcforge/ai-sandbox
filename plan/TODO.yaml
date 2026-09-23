@@ -42,7 +42,7 @@ phases:
             branch: plan/doc-drift-fixes-01-003
             commit:
                 - "229e032"
-            merge: null
+            merge: 107acd417e00411bee789e4cf8dc064e4b73d1f1
         - number: 4
           slug: architecture-doc-updates
           title: Architecture Doc Updates
