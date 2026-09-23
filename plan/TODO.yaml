@@ -37,7 +37,8 @@ phases:
           tier: haiku-med
           git:
             branch: plan/doc-drift-fixes-01-003
-            commit: []
+            commit:
+                - "229e032"
             merge: null
         - number: 4
           slug: architecture-doc-updates
