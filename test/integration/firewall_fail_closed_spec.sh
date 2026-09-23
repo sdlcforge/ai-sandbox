@@ -248,6 +248,313 @@ Describe 'firewall fail-closed halt (FCGy, S6_BEHAVIOUR_IF_STAGE2_FAILS=2)' inte
     End
   End
 
+  # --- Adversarial failure shapes (plan decided-followups, phase 1 task 002) --
+  #
+  # The forced-failure block above has no sidecar at all. The three blocks
+  # below cover the other ways the handshake can fail without a firewall
+  # being confirmed for this boot, each still through the real image and
+  # s6-overlay: a sidecar that runs but dies before writing its marker, a
+  # marker carrying a stale or wrong token, and a restart of a container
+  # whose previous boot DID confirm the firewall (so a confirmation file from
+  # that boot is sitting in the writable layer). Each must halt exactly like
+  # the no-sidecar case.
+
+  # Echo the named container's logs from its CURRENT boot only. `docker logs`
+  # accumulates across `docker start`s, so a restarted container's earlier,
+  # successful boot must not satisfy (or mask) an assertion about this one.
+  container_logs_this_boot() {
+    local started
+    started="$(docker inspect -f '{{.State.StartedAt}}' "$1" 2>/dev/null)" || return 1
+    docker logs --since "${started}" "$1" 2>&1
+  }
+
+  # halted_within_bound for a given elapsed-seconds file (written by
+  # wait_until_stopped in each block's BeforeAll).
+  halted_within_bound_file() {
+    local elapsed
+    elapsed="$(cat "$1")"
+    printf 'stopped after ~%ss (bound %ss)\n' "${elapsed}" "${halt_bound_secs}"
+    [ -n "${elapsed}" ] && [ "${elapsed}" -le "${halt_bound_secs}" ]
+  }
+
+  # Run a root shell snippet against a handshake volume from a throwaway
+  # container of the same image (the marker directory is root-only, 0700).
+  on_handshake_volume() {
+    local img="$1" vol="$2" script="$3"
+    docker run --rm -u root --entrypoint sh -v "${vol}:/var/lib/ai-sandbox-firewall" "${img}" -c "${script}"
+  }
+
+  Describe 'with the firewall-init sidecar present but failing before it writes the marker'
+    # The real sidecar entrypoint (docker/init-firewall-sidecar.sh) runs,
+    # shares the container's network namespace and handshake volume exactly as
+    # compose wires it, applies the real baseline, and reads this boot's
+    # token -- then the full init-firewall.sh run fails (a test-only stand-in,
+    # test/integration/support/firewall-sidecar-sabotage.sh, is bind-mounted
+    # over it). The sidecar exits nonzero with no marker, so 03 times out.
+    sidecar_fail_container="$(unique_instance_name firewall-sidecarfail)"
+    sidecar_fail_sidecar="${sidecar_fail_container}-fw"
+    sidecar_fail_volume="${sidecar_fail_container}-handshake"
+    sidecar_fail_elapsed_file="${TMPDIR:-/tmp}/${sidecar_fail_container}.halt-elapsed"
+
+    start_sidecar_fail_container() {
+      local img root="${SHELLSPEC_PROJECT_ROOT:-$PWD}"
+      img="$(resolve_ai_sandbox_image)" || return 1
+      remove_sidecar_fail_container
+      docker run -d --name "${sidecar_fail_container}" \
+        -v "${sidecar_fail_volume}:/var/lib/ai-sandbox-firewall" \
+        -e AI_SANDBOX_FIREWALL_WAIT_TIMEOUT="${wait_timeout}" \
+        -e AI_SANDBOX_CREDENTIALS_JSON_B64="${probe_credentials_b64}" \
+        "${img}" >/dev/null || return 1
+      docker run -d --name "${sidecar_fail_sidecar}" \
+        --network "container:${sidecar_fail_container}" \
+        --cap-add NET_ADMIN --user root \
+        -v "${sidecar_fail_volume}:/var/lib/ai-sandbox-firewall" \
+        -v "${root}/test/integration/support/firewall-sidecar-sabotage.sh:/usr/local/bin/init-firewall.sh:ro" \
+        -v "${root}/docker/init-firewall.sh:/opt/ai-sandbox-test/init-firewall.real.sh:ro" \
+        --entrypoint /usr/local/bin/init-firewall-sidecar.sh \
+        "${img}" >/dev/null || return 1
+      wait_until_stopped "${sidecar_fail_container}" 90 > "${sidecar_fail_elapsed_file}"
+      # The sidecar gives up long before 03 does; make sure it has exited
+      # before its state is inspected.
+      wait_until_stopped "${sidecar_fail_sidecar}" 30 >/dev/null
+    }
+    remove_sidecar_fail_container() {
+      docker rm -f "${sidecar_fail_sidecar}" "${sidecar_fail_container}" >/dev/null 2>&1 || true
+      docker volume rm "${sidecar_fail_volume}" >/dev/null 2>&1 || true
+      rm -f "${sidecar_fail_elapsed_file}"
+    }
+    sidecar_evidence() {
+      docker inspect -f 'sidecar-exit={{.State.ExitCode}}' "${sidecar_fail_sidecar}" 2>&1
+      docker logs "${sidecar_fail_sidecar}" 2>&1
+    }
+    marker_absent() {
+      local img
+      img="$(resolve_ai_sandbox_image)" || return 1
+      on_handshake_volume "${img}" "${sidecar_fail_volume}" \
+        'if [ -e /var/lib/ai-sandbox-firewall/applied ]; then echo MARKER-PRESENT; else echo no-marker; fi'
+    }
+
+    BeforeAll 'start_sidecar_fail_container'
+    AfterAll 'remove_sidecar_fail_container'
+
+    It 'the sidecar really ran, applied its baseline, then exited nonzero'
+      When call sidecar_evidence
+      The output should include 'default-deny in place'
+      The output should include 'failing the full init-firewall.sh run on purpose'
+      The output should not include 'sidecar-exit=0'
+      The output should not include 'applied and verified'
+    End
+
+    It 'the sidecar wrote no completion marker'
+      When call marker_absent
+      The output should equal 'no-marker'
+    End
+
+    It 'halts the container, nonzero'
+      When call docker inspect -f '{{.State.Running}} {{.State.Status}} {{.State.ExitCode}}' "${sidecar_fail_container}"
+      The output should start with 'false exited'
+      The output should not include 'exited 0'
+    End
+
+    It 'halted promptly'
+      When call halted_within_bound_file "${sidecar_fail_elapsed_file}"
+      The output should include 'stopped after'
+      The status should be success
+    End
+
+    It 'never ran a stage after 03, and never reached the s6 services'
+      When call container_logs "${sidecar_fail_container}"
+      The output should include 'refusing to start the sandbox without a confirmed egress firewall'
+      The output should include '[04-write-credentials] not running: 03-init-firewall did not confirm the egress firewall'
+      The output should not include "${probe_line}"
+      The output should not include 'legacy-services successfully started'
+    End
+
+    It 'leaves no session reachable after the halt'
+      When call try_exec_session "${sidecar_fail_container}"
+      The output should not include 'REACHED'
+      The status should not be success
+    End
+  End
+
+  Describe 'with a stale previous-lifecycle marker and a wrong-token marker on the handshake volume'
+    # The handshake volume persists across lifecycles, so it can hold a
+    # previous boot's expected-token/applied/applied-ipv6. Seed exactly that,
+    # then, once this boot's 03 has written its fresh token, keep overwriting
+    # the marker with a WRONG token (a mis-signed or forged marker). Only a
+    # marker equal to this boot's token may open the gate.
+    stale_token_container="$(unique_instance_name firewall-staletoken)"
+    stale_token_writer="${stale_token_container}-w"
+    stale_token_volume="${stale_token_container}-handshake"
+    stale_token_elapsed_file="${TMPDIR:-/tmp}/${stale_token_container}.halt-elapsed"
+    stale_token='00000000-0000-4000-8000-000000000000'
+
+    start_stale_token_container() {
+      local img
+      img="$(resolve_ai_sandbox_image)" || return 1
+      remove_stale_token_container
+      on_handshake_volume "${img}" "${stale_token_volume}" "
+        d=/var/lib/ai-sandbox-firewall
+        chmod 700 \"\$d\"
+        echo '${stale_token}' > \"\$d/expected-token\"
+        echo '${stale_token}' > \"\$d/applied\"
+        echo '${stale_token} applied' > \"\$d/applied-ipv6\"" || return 1
+      docker run -d --name "${stale_token_container}" \
+        -v "${stale_token_volume}:/var/lib/ai-sandbox-firewall" \
+        -e AI_SANDBOX_FIREWALL_WAIT_TIMEOUT="${wait_timeout}" \
+        -e AI_SANDBOX_CREDENTIALS_JSON_B64="${probe_credentials_b64}" \
+        "${img}" >/dev/null || return 1
+      # Wrong-token writer: waits for this boot's fresh token to replace the
+      # stale one, then rewrites the marker with a different value every
+      # 0.5s until the wait has certainly expired.
+      docker run -d --name "${stale_token_writer}" -u root --entrypoint sh \
+        -v "${stale_token_volume}:/var/lib/ai-sandbox-firewall" \
+        "${img}" -c "
+          d=/var/lib/ai-sandbox-firewall; i=0
+          while [ \"\$(cat \"\$d/expected-token\" 2>/dev/null)\" = '${stale_token}' ] && [ \$i -lt 100 ]; do
+            sleep 0.1; i=\$((i + 1))
+          done
+          i=0
+          while [ \$i -lt $(( (wait_timeout + 5) * 2 )) ]; do
+            echo \"wrong-\$(cat /proc/sys/kernel/random/uuid)\" > \"\$d/applied\"
+            sleep 0.5; i=\$((i + 1))
+          done" >/dev/null || return 1
+      wait_until_stopped "${stale_token_container}" 90 > "${stale_token_elapsed_file}"
+    }
+    remove_stale_token_container() {
+      docker rm -f "${stale_token_writer}" "${stale_token_container}" >/dev/null 2>&1 || true
+      docker volume rm "${stale_token_volume}" >/dev/null 2>&1 || true
+      rm -f "${stale_token_elapsed_file}"
+    }
+    marker_content() {
+      local img
+      img="$(resolve_ai_sandbox_image)" || return 1
+      # shellcheck disable=SC2016 # expanded inside the throwaway container, not here
+      on_handshake_volume "${img}" "${stale_token_volume}" \
+        'd=/var/lib/ai-sandbox-firewall
+         t="$(cat "$d/expected-token")"; m="$(cat "$d/applied")"
+         echo "token=${t}"; echo "marker=${m}"
+         if [ "${m}" = "${t}" ]; then echo MARKER-MATCHES-TOKEN; else echo marker-mismatch; fi'
+    }
+
+    BeforeAll 'start_stale_token_container'
+    AfterAll 'remove_stale_token_container'
+
+    It 'the boot wrote a fresh token and the marker never carried it'
+      When call marker_content
+      The output should not include "token=${stale_token}"
+      The output should include 'marker=wrong-'
+      The output should include 'marker-mismatch'
+    End
+
+    It 'halts the container, nonzero'
+      When call docker inspect -f '{{.State.Running}} {{.State.Status}} {{.State.ExitCode}}' "${stale_token_container}"
+      The output should start with 'false exited'
+      The output should not include 'exited 0'
+    End
+
+    It 'halted promptly'
+      When call halted_within_bound_file "${stale_token_elapsed_file}"
+      The output should include 'stopped after'
+      The status should be success
+    End
+
+    It 'never accepted either marker and never ran a stage after 03'
+      When call container_logs "${stale_token_container}"
+      The output should not include 'egress firewall confirmed applied'
+      The output should include '[11-flow-tools-provision] not running: 03-init-firewall did not confirm the egress firewall'
+      The output should not include "${probe_line}"
+      The output should not include 'legacy-services successfully started'
+    End
+  End
+
+  Describe 'restarting a container whose previous boot confirmed the firewall'
+    # The per-boot confirmation file lives in the container's writable layer,
+    # which survives `docker stop`/`docker start`. 03-init-firewall must clear
+    # it before waiting, or the previous boot's confirmation would open the
+    # gate on a boot whose own handshake fails. First boot: confirmed (the
+    # same token echo the positive control below uses). Second boot, same
+    # container: nothing confirms it.
+    restart_container="$(unique_instance_name firewall-restartstale)"
+    restart_elapsed_file="${TMPDIR:-/tmp}/${restart_container}.halt-elapsed"
+    restart_first_boot_file="${TMPDIR:-/tmp}/${restart_container}.first-boot"
+
+    start_restart_container() {
+      local img elapsed=0
+      img="$(resolve_ai_sandbox_image)" || return 1
+      remove_restart_container
+      docker run -d --name "${restart_container}" \
+        -e AI_SANDBOX_FIREWALL_WAIT_TIMEOUT="${wait_timeout}" \
+        -e AI_SANDBOX_CREDENTIALS_JSON_B64="${probe_credentials_b64}" \
+        "${img}" >/dev/null || return 1
+      while [ "${elapsed}" -lt 30 ]; do
+        # shellcheck disable=SC2016 # expanded inside the container, not here
+        docker exec -u root "${restart_container}" sh -c '
+          d=/var/lib/ai-sandbox-firewall
+          t="$(cat "$d/expected-token" 2>/dev/null)" && [ -n "$t" ] &&
+            printf "%s\n" "$t" > "$d/applied"' >/dev/null 2>&1 && break
+        sleep 1
+        elapsed=$((elapsed + 1))
+      done
+      elapsed=0
+      while [ "${elapsed}" -lt 60 ]; do
+        docker logs "${restart_container}" 2>&1 | grep -q 'legacy-services successfully started' && break
+        sleep 1
+        elapsed=$((elapsed + 1))
+      done
+      # Evidence for the first boot, captured before the restart.
+      {
+        docker logs "${restart_container}" 2>&1
+        docker exec "${restart_container}" sh -c \
+          '[ -f /run/ai-sandbox/egress-firewall-confirmed ] && echo CONFIRMATION-FILE-PRESENT'
+      } > "${restart_first_boot_file}" 2>&1
+      docker stop "${restart_container}" >/dev/null || return 1
+      docker start "${restart_container}" >/dev/null || return 1
+      wait_until_stopped "${restart_container}" 90 > "${restart_elapsed_file}"
+    }
+    remove_restart_container() {
+      docker rm -f "${restart_container}" >/dev/null 2>&1 || true
+      rm -f "${restart_elapsed_file}" "${restart_first_boot_file}"
+    }
+
+    BeforeAll 'start_restart_container'
+    AfterAll 'remove_restart_container'
+
+    It 'the first boot was confirmed and left a confirmation file behind'
+      When call cat "${restart_first_boot_file}"
+      The output should include 'egress firewall confirmed applied'
+      The output should include "${probe_line}"
+      The output should include 'legacy-services successfully started'
+      The output should include 'CONFIRMATION-FILE-PRESENT'
+    End
+
+    It 'the restarted boot halts, nonzero'
+      When call docker inspect -f '{{.State.Running}} {{.State.Status}} {{.State.ExitCode}}' "${restart_container}"
+      The output should start with 'false exited'
+      The output should not include 'exited 0'
+    End
+
+    It 'the restarted boot halted promptly'
+      When call halted_within_bound_file "${restart_elapsed_file}"
+      The output should include 'stopped after'
+      The status should be success
+    End
+
+    It 'the stale confirmation did not open the gate on the restarted boot'
+      When call container_logs_this_boot "${restart_container}"
+      The output should include 'refusing to start the sandbox without a confirmed egress firewall'
+      The output should include '[04-write-credentials] not running: 03-init-firewall did not confirm the egress firewall'
+      The output should not include "${probe_line}"
+      The output should not include 'legacy-services successfully started'
+    End
+
+    It 'leaves no session reachable after the halt'
+      When call try_exec_session "${restart_container}"
+      The output should not include 'REACHED'
+      The status should not be success
+    End
+  End
+
   Describe 'positive control: a confirmed handshake opens the gate'
     # Stands in for the firewall-init sidecar's handshake step only: echoes
     # 03-init-firewall's per-boot token back into the marker, as
