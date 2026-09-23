@@ -974,3 +974,13 @@ items:
         - plan/slug:decided-followups
         - effort:unspecified
       text: '[suggestion, phase-02 gate re-run] Two cold-path (admin-command-only) spots spawn more jq processes than needed over small, already-in-memory JSON: (1) src/status.sh''s _render_status_human() mounts block runs jq four separate times over the same mounts_state_json (two `... | length` gating calls plus two `-r` row-extraction calls) - derive the gating booleans from whether the already-extracted TSV rows are non-empty instead of two extra length calls. (2) src/volume-override.sh''s _vo_write_mounts_state() spawns one `jq -n` per effective/dropped mount entry inside a bash for loop, then a final `jq -s ''.''` to assemble the array, instead of building each array with a single jq invocation over the parallel bash arrays. Both are negligible in absolute cost given typical mount-list sizes; recorded for a future cleanup pass, not urgent.'
+    - title: Further hardening of boot-complete marker
+      id: ZaSa
+      date: "2026-09-23"
+      tags:
+        - type:security
+        - priority:low
+        - plan/phase:phase-02-decided-followup-fixes
+        - plan/slug:decided-followups
+        - effort:unspecified
+      text: '[minor+suggestion, phase-02 gate re-run, within an already-accepted residual] Two optional hardenings for wait_for_container_ready()''s marker-freshness check (src/utils.sh), both within the explicitly-accepted in-container-root-forgery residual (docs/architecture.md, "Binding the marker to this boot" - see the 2026-09-23 correction describing the actual scope): (1) the mtime comparison follows symlinks and accepts a future-dated marker, letting a single in-container-root forgery persist across multiple later lifecycles rather than just the boot that planted it - cheap reader-side hardening: reject non-regular-file markers (`[ -f "$2" ] && [ ! -L "$2" ]`) and add an upper bound (`marker_epoch <= now`); have 12-mark-boot-complete rm -f a planted symlink before writing instead of following it. A more thorough but scope-changing fix would bind the marker by content (container ID) rather than mtime, but that requires changing the marker producer, which task 005 explicitly scoped out - would need a decision if pursued. (2) Both timestamps are truncated to whole seconds, so an undetected recreate starting within the same wall-clock second as the old boot''s marker write is not caught (narrow window, requires a concurrent launcher invocation) - GNU date/stat support sub-second precision if this is ever tightened; the content-binding fix in (1) would remove this too. Neither is reachable by anyone without root inside the container already, and egress stays default-deny once the sidecar''s baseline commits regardless.'
