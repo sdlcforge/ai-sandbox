@@ -5,6 +5,7 @@ phases:
     - number: 1
       slug: fail-closed-boot-ordering
       title: Fail-Closed Boot Ordering - Critical Security Fix
+      diff_base: 524dbedc0c682fb179feeddfaee5e58797762c7b
       tasks:
         - number: 1
           slug: halt-boot-on-firewall-failure
