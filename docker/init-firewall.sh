@@ -52,7 +52,12 @@
 # the catch-all DROP (dead), and the promote step replaces OUTPUT wholesale, so
 # it would never take effect. A new sub-chain is created as
 # "${STAGE_PREFIX}<NAME>" and becomes AI_SANDBOX_<NAME> on promote (see the
-# web-search block).
+# web-search block). If the target host sits behind a shared CDN/anycast edge
+# routed by SNI rather than destination IP (Cloudflare, etc.), an
+# unconditional per-IP ACCEPT there is a wider grant than it looks -- see the
+# registry.npmjs.org block (section 2.6) for that reasoning and its gated
+# shape (`_claude_binary_prebaked()`, defined below the other helpers): do not
+# assume the proxy.golang.org block is always the right shape to copy.
 set -euo pipefail  # Exit on error, undefined vars, and pipeline failures
 IFS=$'\n\t'        # Stricter word splitting (excludes space to handle filenames safely)
 
@@ -193,6 +198,47 @@ _promote_staged_chains() {
     fi
     printf '%s\n' "${table}" | iptables-restore
 }
+
+# Whether the `claude` binary this image pre-bakes at build time
+# (docker/Dockerfile.base layer 10) is present at the same path
+# docker/rootfs/etc/cont-init.d/05-install-claude itself checks
+# (${HOST_HOME}/.bun/bin/claude). Gates the registry.npmjs.org allow-list
+# entry below (section 2.6, security-002) -- see that section's comment for
+# why the entry must not be unconditional.
+#
+# The firewall-init sidecar (docker/docker-compose.yaml) runs the exact same
+# image tag as ai-sandbox and mounts nothing over ${HOST_HOME}/.bun, so this
+# checks the identical image-baked filesystem fact 05-install-claude would
+# see -- no extra ENV or compose plumbing is needed to get a build-time
+# signal into the sidecar; it already has direct, reliable read access to it
+# (confirmed empirically during this task's implementation: two independent
+# containers started from the same image tag, with no shared volume over the
+# checked path, see the identical baked file -- a basic consequence of
+# Docker's layered filesystem model, not something specific to this image).
+# HOST_HOME itself is a baked ENV (docker/Dockerfile.base), not a
+# runtime-supplied var, so it is present in the sidecar the same way it is in
+# ai-sandbox.
+#
+# Unset/empty HOST_HOME (should never happen, given the above) is treated as
+# "binary present" -- i.e. skip the allow-list entry -- so a detection
+# failure narrows the egress surface rather than widening it: the whole
+# point of gating this entry is to avoid an unconditional ACCEPT to a shared
+# Cloudflare edge, so an uncertain signal must fail toward "don't add the
+# rule", not toward "add it anyway".
+_claude_binary_prebaked() {
+    [ -z "${HOST_HOME:-}" ] && return 0
+    [ -x "${HOST_HOME}/.bun/bin/claude" ]
+}
+
+# Test hook: when sourced with __SOURCED__ set (test/spec_helper.sh's
+# spec_helper_configure(), the same convention src/index.sh establishes),
+# return here so a unit spec can `Include` this file to exercise
+# _claude_binary_prebaked() (and the other helpers above) in isolation,
+# without running any iptables/getent command below. Not exported by
+# spec_helper.sh for the same reason src/index.sh's own guard isn't: a real,
+# separately-exec'd `init-firewall.sh` invocation must never see it set. A
+# no-op in every real invocation, where __SOURCED__ is unset.
+${__SOURCED__:+return}
 
 case "${1:-}" in
     '')
@@ -347,7 +393,8 @@ else
     done <<< "${_proxy_golang_org_resolved}"
 fi
 
-# 2.6. registry.npmjs.org (npm registry, followup AK1Z)
+# 2.6. registry.npmjs.org (npm registry, followup AK1Z, gated per
+# security-002)
 #
 # Consumer: docker/rootfs/etc/cont-init.d/05-install-claude's runtime
 # fallback. That script installs claude at build time (Dockerfile.base layer
@@ -358,7 +405,7 @@ fi
 # non-fatal warning by 05-install-claude, per its own fail-soft contract) --
 # this entry makes it actually succeed instead.
 #
-# Verified empirically (see this task's Status section for the method and
+# Verified empirically (see AK1Z task 001's Status section for the method and
 # raw evidence): running the real fallback command -- clean bun cache, HOME
 # set the way 05-install-claude sets it -- under `strace -f -e trace=connect`
 # shows every connection lands on an address `getent ahostsv4
@@ -368,25 +415,45 @@ fi
 # optional dependency or postinstall download from a separate host, so
 # registry.npmjs.org is the only host this entry needs to allow-list.
 #
-# Unconditional, not capability-gated: 05-install-claude's fallback is a
-# fixed part of the platform's own bootstrap path -- it runs on every boot
-# where claude is missing from the image, not behind a per-user/per-profile
-# opt-in -- the same posture as the proxy.golang.org entry above.
+# GATED on the pre-baked claude binary's absence (security-002), NOT
+# unconditional like proxy.golang.org above. Task 001 originally added this
+# entry unconditionally, following the proxy.golang.org precedent, but a
+# follow-up boundary-gate security review (finding security-002, major)
+# found that precedent doesn't transfer here: every address
+# registry.npmjs.org resolves to sits behind Cloudflare's shared anycast edge
+# (104.16.0.0/13), and Cloudflare routes HTTPS by SNI/Host header, not by
+# destination IP. A per-IP ACCEPT rule to a shared Cloudflare edge address is
+# therefore not scoped to registry.npmjs.org traffic specifically -- it is
+# effectively an ACCEPT for *any* hostname an attacker can get Cloudflare to
+# proxy from that same edge (including one on a free Cloudflare account), for
+# the whole container lifetime. That residual is worth accepting only when
+# the fallback this entry exists to serve can actually run -- and on every
+# image built from the current docker/Dockerfile.base, layer 10 already
+# pre-installs claude at build time, so 05-install-claude's fallback is a
+# no-op and this entry would otherwise widen every sandbox's default egress
+# surface to serve a code path that normally never executes. Gating on
+# _claude_binary_prebaked() (defined above, near the other helpers) --
+# checking the identical build-time-baked path 05-install-claude itself
+# checks -- closes that gap: the entry is added only when the fallback it
+# serves is actually reachable. See docs/architecture.md's "Rule shape"
+# paragraph for the reader-facing version of this rationale.
 #
-# Resolved per-boot via `getent ahostsv4`, not hardcoded as a CIDR: unlike
-# github.com/anthropic.com above, registry.npmjs.org has no narrow, dedicated,
-# stable CIDR of its own to pin -- empirically, every address this task's
-# verification observed falls inside Cloudflare's shared CDN edge
-# (104.16.0.0/13), and hardcoding a slice of a broad, shared-service CDN
-# range is exactly the CIDR-breadth risk the proxy.golang.org block above
-# (and followup eDtU) rejects. `ahostsv4`, not `getent hosts`: confirmed
-# empirically (same finding as the proxy.golang.org and host-access blocks)
-# that this image's `getent hosts registry.npmjs.org` returns only an IPv6
-# address, even though the host also has IPv4 (A) records.
+# Still resolved per-boot via `getent ahostsv4`, not hardcoded as a CIDR, on
+# the (now-gated) path where it is added: unlike github.com/anthropic.com
+# above, registry.npmjs.org has no narrow, dedicated, stable CIDR of its own
+# to pin, and hardcoding a slice of a broad, shared-service CDN range would
+# be exactly the CIDR-breadth risk the proxy.golang.org block above (and
+# followup eDtU) rejects -- independent of, and in addition to, the
+# SNI-fronting reasoning above for why the entry is gated at all. `ahostsv4`,
+# not `getent hosts`: confirmed empirically (same finding as the
+# proxy.golang.org and host-access blocks) that this image's `getent hosts
+# registry.npmjs.org` returns only an IPv6 address, even though the host also
+# has IPv4 (A) records.
 #
 # One-shot resolution caveat: like proxy.golang.org, this address list is
-# resolved once, here, at container-init time. A Cloudflare IP rotation
-# after boot is not covered until the container is recreated.
+# resolved once, here, at container-init time, on a boot where the entry is
+# added at all. A Cloudflare IP rotation after boot is not covered until the
+# container is recreated.
 #
 # `sort -u`, not `head -n1`: ahostsv4 repeats each IP once per socket type
 # (STREAM/DGRAM/RAW); `sort -u` collapses that down to the distinct resolved
@@ -396,13 +463,17 @@ fi
 # hazard the proxy.golang.org block documents -- a resolution failure here
 # must not abort container startup; 05-install-claude's own fallback is
 # already best-effort (warn-and-continue) when claude can't be installed.
-_registry_npmjs_org_resolved="$(getent ahostsv4 registry.npmjs.org 2>/dev/null | awk '{print $1}' | sort -u || true)"
-if [ -z "${_registry_npmjs_org_resolved}" ]; then
-    echo "init-firewall.sh: registry.npmjs.org did not resolve; skipping"
+if _claude_binary_prebaked; then
+    echo "init-firewall.sh: claude binary pre-baked at ${HOST_HOME:-<unset>}/.bun/bin/claude; 05-install-claude's bun-install fallback is unreachable, skipping registry.npmjs.org allow-list entry (security-002)"
 else
-    while IFS= read -r _registry_npmjs_org_ip; do
-        iptables -A "${STAGE_OUTPUT}" -p tcp -d "${_registry_npmjs_org_ip}" --dport 443 -j ACCEPT || true   # Allow HTTPS to registry.npmjs.org
-    done <<< "${_registry_npmjs_org_resolved}"
+    _registry_npmjs_org_resolved="$(getent ahostsv4 registry.npmjs.org 2>/dev/null | awk '{print $1}' | sort -u || true)"
+    if [ -z "${_registry_npmjs_org_resolved}" ]; then
+        echo "init-firewall.sh: registry.npmjs.org did not resolve; skipping"
+    else
+        while IFS= read -r _registry_npmjs_org_ip; do
+            iptables -A "${STAGE_OUTPUT}" -p tcp -d "${_registry_npmjs_org_ip}" --dport 443 -j ACCEPT || true   # Allow HTTPS to registry.npmjs.org
+        done <<< "${_registry_npmjs_org_resolved}"
+    fi
 fi
 
 # 3. Loopback -- required for any process talking to itself/other local

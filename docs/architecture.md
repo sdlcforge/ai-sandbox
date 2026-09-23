@@ -444,12 +444,21 @@ scoped to one specific optional consumer rather than the tool's own baseline
 operation — a deliberately distinct third posture, see [Flow-tools
 provisioning: the `11-flow-tools-provision` stage and its firewall
 entry](#flow-tools-provisioning-the-11-flow-tools-provision-stage-and-its-firewall-entry)
-below), a per-boot `getent`-resolved `registry.npmjs.org` entry (also
-unconditional) serving `05-install-claude`'s runtime `bun install` fallback
-for images where the `claude` binary is missing (followup AK1Z; resolved
-per-boot rather than pinned to a CIDR because the host sits behind
-Cloudflare's shared CDN edge, with no narrow, dedicated range of its own),
-the `docker`
+below), a per-boot `getent`-resolved `registry.npmjs.org` entry serving
+`05-install-claude`'s runtime `bun install` fallback for images where the
+`claude` binary is missing (followup AK1Z) — unlike the entries above, this
+one is added only when that pre-baked binary is actually absent
+(security-002), because every address `registry.npmjs.org` resolves to sits
+behind Cloudflare's shared anycast edge, routed by SNI/Host header rather
+than destination IP: an unconditional per-IP `ACCEPT` there would function as
+an `ACCEPT` for any hostname an attacker can get Cloudflare to front from
+that same edge, not only `registry.npmjs.org`, for the whole container
+lifetime, so the rule is added only when `05-install-claude`'s fallback can
+actually run — which, on every image built from the project's current
+`docker/Dockerfile.base`, is never, since that image always pre-bakes
+`claude` at build time (resolved per-boot rather than pinned to a CIDR for
+the same reason as `proxy.golang.org` above: Cloudflare gives this host no
+narrow, dedicated range of its own), the `docker`
 capability's socket-proxy sidecar when active, and `network.allow`/marketplace
 hosts — ending with a logged catch-all `DROP` on `OUTPUT`. A mirrored `ip6tables` policy (loopback plus a
 logged catch-all `DROP`, deliberately with no other `ACCEPT` entries — no

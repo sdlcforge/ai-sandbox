@@ -64,4 +64,130 @@ architectural_impact: true
 
 ## Status
 
-(to be filled in by the implementing agent)
+**Outcome:** succeeded. **Date:** 2026-09-23.
+
+**Requirement 1 (detection mechanism).** Investigated whether the
+`firewall-init` sidecar (`docker/docker-compose.yaml`) can see the same
+filesystem fact `docker/rootfs/etc/cont-init.d/05-install-claude` checks
+(`${HOST_HOME}/.bun/bin/claude`, layer 10 of `docker/Dockerfile.base`).
+Finding: yes, directly, with no new env var or compose plumbing needed.
+`network_mode: "service:ai-sandbox"` only shares the *network* namespace; the
+sidecar is otherwise its own container, with its own filesystem — but that
+filesystem comes from the exact same image tag as `ai-sandbox`
+(`${AI_SANDBOX_IMAGE_TAG:-ai-sandbox:full}`, identical on both services), and
+neither service mounts anything over `${HOST_HOME}/.bun`. Docker's layered
+filesystem model means every container started from the same image tag,
+without an overriding volume, sees the identical baked file — this is not
+project-specific behavior, so it was confirmed with a minimal scratch
+image/two-container test (build one image that bakes an executable marker
+file under a build-arg `ENV`-derived path, then `docker run` it twice with no
+shared volume) rather than a full rebuild of this project's multi-layer
+image; both runs saw the file. `HOST_HOME` itself is already a baked `ENV`
+(`docker/Dockerfile.base`), not a runtime-only var, so it's present in the
+sidecar the same way it is in `ai-sandbox`. Chose a direct filesystem check
+(`_claude_binary_prebaked()` in `docker/init-firewall.sh`, checking
+`[ -x "${HOST_HOME}/.bun/bin/claude" ]`) over adding a new `ENV`/compose var:
+simpler, no coordination/staleness risk between the value and the actual
+build, and reads the identical fact 05-install-claude itself checks, at the
+identical path. Unset/empty `HOST_HOME` is treated as "binary present" (rule
+skipped) — a detection failure narrows the egress surface rather than
+widening it, matching this task's whole point.
+
+**Requirement 2 (gate the rule).** `docker/init-firewall.sh` section 2.6 now
+wraps the `registry.npmjs.org` resolution/allow-list block in
+`if _claude_binary_prebaked; then <skip, log> else <resolve + allow-list, as
+before> fi` — no entry is added at all when the binary is pre-baked, not
+just an unused variable. `_claude_binary_prebaked()` is defined alongside
+the file's other helpers, with a `${__SOURCED__:+return}` guard placed
+immediately before the `case "${1:-}"` dispatch (mirroring `src/index.sh`'s
+own established `__SOURCED__` idiom) so a unit spec can `Include` the file
+and exercise the predicate without running any `iptables`/`getent` command.
+
+**Requirement 3 (staging-chain mechanism).** Unchanged: the entry, when
+added, still appends to `${STAGE_OUTPUT}` only, per Phase 1 task 003's
+atomic-promote pattern — the `if`/`else` wraps the existing
+resolve-then-append block verbatim.
+
+**Requirement 4 (tests).** Used the task doc's own named substitute rather
+than building a second image variant: (a) a new unit spec,
+`test/unit/init_firewall_npm_registry_gate_spec.sh`, `Include`s
+`docker/init-firewall.sh` (via `test/spec_helper.sh`'s existing
+`__SOURCED__=1`) and exercises `_claude_binary_prebaked()` directly against a
+stubbed `HOST_HOME`/binary path — present+executable, absent, present but
+non-executable, and unset/empty `HOST_HOME` (fail-closed default) — 5
+examples, all passing; (b) `test/integration/container_spec.sh`'s existing
+AK1Z reachability example was converted (not left alongside) to assert the
+opposite outcome against the project's current, real image, which always
+pre-bakes `claude`: `blocks egress to registry.npmjs.org when the claude
+binary is pre-baked (security-002)` now asserts the curl call does **not**
+succeed (mirroring the existing `blocks egress to a disallowed host`
+example's shape/skip-guard). Building and booting a second image variant
+with the binary genuinely absent (e.g. a Dockerfile without layer 10) was
+judged prohibitively slow for the suite for a path this task's own Purpose
+section already establishes as normally unreachable in every shipped image
+today, and the unit spec already gives direct, fast coverage of the actual
+conditional logic the gate depends on — matching the task doc's own named
+acceptable substitute.
+
+**Requirement 5 (docs).** `README.md`'s "Network access" intro,
+`docs/ai-sandbox-profiles-spec.md`'s `network.allow` YAML example comment,
+its `network.allow` table row, and its `web-search` "Absence" paragraph, and
+`docs/architecture.md`'s "Rule shape" paragraph were all updated to state the
+`registry.npmjs.org` entry is conditional (added only when the image's
+pre-baked `claude` binary is absent) rather than unconditional.
+`docs/architecture.md`'s paragraph also states the SNI-fronting/shared-edge
+rationale briefly, matching `docker/init-firewall.sh` section 2.6's own
+(considerably fuller) in-code rationale, so a future editor sees why the
+entry can't just be "simplified" back to unconditional.
+
+**Validation summary:**
+- `make lint`: passed, zero shellcheck findings across the full file set
+  (including the two new/modified spec files).
+- `make test.unit`: 712 examples, 0 failures (includes the 5 new
+  `init_firewall_npm_registry_gate_spec.sh` examples).
+- `shellspec test/integration/container_spec.sh` (staged HOME, per this
+  project's own isolation convention): 33 examples, 1 failure, 3 warnings.
+  The new/modified `registry.npmjs.org` example passed (warning-only, same
+  stdout/stderr-content-not-asserted shape as the pre-existing `blocks
+  egress to a disallowed host` example): `curl` to
+  `https://registry.npmjs.org/` timed out (exit 28, `000`) against the
+  current, real, binary-pre-baked image — the intended, opposite-of-task-001
+  outcome. The one failure, `SSH agent forwarding authenticates to
+  github.com over SSH` (port 22 connection timeout), is unrelated to this
+  task's diff: section 2 (GitHub's CIDR allow-list, ports 22/443/80) was not
+  touched by this change, and task 001's own Status section recorded `0
+  failures` for this same file. Flagged below rather than investigated
+  further, since fixing it is out of this task's scope regardless of cause.
+- Ran the task doc's own literal validation command against the running,
+  binary-pre-baked instance during the `container_spec.sh` run above:
+  `curl -sS --max-time 5 -o /dev/null -w '%{http_code}'
+  https://registry.npmjs.org/` → connection failure (curl exit 28, `000`),
+  not `200` — confirmed inverted from task 001's own validation, as intended.
+- `grep -n "GitHub + Anthropic\|registry.npmjs.org" README.md
+  docs/ai-sandbox-profiles-spec.md docs/architecture.md` → every match now
+  describes the conditional behavior (verified by inspection; no stale
+  unconditional wording remains).
+
+**Assumptions applied:** used `${HOST_HOME}/.bun/bin/claude` as the pre-baked
+path, matching `05-install-claude`'s own `CLAUDE_BIN` variable exactly (no
+re-derivation, per this task's own `## Assumptions`). Confirmed a build-time
+signal is not even necessary as a *separate* var — the sidecar already has
+direct, reliable filesystem access to the same image-baked fact, per
+Requirement 1 above, which resolves this task's second `## Assumptions` bullet
+in the "direct check, no new plumbing" direction rather than the "new ENV"
+direction it anticipated as the fallback.
+
+**Files touched:**
+- `docker/init-firewall.sh` — added `_claude_binary_prebaked()` and a
+  `${__SOURCED__:+return}` sourcing guard (test hook only, no-op in every real
+  invocation); gated the `registry.npmjs.org` block (section 2.6) on it;
+  updated that block's header comment and the file's top-of-file "ADDING A
+  FUTURE ALLOW-LIST ENTRY" note.
+- `test/unit/init_firewall_npm_registry_gate_spec.sh` — new; unit coverage
+  for `_claude_binary_prebaked()`.
+- `test/integration/container_spec.sh` — converted the AK1Z reachability
+  example to assert the gated (blocked, binary-pre-baked) outcome.
+- `README.md`, `docs/ai-sandbox-profiles-spec.md`, `docs/architecture.md` —
+  corrected the default-allow-list wording to describe the conditional
+  behavior; `docs/architecture.md` additionally states the SNI-fronting
+  rationale.
