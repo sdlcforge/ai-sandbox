@@ -933,3 +933,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: config_overlay_ownership_spec.sh's bounded-poll workaround is now redundant (the launcher already waits for the full chain) but still correct; left alone to keep this task's diff scoped — candidate for a follow-up cleanup task.
+    - title: 'Inherited residual, out of this task''s scope:'
+      id: hUPy
+      date: "2026-09-23"
+      tags:
+        - type:ambiguity
+        - plan/phase:decided-followup-fixes
+        - plan/slug:decided-followups
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Inherited residual, out of this task''s scope: a hypothetical non-firewall stage hard failure would not stop the legacy cont-init runner from reaching 12-mark-boot-complete before the aggregate S6_BEHAVIOUR_IF_STAGE2_FAILS=2 halt catches up seconds later — wait_for_container_ready() could then report ready moments before the container stops. Not reachable by any stage in this image today. Fixing it would mean changing what a non-firewall stage does, which is Phase 1''s territory.'
