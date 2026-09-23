@@ -13,6 +13,7 @@ phases:
           path: phase-01-doc-drift-fixes/001-profiles-readme-table.md
           done: false
           tier: haiku-med
+          digest: Added three new rows to the profiles/README.md 'Available profiles' table documenting the web-search, host-access, and lan-access capability profiles. Descriptions were composed in the existing table's short, present-tense style and placed adjacent to other capability-granting profiles for consistent organization. All four validation checks passed without issues.
           git:
             branch: plan/doc-drift-fixes-01-001
             commit:
