@@ -667,16 +667,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'New data point for followup AQag''s family of issues: network_allow_spec.sh''s two ''user-exec --profile .../--add-marketplace ...'' examples now fail with ''sandbox-exec-shim: exec: --profile: not found'' - the spec file is unmodified from phase-03, but its invocation shape places --profile/--add-marketplace AFTER user-exec, which phase 5''s new argv-passthrough boundary now correctly treats as opaque passthrough to the inner command rather than ai-sandbox''s own flags (the old, buggy pre-phase-5 behavior this test apparently relied on). The fix is moving these flags before user-exec in the test''s own invocation - same stale-CLI-grammar category AQag already covers for three other files, just not previously observed for this one.'
-    - title: detail Mounts shows declared not effective
-      id: fism
-      date: "2026-09-06"
-      tags:
-        - type:bug
-        - priority:unspecified
-        - effort:unspecified
-        - plan/phase:profile-declared-mounts
-        - plan/slug:flow-claude-ai-sandbox
-      text: 'DECIDED (2026-09-23): expose effective mounts AND surface dropped mounts, not a reword-only fix. `ai-sandbox detail`''s optional "Mounts:" section (src/status.sh''s _status_gather_mounts()/_render_status_human()/_render_status_json(), added by task 004) reads the ai.sandbox.mounts container-identity label directly, which per docs/ai-sandbox-profiles-spec.md is deliberately the pre-dedup, pre-playground-skip "declared, composed" set (correct for the container-identity/recreate comparison it was designed for). But task 004''s own Requirement asked to "surface the effective mount set", so the status display can silently disagree with what generate_volume_override() actually bound — e.g. a lower-precedence profile''s mounts: entry loses a destination collision to a higher-precedence volume-maps entry, or a declared mount under ${HOME}/playground is skipped-with-warning at emission time, and `ai-sandbox detail` still shows it as mounted. Manager/user decision (goes beyond the two options originally posed): next session should change generate_volume_override()/do_status() to (1) surface the real post-precedence, post-skip effective mount set as the primary "Mounts:" listing, AND (2) explicitly list any DROPPED mount (lost to a destination collision, or skipped for a missing optional:true src) with its reason when available, so a configured mount is never silently hidden from the operator either way.'
     - title: clean was exercised at dispatch/unit level bu
       id: 6CUn
       date: "2026-09-06"
