@@ -13,7 +13,9 @@ This plan implements six followup items from `plan/followups.yaml` that the user
 | RbKz | doc-only | Document that CIDR breadth on `network.allow` / `--allow-egress` is the operator's responsibility. No validation floor is added. |
 | DFR8 | doc-only | Ratify a merge-rule ruling in the spec. When a winning `mounts:` entry is dropped as an `optional: true` missing-src, its destination is absent from the output. It is never re-opened to a lower-precedence profile. |
 
-**Out of scope:** PmJ2 (deferred pending separate `--allow-egress` CLI work) and a46K (already removed). A raw `docker exec` issued outside the launcher during boot is also out of scope. fFSX closes that race only for launcher code paths.
+**Added after plan review (2026-09-23):** the user also asked to fix the raw-`docker exec` sub-case of the `docs/next-steps.md` boot-window race. That item is not in `plan/followups.yaml`. It becomes Phase 1 task 003, which shrinks the window during which the ai-sandbox network namespace has no egress restriction at all. fFSX still closes the race for launcher code paths.
+
+**Out of scope:** PmJ2 (deferred pending separate `--allow-egress` CLI work) and a46K (already removed).
 
 **Must not change:**
 
@@ -35,12 +37,14 @@ The plan starts with Phase 1, the critical FCGy security fix. Nothing has been i
 
 ### Phase 1: fail-closed boot ordering (critical security fix)
 
-FCGy is on its own in this phase, as the request asked. Phase 2's fFSX task depends on the halt semantics this phase settles.
+This phase was first scoped to FCGy alone, as the request asked. Task 003 was added to it after plan review because it also closes a fail-open exposure window around firewall enforcement at boot. Task 003 does not touch FCGy's halt mechanism. Phase 2's fFSX task depends on the halt semantics this phase settles.
 
 - **001 Halt Boot On Firewall Failure** (`opus-high`). Confirm and preserve the image's `S6_BEHAVIOUR_IF_STAGE2_FAILS=2` (part a). Research and implement earlier-ordered guarding so that nothing after `03-init-firewall` runs once it fails, and the container halts right away (part b). Extend `firewall_fail_closed_spec.sh` to prove this, and update the related code comments and docs.
 - **002 Verify Fail-Closed Boot** (`opus-med`, depends on 001). This is the extra review step the request asked for. An independent agent that did not write 001 tries to break it: sidecar absent, sidecar crash, wrong token, the restart and recreate paths (`start` after `stop`, `fix-ssh`), and exec reachability during and after the halt. It adds any missing regression coverage and reports every residual gap. It does not patch non-trivial issues silently.
 
-Tasks run in sequence: 002 depends on 001.
+- **003 Close Raw-Exec Boot Window** (`opus-high`). During a normal, successful boot, the ai-sandbox network namespace has no egress restriction until `docker/init-firewall.sh` appends its final catch-all. The same happens on every sidecar re-run, which includes each idempotent `start`/`enter`. This task makes default-deny take effect from the sidecar's start without breaking the script's own DNS lookups. It adds a deterministic red-then-green spec and narrows the `docs/next-steps.md` boot-window entry to the launcher-path residual, which Phase 2 task 003 then removes. It is independent of 001 and 002 and edits different code files, so it can run in parallel with them.
+
+Tasks 001 and 002 run in sequence: 002 depends on 001. Task 003 is parallel-eligible with both.
 
 ### Phase 2: decided followup fixes
 

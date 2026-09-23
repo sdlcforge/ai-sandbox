@@ -48,7 +48,7 @@ Out of scope:
    - Existing specs that assumed `start` returns immediately must still pass. Adjust any timing assumptions that relied on the race only if they are genuinely wrong, and justify each change.
 5. **Docs.**
    - `README.md`: state that `start` (and `enter`/`create`) return only after the container has finished initializing, name the timeout override, and say what a nonzero exit means. Edit only the CLI or command-behavior text. Task 004 owns the "Network access" → "Security caveat" subsection, and task 001 owns the "Network access" intro paragraph.
-   - `docs/next-steps.md`: resolve the "Boot-window race between `enter`/`docker exec` and the firewall handshake" entry for launcher paths. Either remove it, or narrow it to the raw `docker exec` residual. Say which.
+   - `docs/next-steps.md`: once your launcher-side fix lands, remove the "Boot-window race between `enter`/`docker exec` and the firewall handshake" entry entirely. By the time this task runs, Phase 1 task 003 (`003-close-raw-exec-boot-window.md`) will already have fixed the raw `docker exec` sub-case and narrowed the entry to the launcher-path residual that this task closes. That task may have added its own, separate `docs/next-steps.md` entry for a residual window between container start and firewall-init sidecar start. If it did, leave that entry alone.
    - `docs/architecture.md`: update the "This handshake gates the `cont-init.d` chain, not attachment …" paragraph in the egress-firewall section, and the "Command flow" section if it describes `start`'s return point.
 
 ## Validation
