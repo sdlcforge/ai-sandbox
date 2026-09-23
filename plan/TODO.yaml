@@ -16,3 +16,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 2
+          slug: readme-link-chain-network
+          title: Readme Link Chain Network
+          path: phase-01-doc-drift-fixes/002-readme-link-chain-network.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
