@@ -27,16 +27,6 @@ items:
         - effort:unspecified
         - plan/phase:firewall-enforcement
       text: 'DECIDED (2026-09-23): allow-list the registry, not document-only. docker/rootfs/etc/cont-init.d/05-install-claude falls back to `bun install -g @anthropic-ai/claude-code` against registry.npmjs.org when the claude binary is missing at container start; registry.npmjs.org is not on the default-deny firewall allow-list, so this fallback now silently fails (caught, logged as warning, non-fatal) instead of always succeeding. Next session: add registry.npmjs.org (and bun''s own registry host, if distinct) to the default egress allow-list so this bootstrap fallback keeps working at container runtime, not just at Dockerfile build time. Verify against the actual host(s) `bun install`/`npm install` resolve to before allow-listing.'
-    - title: No CIDR breadth floor on egress-widening
-      id: RbKz
-      date: "2026-07-10"
-      tags:
-        - type:documentation
-        - priority:unspecified
-        - effort:unspecified
-        - plan/phase:firewall-enforcement
-        - plan/phase:allow-egress-flag
-      text: 'DECIDED (2026-09-23): document only, no validation floor added. Neither bin/profile-installer.js''s network.allow schema check nor docker/init-firewall.sh''s marketplace/network.allow ACCEPT-rule loops validate CIDR breadth (a profile with network.allow: ["0.0.0.0/0"] silently defeats default-deny scoping), and is_valid_ipv4_cidr() (--allow-egress) accepts any prefix 0-32 with no lower bound. Manager/user decision: leave both as-is (the --allow-egress breadth is an existing, tested Requirement 1 design choice) and instead document that CIDR breadth is the operator''s own responsibility, on the same footing as README''s existing --allow-egress security-caveat language. Next session: add this documentation to README.md''s Network access "Security caveat" section (and docs/ai-sandbox-profiles-spec.md''s network.allow section if it doesn''t already carry an equivalent caveat).'
     - title: Non-atomic firewall flush window
       id: NlrG
       date: "2026-07-10"
