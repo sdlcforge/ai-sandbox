@@ -55,7 +55,8 @@ phases:
           tier: sonnet-low
           git:
             branch: plan/doc-drift-fixes-01-005
-            commit: []
+            commit:
+                - 19dcd11
             merge: null
         - number: 6
           slug: integration-spec-stale-comments
