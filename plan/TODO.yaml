@@ -106,6 +106,16 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 6
+          slug: gate-npm-registry-allow-list
+          title: Gate Npm Registry Allow-List On Binary Absence
+          path: phase-02-decided-followup-fixes/006-gate-npm-registry-allow-list.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 3
       slug: doc-updates
       title: Documentation Updates
