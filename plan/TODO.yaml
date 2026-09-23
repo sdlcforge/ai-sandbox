@@ -30,7 +30,7 @@ phases:
             branch: plan/doc-drift-fixes-01-002
             commit:
                 - d4664bb
-            merge: null
+            merge: a07a9fccb00c3418a5abaade7831a11b09cebeae
         - number: 3
           slug: help-text-updates
           title: Help Text Updates
