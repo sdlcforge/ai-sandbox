@@ -592,9 +592,13 @@ actually need Docker access and trust the workload.
 
 ## Network access
 
-By default the sandbox can only reach GitHub, the Anthropic API, the Go
-module proxy (`proxy.golang.org`), and the npm registry
-(`registry.npmjs.org`) — every other destination is dropped. Three
+By default the sandbox can only reach GitHub, the Anthropic API, and the Go
+module proxy (`proxy.golang.org`) — every other destination is dropped. The
+npm registry (`registry.npmjs.org`) is additionally allow-listed, but only on
+a boot where the image's pre-baked `claude` binary is absent (see
+[`docs/architecture.md`'s "Rule shape"
+paragraph](docs/architecture.md#egress-firewall-default-deny-enforced-by-a-privilege-isolated-sidecar)
+for why it isn't unconditional like the other three). Three
 capabilities extend that allow-list for
 specific use cases, and a CLI flag extends it for anything else. All of these
 are runtime-only: they change which egress rules the firewall applies at
