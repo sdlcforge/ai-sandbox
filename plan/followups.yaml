@@ -505,16 +505,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Deliberately not covered (outside this task''s Requirements): the user-exec-with-no-trailing-command edge case (shim now yields ''no command given''/exit 2) - confirmed expected per task 004 but not asserted anywhere in the suite.'
-    - title: Existing running instances lose signal forwar
-      id: 3Q5E
-      date: "2026-09-05"
-      tags:
-        - type:ambiguity
-        - plan/phase:exec-transport-fidelity
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: Existing running instances lose signal forwarding until rebuilt (the image label bump from '1' to '2' means a pre-hardening container degrades to unshimmed direct-exec with the existing 'rebuild' warning) - this is the phase's own documented upgrade path but is a user-visible consequence worth mentioning in phase 10's doc-updates/release notes.
     - title: Two of the eight new integration hardening te
       id: VAEO
       date: "2026-09-05"
