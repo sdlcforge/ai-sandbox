@@ -589,12 +589,12 @@ items:
       id: DFR8
       date: "2026-09-05"
       tags:
-        - type:ambiguity
-        - plan/phase:profile-declared-mounts
-        - plan/slug:flow-claude-ai-sandbox
+        - type:documentation
         - priority:unspecified
         - effort:unspecified
-      text: 'Design judgment call worth a ruling: when a destination-keyed merge across composed profiles has a losing duplicate, and the winning (leftmost) entry is later dropped as an optional:true missing-src, the dst is simply absent from output rather than re-opened to the next profile''s competing declaration. Not explicitly addressed by task 001''s spec merge-rule table; documented in this task''s Status section. Worth a one-line ruling in a future spec revision or task 003 if the manager wants the alternative (re-opening to the next profile''s declaration).'
+        - plan/phase:profile-declared-mounts
+        - plan/slug:flow-claude-ai-sandbox
+      text: 'DECIDED (2026-09-23): ratify current behavior in the spec, no code change. Design judgment call: when a destination-keyed merge across composed profiles has a losing duplicate, and the winning (leftmost) entry is later dropped as an optional:true missing-src, the dst is simply absent from output rather than re-opened to the next profile''s competing declaration. Not explicitly addressed by task 001''s spec merge-rule table. Manager/user decision: keep the current "absent, not re-opened" behavior — it is simpler and predictable — and document it explicitly. Next session: add a one-line ruling to docs/ai-sandbox-profiles-spec.md''s merge-rule table stating that a winning entry dropped as optional:true missing-src leaves its destination absent from the composed output, and is never re-opened to a lower-precedence profile''s competing declaration for that same destination.'
     - title: 'Task 002 input note: this task''s module expor'
       id: hpj2
       date: "2026-09-06"
