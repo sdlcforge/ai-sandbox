@@ -825,16 +825,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: Layer two (real-completion assertion against a genuine Anthropic account) has never actually been exercised end-to-end by any task so far - the task doc's own Assumptions anticipated this; first opportunity is a future run with AI_SANDBOX_TEST_CLAUDE_TOKEN set.
-    - title: Pre-existing, harmless drift noticed in passi
-      id: ykz5
-      date: "2026-09-06"
-      tags:
-        - type:ambiguity
-        - plan/phase:mirror-mode-credentials
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: 'Pre-existing, harmless drift noticed in passing (not touched, out of scope): add_host_spec.sh/docker_proxy_spec.sh/host_access_spec.sh carry stale comments claiming .shellspec lacks --helperdir test/--require spec_helper, but the current .shellspec already sets both.'
     - title: Flow-side feedback items (informational hand-
       id: QvAQ
       date: "2026-09-06"
