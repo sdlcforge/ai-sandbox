@@ -52,6 +52,7 @@ Per-instance commands (ai-sandbox <name> <command>):
                      raw YAML content.
   build              Build the image for the resolved profile composition.
   clean              Delete container and remove all ai-sandbox:* images.
+  up                 Bring up the container (docker-compose style).
   fix-ssh            Recreate the container with the current SSH_AUTH_SOCK mounted.
   user-exec <cmd>    Run <cmd> inside the container as the host user.
   root-exec <cmd>    Run <cmd> inside the container as root.
@@ -68,5 +69,6 @@ Options (detail only):
 
 Environment:
   AI_SANDBOX_SKIP_PLUGIN_CHECK=1       Same as --force.
+  AI_SANDBOX_CLAUDE_TOKEN_FILE=<path>  Path to file containing a claude setup-token.
 EOF
 }
