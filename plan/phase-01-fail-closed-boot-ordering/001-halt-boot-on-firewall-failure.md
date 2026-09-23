@@ -100,3 +100,84 @@ architectural_impact: true
 - After the mechanism is implemented and a manual repro shows the prompt halt.
 - After `firewall_fail_closed_spec.sh` is extended and green.
 - After the comment and doc updates.
+
+## Status
+
+**Outcome:** succeeded (2026-09-23). Tested against s6-overlay **v3.2.3.2**, the latest release the tool cache resolved at build time.
+
+### Reproduction (pre-change image)
+
+`docker run -d -e AI_SANDBOX_FIREWALL_WAIT_TIMEOUT=5 -e AI_SANDBOX_CREDENTIALS_JSON_B64=… <image>`, with no sidecar. `03-init-firewall` exited 1 at t+5.1s. The runner then ran `04-write-credentials`, which logged `[04-write-credentials] wrote ~/.claude/.credentials.json`, and then `05`, `06`, `10`, and `11`, all while OUTPUT was still default-ACCEPT. Only after that did `legacy-cont-init` fail and `rc.init` stop the container (exit 1).
+
+### Mechanisms investigated
+
+- **(i) Explicit halt from 03 only.** 03 wrote `/run/s6-linux-init-container-results/exitcode` and called `/run/s6/basedir/bin/halt`, then blocked so the runner could not move on. That **deadlocks**. Stage 3's `rc.shutdown` runs `s6-rc -bda change`, which waits for the s6-rc lock. The in-flight boot transition holds that lock until the cont-init runner finishes, and the runner was waiting on the blocked 03. The container stayed up and exec-able indefinitely (observed for more than 120s). If 03 exits instead of blocking, the halt is only queued, and the runner still runs 04 and later first. So a halt alone cannot stop the later stages.
+- **(i′) Halt plus killing the runner (`kill $PPID`).** Prompt, and truly nothing after 03 starts. **Rejected** because it depends on the cont-init runner being 03's direct parent. That is an s6-overlay implementation detail, not a documented interface, which Requirement 2 rules out.
+- **(ii) s6-rc oneshot for the firewall wait.** **Rejected.** User s6-rc services are documented to depend on `base`, which contains `legacy-cont-init`, so they run after every cont-init.d script. A user definition cannot add a dependency to s6-overlay's own `legacy-cont-init`. Moving 04–11 into s6-rc would not cover a future cont-init.d script, so it is not fail-closed by construction. `S6_STAGE2_HOOK` (documented) runs before 01/02, which would change the stage order and take the firewall wait away from 03, contradicting this task's Assumptions.
+- **(iii) Guard plus sentinel, with =2.** Uses only documented behavior: cont-init.d scripts run sequentially, and `=2` halts on any failure. The per-script guard is backed by an enforcement spec. Normal boots are unchanged.
+
+### Chosen mechanism: (i) + (iii)
+
+1. On failure, `03-init-firewall` prints its existing refusal message plus `halting the container boot: …`, writes exit code 1 to `/run/s6-linux-init-container-results/exitcode`, calls `/run/s6/basedir/bin/halt`, and exits 1. The halt does not depend on `S6_BEHAVIOUR_IF_STAGE2_FAILS`, so a runtime `=0` override no longer fails open.
+2. `03-init-firewall` owns a per-boot confirmation file, `/run/ai-sandbox/egress-firewall-confirmed`. It deletes the file before writing the token or waiting, and halts if the delete fails. It recreates the file only after the nonce matches. The file must be cleared each boot because it survives `docker stop`/`start` in the writable layer; this was verified.
+3. Every stage after 03 runs `/usr/local/libexec/ai-sandbox/require-egress-firewall <stage> || exit 1` as its first command. The gate's path is hard-coded, with no env override. It exits 1 unless the confirmation file exists, and logs `[<stage>] not running: 03-init-firewall did not confirm the egress firewall …`.
+4. `test/unit/cont_init_firewall_gate_spec.sh` enforces the gate. It fails when any cont-init.d script that sorts after 03 in byte order (s6-sort order) has a first command other than the exact gate line.
+5. `S6_BEHAVIOUR_IF_STAGE2_FAILS=2` stays baked. It is the backstop if 03 dies before calling halt, because the gated stages fail `legacy-cont-init`. With `=2`, no s6 service starts.
+
+The nonce/token handshake is untouched. No capability was added.
+
+s6-overlay documentation relied on (README, v3):
+- "Init stages" and the start-order list: legacy `/etc/cont-init.d` scripts are run sequentially.
+- "Writing an optional finish script": `/run/s6/basedir/bin/halt` stops the container, and its exit code is read from `/run/s6-linux-init-container-results/exitcode`.
+- `S6_BEHAVIOUR_IF_STAGE2_FAILS` (`2` = stop the container if any cont-init.d script fails).
+
+### Red / green
+
+- **Red** (pre-change image `ai-sandbox:profile-49a9dbc1-homed268276c`, rootfs byte-identical to the pre-change code): 14 examples, **7 failures**. Failing assertions: "04-write-credentials did not write credentials", "every stage after 03 was refused by the firewall gate", "surfaces … halting the container boot", and all four `=0` examples (on the old code the container stayed running and exec-able, and 04 wrote the credentials). The "halted promptly" example passed on the old code, because in a bare `docker run` stages 04–11 have no inputs and finish in about 30ms. The discriminating red assertion is the 04 probe.
+- **Green** (new image): 14 examples, 0 failures.
+
+### Observed halt timing (manual repro, `AI_SANDBOX_FIREWALL_WAIT_TIMEOUT=5`, new image)
+
+- 03 gave up at t+5.1s.
+- All five gated stages had refused within about 11ms.
+- `rc.init: fatal: stopping the container` followed at once.
+- The container exited with code 1 about 3.0s after 03's failure, which is s6-overlay's `S6_KILL_GRACETIME` default. Total runtime was 8.2s.
+- `docker logs` showed no `[04-write-credentials] wrote`. The only output after 03 was s6's own `running`/`exited 1` lines and the gate's refusal lines.
+- With `S6_BEHAVIOUR_IF_STAGE2_FAILS=0`, it also exited 1 at about 8s.
+
+### `=0` contrast case (changed, justified)
+
+This case used to be the fail-open witness: overriding to `=0` left the container running. 03 now halts by itself, so the case now asserts that the override still halts, still exits nonzero, never runs 04, and leaves no session reachable. The new "positive control" block replaces its non-vacuity role. That block echoes 03's token back into the marker, the way the sidecar's handshake step does. It shows that 04 then logs the probe line, the gate refuses nothing, and legacy-services starts. This proves both the probe and the gate's open path.
+
+### Residual windows
+
+- **Wait-period raw `docker exec` race (pre-existing, `docs/next-steps.md`; owned by Phase 1 task 003).** Unchanged. The container is still exec-able while 03 waits, up to `AI_SANDBOX_FIREWALL_WAIT_TIMEOUT`, and during the roughly 3s shutdown grace after a failure. Nothing in this change widens it. After a failure, the exec-able period now ends about 3s after 03 gives up, where before it also covered stages 04–11. A root session attached during the wait could forge the confirmation file, but such a session already has unrestricted egress, so that is no new capability.
+- **Runtime `S6_BEHAVIOUR_IF_STAGE2_FAILS=0` override.** No gated stage does any work and the container still halts. However, s6-overlay then counts `legacy-cont-init` as successful, so `legacy-services`/`user` services can be started for a few milliseconds before the queued halt stops them. This was observed: "legacy-services successfully started", then stopped at once. The image defines no such services today. The baked `=2` prevents this.
+- **Stages ordered before 03** (01, 02, or any new stage that sorts before `03-init-firewall`) run before the firewall wait by design, per Assumptions. The enforcement spec covers only stages after 03.
+- **Gated stages still start a process.** The runner launches each later script, whose first command is the gate. No stage's own work runs, but s6's `cont-init: info: running …` lines still appear.
+
+### Validation summary
+
+- `make lint`: passed.
+- `make build`: passed. `./bin/ai-sandbox.sh build`: fresh image built.
+- `shellspec test/integration/firewall_fail_closed_spec.sh`: 14/14 green.
+- `shellspec test/unit`: 685 examples, 0 failures, including the new `cont_init_firewall_gate_spec.sh` (7 examples).
+- Normal-boot specs (`container_boot_spec.sh`, `container_spec.sh`, `firewall_handshake_restart_spec.sh`, `firewall_handshake_idempotent_start_spec.sh`, `flow_tools_provision_spec.sh`), run with the shared staged HOME: 54 examples, 0 failures, 3 warnings. The warnings are unasserted stdout/stderr in container_spec's iptables-flush and blocked-egress examples and in the flow-tools marker example; none are related to this change.
+  - A concurrent agent was rebuilding the same shared image tag (`ai-sandbox:profile-49a9dbc1-homed268276c`) at the time, so the four named-instance specs were re-run under a private `TMPDIR`/HOME with a private tag (`…-homeddea0537`, confirmed to contain the gate): 52 examples, 1 failure, 3 warnings.
+  - The failure, `container_spec` "authenticates to github.com over SSH", was environmental. A second run also failed "still allows egress to a default-allow-listed host". Inside Docker, `github.com` currently resolves to `172.182.252.133`, which is outside the `140.82.112.0/20` allow-list in `docker/init-firewall.sh` (the host resolver returns `140.82.116.4`). This change does not touch the firewall rules.
+  - `firewall_fail_closed_spec.sh` checks itself: it cannot pass on an image without the gate.
+- `grep -rn "S6_BEHAVIOUR_IF_STAGE2_FAILS" docker/Dockerfile.base` still shows `ENV S6_BEHAVIOUR_IF_STAGE2_FAILS=2`.
+- The halt-timing grep finds only the fail-closed spec's header sentence, which explicitly describes the pre-fix behavior.
+
+### Affected files
+
+- `docker/rootfs/etc/cont-init.d/03-init-firewall`
+- `docker/rootfs/usr/local/libexec/ai-sandbox/require-egress-firewall` (new)
+- `docker/rootfs/etc/cont-init.d/{04-write-credentials,05-install-claude,06-overlay-playground,10-plugin-setup,11-flow-tools-provision}` (gate line)
+- `docker/Dockerfile.base` (chmod layer, SECURITY comment)
+- `test/integration/firewall_fail_closed_spec.sh`
+- `test/unit/cont_init_firewall_gate_spec.sh` (new)
+- `docs/architecture.md`
+- `docs/next-steps.md`
+
+`02-overlay-config`, `docker/.dockerignore`, and the `flow_tools_provision_spec.sh`/`container_boot_spec.sh` comments were checked. Each says that `=2` halts the boot on any nonzero cont-init exit, which is still true, so they were left unchanged.
