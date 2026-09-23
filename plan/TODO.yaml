@@ -78,7 +78,8 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/decided-followups-02-003
-            commit: []
+            commit:
+                - 9bfef7a
             merge: null
         - number: 4
           slug: document-cidr-and-mount-drop-rulings
