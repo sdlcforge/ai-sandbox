@@ -10,6 +10,28 @@
 # 05-install-claude, and 10-plugin-setup (all of which may need network) behind
 # a confirmed-in-place allow-list, exactly as the old in-container firewall
 # stage did.
+#
+# Fail closed, promptly (FCGy). If the firewall is not confirmed, this stage
+# halts the container boot itself instead of relying on s6-overlay to notice
+# the failure later:
+#   1. It records exit code 1 in /run/s6-linux-init-container-results/exitcode
+#      and calls /run/s6/basedir/bin/halt, both documented s6-overlay v3
+#      interfaces (README: "Writing an optional finish script"). This does not
+#      depend on S6_BEHAVIOUR_IF_STAGE2_FAILS, so a runtime override of that
+#      variable cannot turn this failure into a fail-open boot.
+#   2. The halt cannot take effect until the in-flight cont-init.d runner
+#      finishes, and the runner still steps through every later cont-init.d
+#      script first. So this stage also owns a per-boot confirmation file
+#      (CONFIRMED below): it deletes the file before waiting and recreates it
+#      only once the firewall is confirmed. Every later stage starts by calling
+#      /usr/local/libexec/ai-sandbox/require-egress-firewall, which exits
+#      nonzero without that file, so none of them does any work (enforced for
+#      new stages by test/unit/cont_init_firewall_gate_spec.sh).
+#   3. Those nonzero exits also fail the legacy-cont-init oneshot, which
+#      S6_BEHAVIOUR_IF_STAGE2_FAILS=2 (docker/Dockerfile.base) turns into a halt
+#      on its own -- the backstop if this stage dies before reaching step 1.
+# No s6 service starts either way: legacy-services depends on the failed
+# legacy-cont-init. See docs/architecture.md "Halting on firewall failure".
 set -u
 
 MARKER_DIR="${AI_SANDBOX_FIREWALL_MARKER_DIR:-/var/lib/ai-sandbox-firewall}"
@@ -49,6 +71,37 @@ TIMEOUT="${AI_SANDBOX_FIREWALL_WAIT_TIMEOUT:-60}"
 mkdir -p "${MARKER_DIR}"
 chmod 700 "${MARKER_DIR}"
 
+# Per-boot "firewall confirmed" file read by require-egress-firewall, the gate
+# every later cont-init.d stage calls first. Must match the path hard-coded in
+# docker/rootfs/usr/local/libexec/ai-sandbox/require-egress-firewall. It lives
+# in the container's own root-owned /run/ai-sandbox (0755, baked by
+# Dockerfile.base), not on the shared handshake volume the sidecar can write.
+CONFIRMED=/run/ai-sandbox/egress-firewall-confirmed
+
+# Stop the container boot: see "Fail closed, promptly" in the header comment.
+# Prints the reason, requests the halt, and exits 1 so the cont-init.d runner
+# (and, with S6_BEHAVIOUR_IF_STAGE2_FAILS=2, s6-overlay itself) also records
+# the failure. Never returns.
+halt_boot() {
+  echo "       halting the container boot: no later cont-init.d stage or s6 service will run" >&2
+  echo 1 > /run/s6-linux-init-container-results/exitcode \
+    || echo "warn: could not record the container exit code; the halt still proceeds" >&2
+  /run/s6/basedir/bin/halt \
+    || echo "warn: /run/s6/basedir/bin/halt failed; relying on the later stages' firewall gate and S6_BEHAVIOUR_IF_STAGE2_FAILS=2 to stop the boot" >&2
+  exit 1
+}
+
+# Clear any confirmation left over from a previous container lifecycle (the
+# container's writable layer, including /run/ai-sandbox, survives a restart)
+# BEFORE doing anything else, so the gate can only ever see this boot's
+# confirmation. If it cannot be cleared, a stale file could open the gate:
+# fail closed.
+if ! rm -f "${CONFIRMED}" || [ -e "${CONFIRMED}" ]; then
+  echo "error: could not clear stale firewall confirmation ${CONFIRMED};" >&2
+  echo "       refusing to start the sandbox without a confirmed egress firewall" >&2
+  halt_boot
+fi
+
 # Fresh per-boot token. /proc/sys/kernel/random/uuid is a simple,
 # dependency-free source of per-boot uniqueness already available in the base
 # image (no new package required). Written via a temp file + atomic rename
@@ -68,11 +121,19 @@ while true; do
   if [ "${waited}" -ge "${TIMEOUT}" ]; then
     echo "error: firewall-init sidecar did not signal completion within ${TIMEOUT}s;" >&2
     echo "       refusing to start the sandbox without a confirmed egress firewall" >&2
-    exit 1
+    halt_boot
   fi
   sleep 1
   waited=$((waited + 1))
 done
+
+# Open the gate for the later stages. mkdir -p is defensive (the directory is
+# baked into the image).
+if ! { mkdir -p "$(dirname "${CONFIRMED}")" && : > "${CONFIRMED}"; }; then
+  echo "error: firewall confirmed, but could not write ${CONFIRMED} for the later stages;" >&2
+  echo "       refusing to start the sandbox without a confirmed egress firewall" >&2
+  halt_boot
+fi
 
 echo "egress firewall confirmed applied by firewall-init sidecar (marker: ${MARKER})"
 exit 0

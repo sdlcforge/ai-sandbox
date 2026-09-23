@@ -1,0 +1,40 @@
+#!/bin/sh
+# shellcheck shell=sh
+# Fail-closed gate for every cont-init.d stage ordered after 03-init-firewall
+# (FCGy). Usage, as the first command of such a stage:
+#
+#   /usr/local/libexec/ai-sandbox/require-egress-firewall <stage-name> || exit 1
+#
+# Exits 0 only when 03-init-firewall confirmed the default-deny egress
+# firewall for THIS boot, i.e. when the per-boot confirmation file below
+# exists. 03-init-firewall deletes that file on every boot before it starts
+# waiting, and recreates it only after the firewall-init sidecar echoed this
+# boot's nonce back, so a file left over from a previous container lifecycle
+# can never satisfy the gate: s6-overlay runs cont-init.d scripts
+# sequentially, so 03's delete always happens before any later stage reaches
+# this check.
+#
+# Why a gate is needed at all: when 03-init-firewall fails it halts the
+# container via s6-overlay's documented /run/s6/basedir/bin/halt, but that
+# shutdown cannot begin until the in-flight stage-2 transition (the legacy
+# cont-init.d runner) finishes, and the runner still steps through every later
+# cont-init.d script before it does. Each of those scripts therefore has to
+# refuse to do anything itself -- this gate is that refusal. Exiting nonzero
+# also fails the legacy-cont-init oneshot, which S6_BEHAVIOUR_IF_STAGE2_FAILS=2
+# (docker/Dockerfile.base) turns into a halt on its own.
+#
+# test/unit/cont_init_firewall_gate_spec.sh fails if a cont-init.d script
+# ordered after 03-init-firewall does not call this gate first.
+#
+# The path is deliberately hard-coded, not overridable from the environment:
+# an env override would let a `docker run -e` or compose edit point the gate at
+# any always-present file and reopen the window.
+CONFIRMED=/run/ai-sandbox/egress-firewall-confirmed
+
+if [ -f "${CONFIRMED}" ]; then
+  exit 0
+fi
+
+printf '[%s] not running: 03-init-firewall did not confirm the egress firewall for this boot; the container boot is halting (fail closed)\n' \
+  "${1:-cont-init}" >&2
+exit 1

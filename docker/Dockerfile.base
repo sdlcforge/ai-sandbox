@@ -180,7 +180,8 @@ COPY --from=tool-cache .claude.json ${HOST_HOME}/.claude.json
 # === LAYER 14: s6-overlay scripts + sandbox-volumes helper ===
 USER root
 COPY rootfs/ /
-RUN chmod +x /etc/cont-init.d/* /etc/cont-finish.d/* /usr/local/bin/sandbox-volumes /usr/local/bin/sandbox-exec-shim
+RUN chmod +x /etc/cont-init.d/* /etc/cont-finish.d/* /usr/local/bin/sandbox-volumes /usr/local/bin/sandbox-exec-shim \
+      /usr/local/libexec/ai-sandbox/require-egress-firewall
 
 # Pid-file directory for the in-container exec signal shim
 # (docker/rootfs/usr/local/bin/sandbox-exec-shim). Baked here so the shim
@@ -219,22 +220,32 @@ RUN mkdir -p /var/lib/ai-sandbox-rw && \
 ENV S6_CMD_USE_TERMINAL=1
 ENV S6_KILL_FINISH_MAXTIME=10000
 # SECURITY (fail-closed egress firewall): halt the container if ANY cont-init.d
-# script exits nonzero -- specifically 03-init-firewall's `exit 1` when the
-# firewall-init sidecar fails to apply (or verify) the default-deny egress
-# policy within its wait timeout. s6-overlay's DEFAULT for an *unset* value is
-# fail-OPEN: its cont-init runner (etc/s6-rc/scripts/cont-init) evaluates
-# `b=0${S6_BEHAVIOUR_IF_STAGE2_FAILS}` and only halts (`exit 1` from the
-# legacy-cont-init oneshot, which fails the s6-rc boot transition and brings
-# the container down) when that value is >= 2 -- so unset (b=0) and even =1
-# (warn-but-continue) let the container finish booting to an idle, exec-able
-# state with an unrestricted default-ACCEPT OUTPUT policy. Setting =2 here is
-# what actually makes Phase 1's "wait-then-fail-loud" 03-init-firewall stage
-# fail *closed*: the whole lockdown-egress design depends on this value. Baked
-# into the image (not the compose environment) on purpose -- it is a constant
-# security invariant of the image, not per-invocation config, so it cannot be
-# dropped by a compose-file edit; it is inert on the firewall-init sidecar,
-# which bypasses s6-overlay (entrypoint: [] in docker-compose.yaml) and never
-# runs /init. See docker/rootfs/etc/cont-init.d/03-init-firewall and
+# script exits nonzero. s6-overlay's DEFAULT for an *unset* value is
+# fail-OPEN: its cont-init runner evaluates `b=0${S6_BEHAVIOUR_IF_STAGE2_FAILS}`
+# and only fails the legacy-cont-init oneshot (which fails the s6-rc boot
+# transition and brings the container down) when that value is >= 2 -- so
+# unset (b=0) and even =1 (warn-but-continue) let the container finish booting
+# to an idle, exec-able state even though a stage failed. That halt only
+# happens once the runner has stepped through EVERY cont-init.d script, so on
+# its own =2 does not stop the stages after a failed one from running.
+#
+# For the firewall stage specifically (FCGy), 03-init-firewall no longer relies
+# on this value alone: when the firewall-init sidecar fails to apply (or
+# verify) the default-deny egress policy within its wait timeout, 03 halts the
+# container itself via s6-overlay's documented /run/s6/basedir/bin/halt, and
+# every later cont-init.d stage first calls
+# /usr/local/libexec/ai-sandbox/require-egress-firewall, which refuses to do
+# anything unless 03 confirmed the firewall for this boot. =2 stays the
+# backstop for that path (the gated stages exit nonzero, so s6-overlay halts
+# too, even if 03 died before requesting the halt) and is what makes any
+# OTHER stage's failure fatal. With =2, legacy-cont-init fails, so no s6
+# service starts. Baked into the image (not the compose environment) on
+# purpose -- it is a constant security invariant of the image, not
+# per-invocation config, so it cannot be dropped by a compose-file edit; it is
+# inert on the firewall-init sidecar, which bypasses s6-overlay (entrypoint:
+# [] in docker-compose.yaml) and never runs /init. See
+# docker/rootfs/etc/cont-init.d/03-init-firewall,
+# docs/architecture.md "Halting on firewall failure", and
 # plan/phase-02-network-capabilities/008-set-s6-stage2-fail-behavior.md.
 ENV S6_BEHAVIOUR_IF_STAGE2_FAILS=2
 
