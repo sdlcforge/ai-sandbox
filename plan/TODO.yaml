@@ -23,7 +23,7 @@ phases:
           slug: readme-link-chain-network
           title: Readme Link Chain Network
           path: phase-01-doc-drift-fixes/002-readme-link-chain-network.md
-          done: false
+          done: true
           tier: sonnet-med
           digest: Removed the root-level next-steps.md (content fully subsumed by docs/next-steps.md), linked CLAUDE.md and profiles/README.md into README's link chain, and added an --add-host bullet plus example to the Network access section. Re-verified four previously-documented groups (n7tg, Inni, V8Za, nOYH) and found no gaps requiring edits.
           git:
