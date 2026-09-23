@@ -66,6 +66,7 @@ phases:
           path: phase-02-decided-followup-fixes/002-show-effective-and-dropped-mounts.md
           done: false
           tier: sonnet-high
+          digest: 'Fixed followup fism: ai-sandbox detail now shows the real, effective (post-precedence, post-skip) mount set plus every dropped mount with its reason (destination-collision/optional-src-missing/playground-reserved) and winner, at both the profile layer (bin/profile-installer.js, new PROFILE_JSON.dropped_mounts) and the emission layer (src/volume-override.sh, new _VO_DROP_* tracking). Persistence is a plain per-instance host-side JSON file written only right after a successful up -d, deliberately not a new Docker label, so it cannot itself trigger a Compose recreate; a pre-existing container without the file falls back to the old label-only listing with a one-line unavailable note. ai.sandbox.mounts, running_config_matches(), and the AI_SANDBOX_MOUNTS derivation are all untouched (verified via git diff). Verified end-to-end against a real Docker daemon: unit (699 examples), integration (14 examples, real container), and a manual real-collision detail --json + no-recreate check all pass.'
           git:
             branch: plan/decided-followups-02-002
             commit:
