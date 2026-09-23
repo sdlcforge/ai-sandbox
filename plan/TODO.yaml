@@ -73,6 +73,7 @@ phases:
           path: phase-01-doc-drift-fixes/006-integration-spec-stale-comments.md
           done: false
           tier: haiku-med
+          digest: Removed stale comments and unnecessary workaround Include directives from 11 integration spec files that falsely claimed .shellspec lacked --helperdir/--require configuration. Verified current .shellspec has both directives, auto-loading spec_helper.sh for every spec run. Secondary unrelated Include lines preserved. Addresses followups 1ej4, Tpp0, ykz5.
           git:
             branch: plan/doc-drift-fixes-01-006
             commit:
