@@ -32,3 +32,22 @@ Fix followup `MUou` (research group 1): `profiles/README.md`'s "Available profil
 
 - [`docs/ai-sandbox-profiles-spec.md`](../../docs/ai-sandbox-profiles-spec.md) — "Standard profiles (bundled)" table and "Capabilities reference" section are the source of truth for each profile's current behavior.
 - [`plan/notes/doc-followups-research.md`](../notes/doc-followups-research.md) — Group 1 (`MUou`).
+
+## Status
+
+**Implementation outcome:** succeeded
+
+**Date:** 2026-09-23
+
+**Validation summary:** All four validation checks passed:
+- `git diff --stat` shows exactly one file changed: `profiles/README.md`
+- The "Available profiles" table now has eight rows (five existing + three new)
+- All three new profile names (`web-search`, `host-access`, `lan-access`) are present
+- No other files were modified
+
+**Files modified:**
+- `profiles/README.md` — Added three new rows to the "Available profiles" table for `web-search`, `host-access`, and `lan-access` profiles
+
+**Decisions made:**
+- Descriptions written in the existing table's style: short, one-sentence, present-tense, matching existing rows like "Adds Docker CLI..." and "Selects host-identity mirroring..."
+- Three new rows placed immediately after `chromium` and before `mirror`, grouping all capability-granting profiles (`docker`, `chromium`, `web-search`, `host-access`, `lan-access`) together ahead of mode-selecting profiles (`mirror`, `static`)
