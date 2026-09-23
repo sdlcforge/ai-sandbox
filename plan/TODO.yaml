@@ -27,7 +27,8 @@ phases:
           tier: sonnet-med
           git:
             branch: plan/doc-drift-fixes-01-002
-            commit: []
+            commit:
+                - d4664bb
             merge: null
         - number: 3
           slug: help-text-updates
