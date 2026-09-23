@@ -86,7 +86,8 @@ phases:
           tier: haiku-med
           git:
             branch: plan/decided-followups-02-004
-            commit: []
+            commit:
+                - 0ea73f0
             merge: null
     - number: 3
       slug: doc-updates
