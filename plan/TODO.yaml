@@ -60,3 +60,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 4
+          slug: document-cidr-and-mount-drop-rulings
+          title: Document CIDR And Mount-Drop Rulings
+          path: phase-02-decided-followup-fixes/004-document-cidr-and-mount-drop-rulings.md
+          done: false
+          tier: haiku-med
+          git:
+            branch: null
+            commit: []
+            merge: null
