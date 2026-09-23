@@ -104,7 +104,8 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/decided-followups-02-005
-            commit: []
+            commit:
+                - 34dcccf
             merge: null
         - number: 6
           slug: gate-npm-registry-allow-list
