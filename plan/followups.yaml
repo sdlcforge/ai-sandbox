@@ -655,16 +655,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'IMPORTANT for task 003''s dispatch: a second safety gate is needed on removal beyond checking the marker - the marker attests ai-sandbox CREATED the file, not that its current content is disposable. Between creation and teardown the user may run claude on the host, writing a real credential to that exact path. Teardown must also require the mount point file is still empty (zero bytes) before removing it, and should read the mountpoint path from the marker rather than re-deriving it from a possibly-different HOME.'
-    - title: Task doc references a non-existent 'Requireme
-      id: a46K
-      date: "2026-09-06"
-      tags:
-        - type:ambiguity
-        - plan/phase:mirror-mode-credentials
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: Task doc references a non-existent 'Requirement 8' (Requirement 6 says 'Verify this mechanically (Requirement 8)' but requirements stop at 7) - minor doc correction worth making.
     - title: 'Pre-existing, unrelated to this task: 7 faili'
       id: Bw8c
       date: "2026-09-06"
