@@ -107,7 +107,7 @@ phases:
             branch: plan/decided-followups-02-005
             commit:
                 - 34dcccf
-            merge: null
+            merge: 96eeaeecbee56678757ee1bd1a1cb83271fe32c7
         - number: 6
           slug: gate-npm-registry-allow-list
           title: Gate Npm Registry Allow-List On Binary Absence
