@@ -882,3 +882,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Residual by design: stages that sort before 03-init-firewall are not gated'
+    - title: '[design-level, security-relevant] A cont-init'
+      id: RxHO
+      date: "2026-09-23"
+      tags:
+        - type:ambiguity
+        - plan/phase:fail-closed-boot-ordering
+        - plan/slug:decided-followups
+        - priority:unspecified
+        - effort:unspecified
+      text: '[design-level, security-relevant] A cont-init.d stage added outside docker/rootfs (e.g. by a derived/capability image) is not protected by task 001''s gate mechanism at runtime - only the unit spec''s static scan of docker/rootfs/etc/cont-init.d catches an ungated stage, and it cannot see stages added elsewhere. Repro: COPY a new 07-probe with no gate line into a derived image; it runs with open egress during a sidecar failure. Options raised: auto-inject the gate at image build time for every script sorting after 03, or add a Dockerfile RUN assertion that fails the build. No such stage exists in the codebase today, so this is a structural/defense-in-depth gap, not an active vulnerability.'
