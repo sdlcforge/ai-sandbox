@@ -15,7 +15,8 @@ phases:
           tier: opus-high
           git:
             branch: plan/decided-followups-01-001
-            commit: []
+            commit:
+                - 2a47934
             merge: null
         - number: 2
           slug: verify-fail-closed-boot
