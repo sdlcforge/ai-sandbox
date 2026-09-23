@@ -5,4 +5,14 @@ phases:
     - number: 1
       slug: doc-drift-fixes
       title: Doc Drift Fixes
-      tasks: []
+      tasks:
+        - number: 1
+          slug: profiles-readme-table
+          title: Profiles Readme Table
+          path: phase-01-doc-drift-fixes/001-profiles-readme-table.md
+          done: false
+          tier: haiku-med
+          git:
+            branch: null
+            commit: []
+            merge: null
