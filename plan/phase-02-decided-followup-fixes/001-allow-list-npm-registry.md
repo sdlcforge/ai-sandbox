@@ -65,3 +65,100 @@ Out of scope:
 - After the host verification is recorded.
 - After the `init-firewall.sh` block and spec examples are green.
 - After the doc wording updates.
+
+## Status
+
+**Outcome:** succeeded. **Date:** 2026-09-23.
+
+**Empirical host verification (Requirement 1).** Method: a scratch
+`ubuntu:latest` container (the same base image as `docker/Dockerfile.base`),
+with an unrestricted non-root user, bun installed via the official
+`bun.sh/install` script (matching the project's own bun-install layer), and
+a clean bun cache. Ran the real fallback command as the host user with `HOME`
+set the way `05-install-claude` sets it: `env HOME=<home>
+<home>/.bun/bin/bun install -g @anthropic-ai/claude-code`, wrapped in
+`strace -f -e trace=connect -s 300`.
+
+Raw evidence:
+- 62 `connect()` calls total. Every TCP connect's `sin_addr` fell in
+  `{104.16.0.34, 104.16.1.34, 104.16.2.34, ..., 104.16.11.34}` (12 distinct
+  IPv4 addresses); one UDP connect went to `8.8.8.8` (the container's own DNS
+  resolver, already covered by `docker/init-firewall.sh`'s
+  `DNS_RESOLVERS` baseline — not a registry host).
+- `getent ahostsv4 registry.npmjs.org` in the same container resolved to
+  exactly those same 12 addresses, confirming the fallback's only network
+  contact is `registry.npmjs.org`.
+- `getent hosts registry.npmjs.org` (the naive choice) returned only IPv6
+  addresses (`2606:4700::6810:...`) despite the host having A records —
+  confirms `getent ahostsv4`, not `getent hosts`, is required, the same
+  finding already documented for `proxy.golang.org`/`host.docker.internal`
+  elsewhere in `docker/init-firewall.sh`.
+- No `bunfig.toml` or `.npmrc` exists anywhere in the image or the
+  (mirrored) home directory — confirmed via `find / -xdev \( -name
+  bunfig.toml -o -name .npmrc \)`, empty result — so no config file
+  redirects the registry.
+- `bun add` reported "Resolved, downloaded and extracted [22]" (dependency
+  graph resolution) but "3 packages installed" (only the packages actually
+  needed for this platform/arch). All 62 `connect()` calls landed on the
+  same `registry.npmjs.org` address set with no other host contacted, so no
+  platform-specific optional dependency or postinstall step pulled from a
+  separate host.
+- Conclusion: exactly one host needs allow-listing — `registry.npmjs.org`.
+  bun's own registry is confirmed to be the default npm registry, matching
+  the task doc's `## Assumptions`.
+
+**Additional end-to-end confirmation**, done after the code change, inside
+the real project image under the real default-deny firewall (see
+`validation_results` in the structured report for the full command list):
+removed the pre-installed `claude` binary and bun's cached
+`@anthropic-ai/claude-code` package from a running `ai-sandbox` container,
+re-ran `docker/rootfs/etc/cont-init.d/05-install-claude` as root, and
+confirmed the `bun install` fallback succeeded (fetched from
+`registry.npmjs.org`, now allow-listed) and `claude --version` worked
+afterward. Not added as an automated `shellspec` example: it requires
+destructively removing the shared per-suite instance's pre-installed
+`claude` binary, which would either mutate `container_spec.sh`'s single
+shared `BeforeAll`/`AfterAll` instance mid-suite (fragile — later examples in
+that file assume `claude` stays installed) or stand up a second full
+container boot purely for this one path, meaningfully lengthening the suite
+for a fallback that is a rare/no-op path on every image that pre-installs
+`claude` at build time (the common case). The static reachability example
+added to `test/integration/container_spec.sh` plus this manual run together
+cover Requirement 3.
+
+**Files touched:**
+- `docker/init-firewall.sh` — new unconditional `registry.npmjs.org`
+  allow-list block (section 2.6), modeled on the `proxy.golang.org` block.
+- `test/integration/container_spec.sh` — new `still allows egress to
+  registry.npmjs.org (AK1Z)` example.
+- `README.md` — "Network access" intro paragraph now names
+  `proxy.golang.org` and `registry.npmjs.org` (also fixes the pre-existing
+  `proxy.golang.org` omission); the "What's inside" Firewall bullet
+  (pre-existing stale "GitHub + Anthropic" wording, caught by the
+  Validation grep) generalized to avoid re-enumerating every default host
+  in a one-line summary.
+- `docs/ai-sandbox-profiles-spec.md` — `network.allow` table row's "Extends
+  the default (…)" phrase and the `web-search` "Absence" paragraph's list
+  both updated; two YAML-comment occurrences of the same stale phrase
+  earlier in the file (also caught by the Validation grep, not originally
+  named in Purpose and scope's two-places list) updated to match.
+- `docs/architecture.md` — "Rule shape" paragraph now lists the
+  `registry.npmjs.org` entry alongside `proxy.golang.org`.
+
+**Validation summary:**
+- `make lint`: passed, zero shellcheck findings across the full file set.
+- `shellspec test/integration/container_spec.sh`: 33 examples, 0 failures
+  (2 warnings on pre-existing, unmodified examples — stderr/stdout content
+  warnings unrelated to this change, not introduced by it).
+- Inside a running (non-`web-search`) sandbox instance:
+  `curl -sS --max-time 5 -o /dev/null -w '%{http_code}'
+  https://registry.npmjs.org/` → `200`; the same against
+  `https://example.com` → connection timeout (curl exit 28, `000`), i.e.
+  still blocked.
+- `grep -n "only GitHub and the Anthropic API\|GitHub + Anthropic"
+  README.md docs/ai-sandbox-profiles-spec.md` → no matches.
+
+**Assumptions applied:** bun's default registry was confirmed (not assumed)
+to be `registry.npmjs.org` per the empirical verification above, matching
+the task doc's `## Assumptions`. `npm install` was not needed — this task
+touched no JS/TS project code, only shell and docs.
