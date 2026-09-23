@@ -133,5 +133,6 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/decided-followups-03-001
-            commit: []
+            commit:
+                - "9299373"
             merge: null
