@@ -47,7 +47,7 @@ phases:
           slug: architecture-doc-updates
           title: Architecture Doc Updates
           path: phase-01-doc-drift-fixes/004-architecture-doc-updates.md
-          done: false
+          done: true
           tier: sonnet-med
           digest: Added a short, explicit upgrade-consequence note to docs/architecture.md's Host-side exec signal forwarding section (followup 3Q5E / group 12). Also re-verified groups 5, 6, 7-architecture-side, and 11 against source; all four confirmed accurate as-is, no edits made.
           git:
