@@ -36,3 +36,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 4
+          slug: architecture-doc-updates
+          title: Architecture Doc Updates
+          path: phase-01-doc-drift-fixes/004-architecture-doc-updates.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
