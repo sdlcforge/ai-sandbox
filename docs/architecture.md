@@ -395,10 +395,30 @@ treating a marker older than the current boot exactly like "not yet
 present" (kept polling) rather than as an immediate success. The guarantee
 above is therefore "never stale across a boot this code path observes",
 not an unconditional "never stale": see `src/utils.sh`'s
-`_boot_complete_marker_is_current()` for the mechanism, and this task's own
-residual note on an in-container-root forgery of the marker or its
-timestamp (out of scope for a boot-timing signal never meant to defend
-against a hostile in-container root).
+`_boot_complete_marker_is_current()` for the mechanism. The comparison is
+by mtime, which a session with root inside the container — `${HOST_USER}`
+has passwordless sudo there — can forge without needing this boot's own
+firewall confirmation: a future-dated `touch`, or a symlink to a path
+whose mtime always reads as current (e.g. a procfs entry), both pass the
+freshness check on every later boot, since `12-mark-boot-complete`'s
+plain `: >` write follows a planted symlink rather than replacing it, and
+`reset_firewall_handshake()` only clears the marker on the restarts
+`should_reset_firewall_handshake()` itself detects — not on the
+undetected-recreate cases this mechanism exists to cover. A single
+in-container-root forgery can therefore persist across multiple later
+lifecycles, not just the one that planted it, until a detected restart
+clears it. This is unchanged from the pre-signal state for anyone who
+already has root in the container (no new capability is granted, and
+egress is still default-deny once the sidecar's baseline commits — see
+above), and the signal was never meant to defend against a hostile
+in-container root, only benign boot-timing races; out of scope for this
+task, recorded here rather than left undocumented. Also cached, once per
+`wait_for_container_ready()` call: `started_at` is read at the top of the
+wait and reused for every poll, so a second silent recreate racing a
+single in-flight wait is compared against the first recreate's boot, not
+the newest one — a narrower, lower-likelihood variant of the same
+once-per-call caching pattern `sandbox_container_name()` already uses
+elsewhere in this codebase.
 
 **Halting on firewall failure.** When `03-init-firewall` cannot confirm the
 firewall (its wait times out), the boot stops right there. No later
