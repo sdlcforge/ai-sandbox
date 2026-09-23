@@ -140,15 +140,6 @@ items:
         - effort:unspecified
         - plan/phase:allow-egress-flag
       text: '[phase-review, phase-03-allow-egress-flag, security-002] restore_saved_config() rehydrates CLI_ALLOW_EGRESS by jq-joining the ai.sandbox.config label''s allow_egress JSON array with "|" then splitting on "|" before per-entry validation. A directly-tampered label (requires the same access needed to write the label field at all, so no privilege is actually gained) with a JSON array element embedding a literal "|" can produce a different set of validated entries than the JSON array''s actual elements, since the join/split round-trip isn''t count-preserving. Low severity (attacker could get the identical result by just writing the entry directly), but this delimiter-confusion pattern is shared with the pre-existing saved_marketplaces/saved_plugins handling it was modeled on, so any fix belongs at the shared-pattern level (e.g. re-split and compare element counts, or a NUL-delimited join) not allow-egress-specific.'
-    - title: CRITICAL, previously-unknown finding discover
-      id: FCGy
-      date: "2026-07-11"
-      tags:
-        - type:security
-        - priority:high
-        - effort:unspecified
-        - plan/phase:network-capabilities
-      text: 'DECIDED (2026-09-23): full fix — set the var AND close the ordering window, not a minimal set-only fix. CRITICAL, previously-unknown finding: S6_BEHAVIOUR_IF_STAGE2_FAILS is unset everywhere in this project. Empirically confirmed (real s6-overlay v3.2.0.2 container repro): with it unset, a cont-init.d script exiting nonzero — including docker/rootfs/etc/cont-init.d/03-init-firewall''s own exit 1 after its 60s wait for the firewall-init sidecar times out — does NOT halt the container; all later cont-init.d stages still run and the container reports started successfully. This means the "wait-then-fail-loud" mechanism the Phase 1 code comments describe does not actually function as documented: any future failure of the firewall-init sidecar would let ai-sandbox start with an unrestricted default-ACCEPT OUTPUT policy, undermining the fail-closed guarantee the entire Phase 1 security fix depends on. Confirmed fix direction: with S6_BEHAVIOUR_IF_STAGE2_FAILS=2 explicitly set, the container DOES correctly halt — but only after every cont-init.d script in the directory has already run to completion (pass/fail decided once, at the end), so setting the var alone may still leave a window. Manager/user decision: next session must (1) set S6_BEHAVIOUR_IF_STAGE2_FAILS=2 in the relevant s6 service/container definition, AND (2) investigate and add earlier-ordered guarding (e.g. an early-ordered stage that blocks progression as soon as the firewall-init wait fails, rather than waiting for every other cont-init.d script to finish first) so the window is closed, not just narrowed. High-priority security fix — dedicate a full task to it, not a quick patch.'
     - title: One transient failure observed in the new spe
       id: r3Q2
       date: "2026-07-14"
