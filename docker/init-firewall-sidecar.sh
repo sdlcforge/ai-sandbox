@@ -82,7 +82,7 @@ chmod 700 "${MARKER_DIR}"
 # `set -e` without writing any marker, so 03-init-firewall times out and the
 # boot halts -- the same fail-closed path as any other sidecar failure.
 /usr/local/bin/init-firewall.sh --baseline
-echo "firewall-init: baseline default-deny in place; waiting for ai-sandbox's boot token"
+echo "firewall-init: default-deny in place (baseline, or the full ruleset already live); waiting for ai-sandbox's boot token"
 
 # Wait for ai-sandbox's 03-init-firewall stage to write its fresh per-boot
 # token (007-nonce-based-firewall-handshake, replacing 006's producer-side

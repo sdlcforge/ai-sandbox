@@ -332,16 +332,24 @@ Describe 'firewall boot window: the egress firewall is never open once the sidec
       The output should include 'states closed'
     End
 
+    # The --allow-egress hostname's resolved address(es) landed as ACCEPT
+    # rules in the final state of run $1 -- proof the lookups worked while
+    # the namespace was closed (under the baseline on a first boot, under the
+    # previous full ruleset on a re-run). Compared against the namespace's own
+    # answer, as allow_egress_spec.sh does, so round-robin DNS can't flake it.
+    hostname_rule_landed() { # $1 run label
+      local final ip
+      final="$(find "${work_dir}/$1-log" -name '[0-9]*.v4' | sort | tail -n1)"
+      [ -n "${final}" ] || return 1
+      while IFS= read -r ip; do
+        [ -n "${ip}" ] || continue
+        grep -q -- "^-A OUTPUT -d ${ip}/32 .*--dport 443 .*-j ACCEPT" "${final}" && return 0
+      done < <(docker exec "${states_container}" getent ahostsv4 "${probe_host}" | awk '{print $1}' | sort -u)
+      return 1
+    }
+
     It 'first boot: hostname rules resolved under the baseline (DNS bootstrap works)'
-      hostname_rule_present() {
-        local ip
-        while IFS= read -r ip; do
-          [ -n "${ip}" ] || continue
-          dump_filter "${states_container}" iptables-save | grep -q -- "^-A OUTPUT -d ${ip}/32 .*--dport 443 .*-j ACCEPT" && return 0
-        done < <(docker exec "${states_container}" getent ahostsv4 "${probe_host}" | awk '{print $1}' | sort -u)
-        return 1
-      }
-      When call hostname_rule_present
+      When call hostname_rule_landed first-boot
       The status should be success
     End
 
@@ -362,6 +370,11 @@ Describe 'firewall boot window: the egress firewall is never open once the sidec
       When call all_states_closed "${work_dir}/rerun-log" v6 "${work_dir}/rerun-pre.v6"
       The status should be success
       The output should include 'states closed'
+    End
+
+    It 're-run (W4): hostname rules resolved again during the re-run'
+      When call hostname_rule_landed rerun
+      The status should be success
     End
 
     It 're-run (W4): never drops a live session back to baseline-only'
