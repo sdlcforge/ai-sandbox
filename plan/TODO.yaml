@@ -16,6 +16,16 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 2
+          slug: verify-fail-closed-boot
+          title: Verify Fail-Closed Boot
+          path: phase-01-fail-closed-boot-ordering/002-verify-fail-closed-boot.md
+          done: false
+          tier: opus-med
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 2
       slug: decided-followup-fixes
       title: Decided Followup Fixes
