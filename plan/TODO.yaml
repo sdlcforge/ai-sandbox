@@ -34,7 +34,7 @@ phases:
           done: false
           tier: opus-high
           git:
-            branch: null
+            branch: plan/decided-followups-01-003
             commit: []
             merge: null
     - number: 2
