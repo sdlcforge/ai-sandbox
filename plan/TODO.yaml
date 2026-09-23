@@ -52,12 +52,14 @@ phases:
           slug: allow-list-npm-registry
           title: Allow-List Npm Registry
           path: phase-02-decided-followup-fixes/001-allow-list-npm-registry.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: Verified empirically (strace against the real bun install fallback, confirmed again end-to-end inside the actual built image under the live firewall) that docker/rootfs/etc/cont-init.d/05-install-claude's runtime bun-install fallback contacts exactly one host, registry.npmjs.org, with no config-file redirection and no separate host for platform-specific deps or postinstall. Added an unconditional, per-boot getent-resolved allow-list entry for it in docker/init-firewall.sh (modeled on the existing proxy.golang.org pattern, appending to STAGE_OUTPUT per the current staging-chain mechanism), a matching reachability example in test/integration/container_spec.sh, and corrected the now-stale GitHub + Anthropic default-allow-list wording across README.md, docs/ai-sandbox-profiles-spec.md, and docs/architecture.md's Rule shape paragraph. All validation checks pass, including a manual end-to-end confirmation that removing and reinstalling the claude binary via the real 05-install-claude script now succeeds under the live default-deny firewall.
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/decided-followups-02-001
+            commit:
+                - a2ce66e
+            merge: 8162ec1e48ee218e41bd4183f0168166920cab3d
         - number: 2
           slug: show-effective-and-dropped-mounts
           title: Show Effective And Dropped Mounts
@@ -72,22 +74,26 @@ phases:
           slug: block-start-until-cont-init-completes
           title: Block Start Until Cont-Init Completes
           path: phase-02-decided-followup-fixes/003-block-start-until-cont-init-completes.md
-          done: false
+          done: true
           tier: sonnet-high
+          digest: Implemented fFSX by adding a final gated cont-init.d stage (12-mark-boot-complete) that marks a boot complete on the firewall-handshake volume, and a shared wait_for_container_ready() helper that every launcher up-d site (start/enter, create, fix-ssh) now blocks on before attaching or reporting success. Reused Phase 1's existing host-side volume-clearing mechanism (reset_firewall_handshake()) for the new marker rather than inventing a second nonce scheme, closing the stale-marker race by construction. All required and pre-existing unit/integration specs pass, including new coverage for repeated-boot overlay/marker check, idempotent-return-promptly case, and sabotaged-firewall nonzero-exit case (start/fix-ssh now exit nonzero within ~90s under a sabotaged sidecar, not the 300s ready-timeout).
           git:
-            branch: null
-            commit: []
+            branch: plan/decided-followups-02-003
+            commit:
+                - 9bfef7a
             merge: null
         - number: 4
           slug: document-cidr-and-mount-drop-rulings
           title: Document CIDR And Mount-Drop Rulings
           path: phase-02-decided-followup-fixes/004-document-cidr-and-mount-drop-rulings.md
-          done: false
+          done: true
           tier: haiku-med
+          digest: 'Documented two decided followups (RbKz and DFR8) across README and specification. Extended README''s Network access security caveat to explain that profile network.allow CIDR entries are applied verbatim with no breadth validation, making operator responsibility explicit. Added complementary caveat paragraph to the spec''s network object section with cross-reference. Ratified the mount-drop behavior (DFR8) in the merge-rules table: when a winning mounts entry is dropped due to missing optional source, the destination remains absent and never reopens to lower-precedence profiles. All validation checks passed; documentation only, no code changes.'
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/decided-followups-02-004
+            commit:
+                - 0ea73f0
+            merge: f3e2770714b9148e51dbc9a777dddb490ef6519f
     - number: 3
       slug: doc-updates
       title: Documentation Updates

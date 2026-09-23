@@ -102,13 +102,14 @@ optional_env:
 
 network:
   # Hostnames or CIDRs to add to the iptables allow-list.
-  # Extends the default allow-list (GitHub + Anthropic). V1 is additive only.
+  # Extends the default allow-list (GitHub, Anthropic, proxy.golang.org,
+  # registry.npmjs.org). V1 is additive only.
   allow:
     - api.example.com
     - 10.0.0.0/8
   # preset: reserved for a future "default no network" direction.
   # Not yet implemented; document the field for forward-compatibility.
-  # preset: default   # "default" = GitHub + Anthropic (current behavior)
+  # preset: default   # "default" = the default allow-list above (current behavior)
   #                   # "none"    = outbound blocked; explicit allow only
 ```
 
@@ -289,8 +290,10 @@ Environment variable names the profile may use. Their absence is not an error. D
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `allow` | list of strings | Hostnames or CIDRs to add to the iptables allow-list. Extends the default (GitHub + Anthropic). V1 is additive only — there is no mechanism to remove defaults. Every entry — hostname or CIDR — is allow-listed on **port 443 only**; there is no per-entry port override and no all-ports carve-out for CIDR entries. `docker/init-firewall.sh` applies `iptables -d <entry> --dport 443 -j ACCEPT` verbatim for each entry, which accepts both hostnames and CIDRs natively. Marketplace hosts (from `marketplaces:` / `--add-marketplace`) get the same port-443-only treatment. |
+| `allow` | list of strings | Hostnames or CIDRs to add to the iptables allow-list. Extends the default (GitHub, Anthropic, `proxy.golang.org`, `registry.npmjs.org`). V1 is additive only — there is no mechanism to remove defaults. Every entry — hostname or CIDR — is allow-listed on **port 443 only**; there is no per-entry port override and no all-ports carve-out for CIDR entries. `docker/init-firewall.sh` applies `iptables -d <entry> --dport 443 -j ACCEPT` verbatim for each entry, which accepts both hostnames and CIDRs natively. Marketplace hosts (from `marketplaces:` / `--add-marketplace`) get the same port-443-only treatment. |
 | `preset` | string | Reserved for a future "default no network" direction (`default` or `none`). Field is parsed and stored but has no effect in V1. Do not set this field in V1 profiles. |
+
+`allow` CIDR entries have no minimum-prefix validation. A broad CIDR (up to `0.0.0.0/0`) allow-lists every matching destination on port 443. Breadth is the profile author's and operator's responsibility, which matches the [README's Network access security caveat](../README.md#security-caveat-2).
 
 ## Capabilities reference
 
@@ -328,7 +331,7 @@ Capabilities are named features that extend the base image. They are declared in
 
 **What it enables:** Egress to any public (non-private) IPv4 destination on port 443. RFC 1918 private ranges, loopback, link-local, CGNAT, multicast, and other reserved ranges are excluded via dedicated `iptables` `RETURN` rules ahead of the `ACCEPT`, so this capability does not also grant LAN or host access.
 
-**Absence:** When `web-search` is not in `capabilities`, egress remains restricted to the default allow-list (GitHub, Anthropic, plus any other active capability/`network.allow`/`--allow-egress` entries). This is also the general-purpose fallback for any Go-toolchain host the always-on `proxy.golang.org` firewall entry doesn't cover (e.g. `sum.golang.org`) or for a boot where `proxy.golang.org` itself fails to resolve — see [`docs/architecture.md`'s "Flow-tools provisioning" section](architecture.md#flow-tools-provisioning-the-11-flow-tools-provision-stage-and-its-firewall-entry).
+**Absence:** When `web-search` is not in `capabilities`, egress remains restricted to the default allow-list (GitHub, Anthropic, `proxy.golang.org`, `registry.npmjs.org`, plus any other active capability/`network.allow`/`--allow-egress` entries). This is also the general-purpose fallback for any Go-toolchain host the always-on `proxy.golang.org` firewall entry doesn't cover (e.g. `sum.golang.org`) or for a boot where `proxy.golang.org` itself fails to resolve — see [`docs/architecture.md`'s "Flow-tools provisioning" section](architecture.md#flow-tools-provisioning-the-11-flow-tools-provision-stage-and-its-firewall-entry).
 
 **Dockerfile fragment:** `docker/capabilities/web-search.dockerfile` (no-op)
 
@@ -363,7 +366,7 @@ Multiple profiles are composed when `ai-sandbox start --profile a --profile b` i
 | Category | Fields | Rule |
 |----------|--------|------|
 | Lists | `packages`, `plugins`, `marketplaces`, `capabilities`, `skills`, `hooks`, `agents`, `mounts`, `network.allow`, `required_env`, `optional_env` | Union. Items from each profile are concatenated in first-occurrence order. Simple string lists are deduplicated by exact equality. Object lists (`skills`, `hooks`, `agents`) are deduplicated on the resolved `{src, dst}` pair — an identical pair declared by two profiles is kept once. `mounts` is deduplicated on the normalized `dst` alone, per the next row. |
-| Destination-keyed list | `mounts` | Union, deduplicated on the normalized `dst`. The leftmost profile that claims a destination wins. A later entry claiming the same `dst` with an identical `src`, `read_only`, and `optional` is dropped silently; one that differs in any of them is dropped with a warning naming both profiles and which entry won. Composition happens after `src`/`dst` expansion and resolution, so `~/x` and `${HOME}/x` collapse to one entry. |
+| Destination-keyed list | `mounts` | Union, deduplicated on the normalized `dst`. The leftmost profile that claims a destination wins. A later entry claiming the same `dst` with an identical `src`, `read_only`, and `optional` is dropped silently; one that differs in any of them is dropped with a warning naming both profiles and which entry won. Composition happens after `src`/`dst` expansion and resolution, so `~/x` and `${HOME}/x` collapse to one entry. If the winning entry is later dropped because it is `optional: true` and its `src` is missing, the destination is absent from the composed output, and it is never re-opened to a lower-precedence profile's competing entry for that destination. |
 | Scalars | `mode`, `setup_script` | Error on conflict. If two composed profiles both set the same scalar to different values, `profile-installer` exits nonzero with a message naming the conflicting profiles and the field. If only one profile sets a scalar, that value is used. If no profile sets a scalar, the field is absent in the merged result and the launcher applies its built-in default. |
 | Boolean OR | `enable_all_plugins` | `true` if any composed profile sets it to `true`; `false` otherwise. |
 | `metadata` | entire block | Ignored. The merged result has no `metadata` block. |
