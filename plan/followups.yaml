@@ -934,3 +934,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Inherited residual, out of this task''s scope: a hypothetical non-firewall stage hard failure would not stop the legacy cont-init runner from reaching 12-mark-boot-complete before the aggregate S6_BEHAVIOUR_IF_STAGE2_FAILS=2 halt catches up seconds later — wait_for_container_ready() could then report ready moments before the container stops. Not reachable by any stage in this image today. Fixing it would mean changing what a non-firewall stage does, which is Phase 1''s territory.'
+    - title: Pre-existing, unrelated defect discovered whi
+      id: 9bYu
+      date: "2026-09-23"
+      tags:
+        - type:ambiguity
+        - plan/phase:decided-followup-fixes
+        - plan/slug:decided-followups
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Pre-existing, unrelated defect discovered while validating the no-silent-recreate requirement: ai.sandbox.profiles (docker-compose.yaml, sourced from SANDBOX_PROFILES in src/options.sh) is populated only on create and is empty on every other command including a bare start. running_config_matches() does not compare this label, so ai-sandbox''s own confirm-before-recreate gate never fires, but Docker Compose''s own independent config-hash comparison recreates the container anyway (confirmed via label diff: ai.sandbox.profiles ''base,mirror'' -> '''' between create and start, alongside a changed com.docker.compose.config-hash). Reproduced against a vanilla base+mirror profile with zero declared mounts, unrelated to fism. Any named instance created with an explicit --profile list silently recreates on its very next bare start in the current codebase state. Not touched by this task; worth a dedicated followup.'
