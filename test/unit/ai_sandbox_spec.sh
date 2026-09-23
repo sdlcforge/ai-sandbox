@@ -5134,6 +5134,13 @@ EOF
           compose) printf '%s\n' "$*" ;;
         esac
       }
+      # This test is about the compose invocation's -p scoping, not about
+      # wait_for_container_ready() (followup task 005 hardens the latter to
+      # need a real docker inspect/exec round trip this minimal docker()
+      # stub doesn't model) -- stubbed out exactly like ssh_preflight()
+      # above, consistent with this file's own convention for keeping a
+      # test's docker()/other stubs scoped to what it actually exercises.
+      wait_for_container_ready() { return 0; }
       When call fix_ssh
       The output should include 'compose -p ai-sandbox-flow-rook -f docker-compose.yaml up -d --force-recreate --no-deps ai-sandbox'
     End
@@ -5168,6 +5175,10 @@ EOF
           compose) return 0 ;;
         esac
       }
+      # This test is about relative call ORDER (reset before up -d), not
+      # about wait_for_container_ready() (followup task 005) -- stubbed out
+      # for the same reason as the sibling example above.
+      wait_for_container_ready() { return 0; }
       When call fix_ssh
       The variable CALL_LOG should match pattern "*run --rm -u root*firewall-handshake*compose -p ai-sandbox-flow-rook -f docker-compose.yaml up -d --force-recreate*"
     End
@@ -5327,6 +5338,11 @@ EOF
       profile_exists() { return 1; }
       ensure_image() { CALL_LOG="${CALL_LOG}ensure_image "; return 0; }
       reset_firewall_handshake() { CALL_LOG="${CALL_LOG}reset "; return 0; }
+      # This test is about call ORDER (ensure_image, then reset, then
+      # compose up), not about wait_for_container_ready() (followup task
+      # 005) -- stubbed out for the same reason as the fix_ssh() examples
+      # above.
+      wait_for_container_ready() { return 0; }
       When call do_create
       The variable CALL_LOG should eq 'ensure_image reset compose '
     End
@@ -5575,19 +5591,46 @@ EOF
     # side-channel counter/CALL_LOG variable (same technique
     # reset_firewall_handshake()'s own tests above use) proves how many
     # times the loop actually iterated.
-    It 'returns success immediately when the marker is already present (idempotent start/enter)'
+    #
+    # As of followup task 005 (security-001 hardening), every example whose
+    # `docker()` mock lets the marker's `test -f` succeed must also stub
+    # `docker inspect -f '{{.State.StartedAt}}'` and the `_boot_complete_
+    # marker_is_current()` freshness exec (`docker exec ... sh -c ...`,
+    # distinguishable from the marker's own `test -f` exec by its $5 being
+    # `sh` rather than `test`) or the wait will never see a "fresh" marker
+    # and will poll out the full timeout instead of returning success.
+    It 'returns success immediately when the marker is already present and fresh (idempotent start/enter)'
       SANDBOX_NAME="test"
       CALL_LOG=""
       docker() {
         CALL_LOG="${CALL_LOG}$* ## "
         case "$1" in
-          exec) return 0 ;;
+          inspect) printf '2024-01-15T10:30:00.000000000Z\n' ;;
+          exec)
+            case "$5" in
+              test) return 0 ;;
+              sh) return 0 ;;  # marker mtime at/after StartedAt: fresh
+            esac
+            ;;
         esac
       }
       sleep() { CALL_LOG="${CALL_LOG}SLEEP ## "; }
       When call wait_for_container_ready
       The status should be success
-      The variable CALL_LOG should equal 'exec -u root ai-sandbox-test test -f /var/lib/ai-sandbox-firewall/boot-complete ## '
+      The variable CALL_LOG should include 'exec -u root ai-sandbox-test test -f /var/lib/ai-sandbox-firewall/boot-complete'
+      # The `docker inspect` StartedAt call itself is invoked via `$(...)`
+      # command substitution (wait_for_container_ready()'s own `started_at=
+      # "$(docker inspect ...)"`), which forks a subshell -- this mock's
+      # CALL_LOG append is therefore invisible back in the parent shell for
+      # that one call (a bash subshell-visibility artifact of this mocking
+      # technique, not a production behavior difference: a real `docker`
+      # subprocess's stdout is captured by `$(...)` exactly the same either
+      # way). Asserting the StartedAt value shows up as an argument to the
+      # freshness exec below is the observable proxy for "inspect ran and
+      # its output was plumbed through".
+      The variable CALL_LOG should include '2024-01-15T10:30:00.000000000Z'
+      The variable CALL_LOG should include 'stat -c %Y'
+      The variable CALL_LOG should not include 'SLEEP'
     End
 
     It 'derives the polled marker path from AI_SANDBOX_FIREWALL_MARKER_DIR when set'
@@ -5597,12 +5640,85 @@ EOF
       docker() {
         CALL_LOG="${CALL_LOG}$* ## "
         case "$1" in
-          exec) return 0 ;;
+          inspect) printf '2024-01-15T10:30:00.000000000Z\n' ;;
+          exec)
+            case "$5" in
+              test) return 0 ;;
+              sh) return 0 ;;
+            esac
+            ;;
         esac
       }
       When call wait_for_container_ready
       The status should be success
       The variable CALL_LOG should include 'ai-sandbox-test test -f /custom/marker/dir/boot-complete'
+      The variable CALL_LOG should include 'stat -c %Y'
+    End
+
+    It 'treats a marker mtime before this boot'"'"'s StartedAt as not-yet-present and keeps polling instead of returning success (security-001, followup task 005)'
+      SANDBOX_NAME="test"
+      AI_SANDBOX_START_READY_TIMEOUT=2
+      sleep_calls=0
+      sleep() { sleep_calls=$((sleep_calls + 1)); }
+      docker() {
+        case "$1" in
+          inspect)
+            case "$3" in
+              *StartedAt*) printf '2024-01-15T10:30:00.000000000Z\n' ;;
+              *Status*) printf 'running\n' ;;
+            esac
+            ;;
+          exec)
+            case "$5" in
+              test) return 0 ;;  # a marker is present throughout the wait...
+              sh) return 1 ;;    # ...but its mtime is always before StartedAt
+            esac
+            ;;
+        esac
+      }
+      When call wait_for_container_ready
+      The status should be failure
+      The stderr should include 'timed out after 2s'
+      The stderr should not include 'stopped while it was still initializing'
+      The variable sleep_calls should eq 2
+    End
+
+    It 'accepts the marker only once a fresh one appears, after previously-stale polls (unit substitute for the security-001 Compose-recreate reproduction: red-then-green against the pre-fix code, which would instead return success on the very first, still-stale check)'
+      SANDBOX_NAME="test"
+      AI_SANDBOX_START_READY_TIMEOUT=10
+      sleep_calls=0
+      sleep() { sleep_calls=$((sleep_calls + 1)); }
+      attempt=0
+      docker() {
+        case "$1" in
+          inspect)
+            case "$3" in
+              *StartedAt*) printf '2024-01-15T10:30:00.000000000Z\n' ;;
+              *Status*) printf 'running\n' ;;
+            esac
+            ;;
+          exec)
+            case "$5" in
+              # Simulates the security-001 scenario: a Compose recreate
+              # running_config_matches() does not detect leaves the
+              # PREVIOUS boot's marker on the volume (test -f succeeds
+              # immediately and throughout), but its mtime only catches up
+              # to this (new) boot's StartedAt on the third freshness
+              # check -- once this boot's own 12-mark-boot-complete has
+              # actually run.
+              test) return 0 ;;
+              sh)
+                attempt=$((attempt + 1))
+                [ "${attempt}" -ge 3 ]
+                ;;
+            esac
+            ;;
+        esac
+      }
+      When call wait_for_container_ready
+      The status should be success
+      The variable sleep_calls should eq 2
+      The variable attempt should eq 3
     End
 
     It 'returns failure immediately, naming the likely cause, when the container stops mid-wait'
@@ -6303,6 +6419,13 @@ case "$1" in
   inspect)
     if [[ "$*" == *"ai.sandbox.config"* ]]; then
       echo "${DISPATCH_CONFIG_B64}"
+    elif [[ "$*" == *"StartedAt"* ]]; then
+      # wait_for_container_ready()'s freshness check (followup task 005,
+      # security-001) needs a non-empty StartedAt to pass its
+      # `[ -n "${started_at}" ]` guard; the paired freshness `docker exec
+      # ... sh -c ...` call falls through to this mock's catch-all
+      # (`*) exit 0` below), so any non-empty value here reads as "fresh".
+      echo "2024-01-01T00:00:00.000000000Z"
     fi
     exit 0
     ;;
@@ -6851,6 +6974,12 @@ case "$1" in
   inspect)
     if [[ "$*" == *"ai.sandbox.config"* ]]; then
       echo "${DISPATCH_CONFIG_B64}"
+    elif [[ "$*" == *"StartedAt"* ]]; then
+      # See DISPATCH mock's identical branch above (followup task 005,
+      # security-001): wait_for_container_ready()'s freshness check needs a
+      # non-empty StartedAt, and the paired freshness exec falls through to
+      # this mock's `*) exit 0` catch-all, so any non-empty value works.
+      echo "2024-01-01T00:00:00.000000000Z"
     fi
     exit 0
     ;;
@@ -7710,6 +7839,12 @@ case "$1" in
   inspect)
     if [[ "$*" == *"ai.sandbox.config"* ]]; then
       echo "${DISPATCH_CONFIG_B64}"
+    elif [[ "$*" == *"StartedAt"* ]]; then
+      # See DISPATCH mock's identical branch above (followup task 005,
+      # security-001): wait_for_container_ready()'s freshness check needs a
+      # non-empty StartedAt, and the paired freshness exec falls through to
+      # this mock's `*) exit 0` catch-all, so any non-empty value works.
+      echo "2024-01-01T00:00:00.000000000Z"
     fi
     exit 0
     ;;
@@ -7876,6 +8011,13 @@ case "$1" in
     elif [[ "$*" == *"State.Status"* ]]; then
       # Reported as exited so delete/stop/clean skip confirm_stop_running().
       echo "exited"
+    elif [[ "$*" == *"StartedAt"* ]]; then
+      # See DISPATCH mock's identical branch (test/unit/ai_sandbox_spec.sh,
+      # `fix-ssh` end-to-end dispatch block above, followup task 005,
+      # security-001): wait_for_container_ready()'s freshness check needs a
+      # non-empty StartedAt, and the paired freshness exec falls through to
+      # this mock's `*) exit 0` catch-all, so any non-empty value works.
+      echo "2024-01-01T00:00:00.000000000Z"
     fi
     exit 0
     ;;
