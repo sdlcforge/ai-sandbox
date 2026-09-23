@@ -40,3 +40,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 2
+          slug: show-effective-and-dropped-mounts
+          title: Show Effective And Dropped Mounts
+          path: phase-02-decided-followup-fixes/002-show-effective-and-dropped-mounts.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
