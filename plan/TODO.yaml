@@ -26,7 +26,7 @@ phases:
           done: false
           tier: opus-med
           git:
-            branch: null
+            branch: plan/decided-followups-01-002
             commit: []
             merge: null
         - number: 3
