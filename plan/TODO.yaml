@@ -18,7 +18,7 @@ phases:
             branch: plan/doc-drift-fixes-01-001
             commit:
                 - "1756e73"
-            merge: null
+            merge: e8e9634995eb8a63a8454495343d2bf8b198c0a6
         - number: 2
           slug: readme-link-chain-network
           title: Readme Link Chain Network
