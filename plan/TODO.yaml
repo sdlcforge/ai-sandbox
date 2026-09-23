@@ -82,11 +82,13 @@ phases:
           slug: document-cidr-and-mount-drop-rulings
           title: Document CIDR And Mount-Drop Rulings
           path: phase-02-decided-followup-fixes/004-document-cidr-and-mount-drop-rulings.md
-          done: false
+          done: true
           tier: haiku-med
+          digest: 'Documented two decided followups (RbKz and DFR8) across README and specification. Extended README''s Network access security caveat to explain that profile network.allow CIDR entries are applied verbatim with no breadth validation, making operator responsibility explicit. Added complementary caveat paragraph to the spec''s network object section with cross-reference. Ratified the mount-drop behavior (DFR8) in the merge-rules table: when a winning mounts entry is dropped due to missing optional source, the destination remains absent and never reopens to lower-precedence profiles. All validation checks passed; documentation only, no code changes.'
           git:
-            branch: null
-            commit: []
+            branch: plan/decided-followups-02-004
+            commit:
+                - 0ea73f0
             merge: null
     - number: 3
       slug: doc-updates
