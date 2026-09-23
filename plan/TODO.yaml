@@ -114,7 +114,8 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/decided-followups-02-006
-            commit: []
+            commit:
+                - 9d9c79e
             merge: null
     - number: 3
       slug: doc-updates
