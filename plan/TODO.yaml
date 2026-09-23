@@ -66,7 +66,7 @@ phases:
             branch: plan/doc-drift-fixes-01-005
             commit:
                 - 19dcd11
-            merge: null
+            merge: ce8c4c3604b3801fcffb95e8130d37849191dcdc
         - number: 6
           slug: integration-spec-stale-comments
           title: Integration Spec Stale Comments
