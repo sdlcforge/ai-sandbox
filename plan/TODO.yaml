@@ -110,11 +110,13 @@ phases:
           slug: gate-npm-registry-allow-list
           title: Gate Npm Registry Allow-List On Binary Absence
           path: phase-02-decided-followup-fixes/006-gate-npm-registry-allow-list.md
-          done: false
+          done: true
           tier: sonnet-high
+          digest: Gated the registry.npmjs.org firewall allow-list entry (docker/init-firewall.sh section 2.6) on the pre-baked claude binary's absence, closing security-002 (unconditional per-IP ACCEPT to a shared Cloudflare anycast edge reachable via SNI-fronting). Used a direct filesystem check (_claude_binary_prebaked()) rather than a new env var, since the firewall-init sidecar already shares the same image-baked filesystem fact 05-install-claude checks, confirmed via a minimal two-container test plus Docker's layered-filesystem semantics. Added unit coverage for the gate predicate and converted the integration reachability example to prove the now-blocked outcome against the project's real, binary-pre-baked image. Updated README/profiles-spec/architecture docs to describe the conditional behavior and its SNI-fronting rationale. Inline security review of the diff found no findings.
           git:
-            branch: null
-            commit: []
+            branch: plan/decided-followups-02-006
+            commit:
+                - 9d9c79e
             merge: null
     - number: 3
       slug: doc-updates
