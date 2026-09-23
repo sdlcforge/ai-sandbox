@@ -841,3 +841,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Pre-existing, out of scope: github.com resolves to Azure IPs outside allow-listed 140.82.112.0/20 ~25% of the time causing intermittent GitHub HTTPS/SSH failures - likely needs a followup for the GitHub CIDR set'
+    - title: 'Pre-existing: network_allow_spec ''reaches'' ex'
+      id: EBRa
+      date: "2026-09-23"
+      tags:
+        - type:ambiguity
+        - plan/phase:fail-closed-boot-ordering
+        - plan/slug:decided-followups
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Pre-existing: network_allow_spec ''reaches'' examples fail due to a launcher argument-order bug (flags after user-exec exec''d as command), unrelated to this change'
