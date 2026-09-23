@@ -5,6 +5,7 @@ phases:
     - number: 1
       slug: doc-drift-fixes
       title: Doc Drift Fixes
+      diff_base: 34d86671337ab0bf635180b042d841a1bc72fd60
       tasks:
         - number: 1
           slug: profiles-readme-table
