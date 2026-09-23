@@ -35,7 +35,8 @@ phases:
           tier: opus-high
           git:
             branch: plan/decided-followups-01-003
-            commit: []
+            commit:
+                - 4f9f603
             merge: null
     - number: 2
       slug: decided-followup-fixes
