@@ -5,7 +5,17 @@ phases:
     - number: 1
       slug: fail-closed-boot-ordering
       title: Fail-Closed Boot Ordering - Critical Security Fix
-      tasks: []
+      tasks:
+        - number: 1
+          slug: halt-boot-on-firewall-failure
+          title: Halt Boot On Firewall Failure
+          path: phase-01-fail-closed-boot-ordering/001-halt-boot-on-firewall-failure.md
+          done: false
+          tier: opus-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 2
       slug: decided-followup-fixes
       title: Decided Followup Fixes
