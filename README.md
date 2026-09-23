@@ -36,23 +36,25 @@ ai-sandbox mybox logs -f
 
 | Command | Description |
 |---------|-------------|
-| *(no args)* | Build if needed, start if stopped, then connect to the default (unnamed) instance. Use `ls` to list instances and profiles instead. |
+| *(no args)* | Build if needed, start if stopped, then connect to the default (unnamed) instance. Waits for the container to finish initializing before connecting — see note below. Use `ls` to list instances and profiles instead. |
 | `ls` | List all instances and profiles, grouped as `Instances:` / `Profiles:` |
 | `instances ls` | List instances only |
-| `instances create <name> [options]` | Create and start a new instance named `<name>` |
+| `instances create <name> [options]` | Create and start a new instance named `<name>`. Waits for the container to finish initializing before returning — see note below. |
 | `profiles ls` | List profiles only |
 | `profiles create <name> [options]` | Scaffold a new profile YAML file named `<name>` by auto-discovering skills, hooks, and agents |
 | `build` | Build the Docker image |
-| `start` | Start the container and open a shell |
+| `start` | Start the container and open a shell. Waits for the container to finish initializing before connecting — see note below. |
 | `attach` | Connect to an already-running container |
 | `<name> delete` | Delete `<name>` — works for both instances (removes the container) and profiles (removes the profile file). There is no separate `profiles delete <name>` form; deletion is always addressed by name. |
-| `fix-ssh` | Recreate the container with the host's current `SSH_AUTH_SOCK` bind-mounted. Run this after a host logout / ssh-agent restart if `git push` inside the container fails — see [SSH agent forwarding](#ssh-agent-forwarding). |
+| `fix-ssh` | Recreate the container with the host's current `SSH_AUTH_SOCK` bind-mounted. Run this after a host logout / ssh-agent restart if `git push` inside the container fails — see [SSH agent forwarding](#ssh-agent-forwarding). Waits for the recreated container to finish initializing before returning — see note below. |
 | `detail` | Show container/image state, blocking-process conflicts, and (when present) the persisted configuration. |
 | `<name> user-exec <cmd> [args...]` | Exec `<cmd>` inside the running container as the mirrored host user. A **forwarding verb**: every token after `user-exec` is opaque passthrough to `<cmd>`, never interpreted as an `ai-sandbox` flag — see [Passthrough boundary and the end-of-options marker](#passthrough-boundary-and-the-end-of-options-marker) below. |
 | `<name> root-exec <cmd> [args...]` | Same as `user-exec`, but execs as `root`. Also a forwarding verb. |
 | *(any other word)* | An unrecognized verb, forwarded unconditionally to `docker compose <word>` — the third forwarding path, with the same opaque-passthrough rule for everything after it. A misspelled verb (e.g. `stpo` for `stop`) now fails inside `docker compose`, not at the `ai-sandbox` boundary. |
 
 The image is rebuilt automatically when any file under `docker/` (Dockerfile, compose configs, entrypoint scripts, etc.) or any active profile YAML is newer than the image's build timestamp — you do not need to run `ai-sandbox build` or delete the image manually after pulling changes.
+
+**Startup readiness.** `start`, `enter` (including the bare, no-args form), `instances create`, and `fix-ssh` do not return — or connect a shell — until the container has actually finished initializing: the egress firewall confirmed and every remaining container-setup step (the `~/.config` overlay, credential write, plugin setup) completed for that boot. An already-running, unchanged instance (a plain `enter` with no config-changing flags) returns immediately, since there is nothing left to wait for. Override the wait with `AI_SANDBOX_START_READY_TIMEOUT=<seconds>` (default 300) if an instance legitimately needs longer, for example a slow first-time plugin install over a slow network. A nonzero exit from one of these commands means the container either failed to finish initializing in time or stopped during the wait — most commonly because the egress firewall could not be confirmed; check `docker logs <container>` for the reason.
 
 ### Flags
 

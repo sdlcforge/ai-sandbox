@@ -1503,9 +1503,20 @@ function do_clean_images() {
 }
 
 # Clears the previous lifecycle's handshake-protocol files
-# (expected-token/applied/applied-ipv6) from the firewall-handshake named
-# volume before either container of the ai-sandbox/firewall-init pair
-# starts. Fixes followup 2ST6 (see plan/notes/root-cause-analysis.md): the
+# (expected-token/applied/applied-ipv6) -- and, since followup fFSX, the
+# launcher's cont-init-chain completion marker (boot-complete, written by
+# docker/rootfs/etc/cont-init.d/12-mark-boot-complete) -- from the
+# firewall-handshake named volume before either container of the
+# ai-sandbox/firewall-init pair starts. Clearing boot-complete here, on the
+# same schedule and by the same mechanism as the firewall-handshake files,
+# is what keeps wait_for_container_ready() (below) from ever observing a
+# stale "complete" left over from a previous lifecycle: by the time this
+# boot's containers exist, a genuine restart/recreate has already had its
+# previous marker removed host-side, and the idempotent no-restart case
+# (should_reset_firewall_handshake() below returns false) correctly skips
+# the clear, leaving a still-valid marker in place for
+# wait_for_container_ready() to see immediately.
+# Fixes followup 2ST6 (see plan/notes/root-cause-analysis.md): the
 # volume persists across stop/start (only delete/clean remove it -- see
 # src/index.sh's delete/clean arms), so a leftover expected-token from the
 # previous lifecycle is still present the instant firewall-init's
@@ -1564,11 +1575,88 @@ function reset_firewall_handshake() {
     # throwaway container's own shell, never by this one.
     # shellcheck disable=SC2016 # $1 is expanded by the throwaway container's sh, not here
     if ! docker run --rm -u root --entrypoint sh -v "${vol}:${marker_dir}" "${AI_SANDBOX_IMAGE_TAG:-}" \
-        -c 'rm -f "$1/expected-token" "$1/applied" "$1/applied-ipv6"' sh "${marker_dir}" \
+        -c 'rm -f "$1/expected-token" "$1/applied" "$1/applied-ipv6" "$1/boot-complete"' sh "${marker_dir}" \
         >/dev/null 2>&1; then
         echo "warn: failed to clear stale firewall-handshake state on volume '${vol}'; this boot may spuriously fail the firewall handshake. Run 'ai-sandbox ${SANDBOX_NAME:-<name>} delete' and recreate the instance if it does." >&2
     fi
     return 0
+}
+
+# Default timeout (seconds) for wait_for_container_ready() below,
+# overridable via AI_SANDBOX_START_READY_TIMEOUT. Must comfortably exceed
+# AI_SANDBOX_FIREWALL_WAIT_TIMEOUT (default 60s, docker/rootfs/etc/
+# cont-init.d/03-init-firewall) plus the slower network-bound cont-init.d
+# stages that can still run after a confirmed firewall
+# (05-install-claude, 10-plugin-setup, 11-flow-tools-provision: apt/npm/
+# marketplace-registration/flow-tools-provisioning work). 300s (5 minutes)
+# budgets the 60s firewall wait plus 4 minutes of headroom for those
+# installs on a slow or congested network -- generous relative to their
+# typical sub-minute completion time, without being so large that a
+# genuinely wedged boot leaves the caller waiting indefinitely.
+AI_SANDBOX_START_READY_TIMEOUT_DEFAULT=300
+
+# Block until THIS boot's cont-init.d chain has finished for the ai-sandbox
+# container, or report why it cannot. Followup fFSX: `start`/`enter`
+# previously returned, or attached, as soon as `docker compose up -d`
+# returned -- before 03-init-firewall confirmed the firewall and before the
+# later cont-init.d stages (credential write, ~/.config overlay, plugin
+# setup) had run, so a caller that execs in immediately could race that
+# chain (e.g. a probe right after `start` could get EACCES on a file the
+# same probe could read moments later). Every launcher path that runs
+# `docker compose ... up -d` against the ai-sandbox/firewall-init pair now
+# calls this helper before reporting success or attaching.
+#
+# Polls docker/rootfs/etc/cont-init.d/12-mark-boot-complete's completion
+# marker on the shared firewall-handshake volume (the same volume
+# reset_firewall_handshake() above clears before a genuine restart/
+# recreate, and deliberately leaves alone for the idempotent no-restart
+# case -- see that function's header comment), via a root `docker exec`
+# against the running container: the marker directory is chmod 700,
+# root-owned (docker/rootfs/etc/cont-init.d/03-init-firewall), and the
+# non-root exec user (${HOST_USER}) cannot traverse it.
+#
+# Returns 0 as soon as the marker is present -- immediately, with no sleep,
+# on the idempotent already-running/already-complete case, since the first
+# check runs before the loop's only sleep. Returns 1 immediately (no
+# waiting out the rest of the timeout) if the ai-sandbox container stops
+# running during the wait -- the most common cause is 03-init-firewall
+# halting the boot because it could not confirm the egress firewall (see
+# docs/architecture.md "Halting on firewall failure"); Phase 1 task 002's
+# adversarial verification found that `start`/`fix-ssh` used to exit 0 even
+# on a boot that then halted, which this closes. Returns 1 after
+# AI_SANDBOX_START_READY_TIMEOUT (default
+# AI_SANDBOX_START_READY_TIMEOUT_DEFAULT above) seconds otherwise. Emits one
+# qecho progress line (silent under QUIET) once the wait has run for about a
+# second, so a slow-but-healthy boot does not look hung.
+function wait_for_container_ready() {
+    local marker_dir="${AI_SANDBOX_FIREWALL_MARKER_DIR:-/var/lib/ai-sandbox-firewall}"
+    local marker="${marker_dir}/boot-complete"
+    local timeout="${AI_SANDBOX_START_READY_TIMEOUT:-${AI_SANDBOX_START_READY_TIMEOUT_DEFAULT}}"
+    local container
+    container="$(sandbox_container_name)"
+    local waited=0 printed_progress=0
+
+    while true; do
+        if docker exec -u root "${container}" test -f "${marker}" >/dev/null 2>&1; then
+            return 0
+        fi
+        if ! is_container_running; then
+            echo "Error: sandbox '${SANDBOX_NAME:-<name>}' stopped while it was still initializing." >&2
+            echo "       This usually means the egress firewall could not be confirmed for this boot. Check 'docker logs ${container}' (or its last lines) for the reason." >&2
+            return 1
+        fi
+        if [ "${waited}" -ge "${timeout}" ]; then
+            echo "Error: timed out after ${timeout}s waiting for sandbox '${SANDBOX_NAME:-<name>}' to finish initializing." >&2
+            echo "       Override with AI_SANDBOX_START_READY_TIMEOUT=<seconds> if this instance legitimately needs more time (e.g. slow network installs), or check 'docker logs ${container}'." >&2
+            return 1
+        fi
+        if [ "${printed_progress}" -eq 0 ] && [ "${waited}" -ge 1 ]; then
+            qecho "Waiting for '${SANDBOX_NAME:-<name>}' to finish initializing (firewall handshake + cont-init chain)..."
+            printed_progress=1
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
 }
 
 function cleanup_stale_container() {
@@ -1672,6 +1760,13 @@ function fix_ssh() {
     # remove the window the sidecar's existence-only wait loop can observe.
     reset_firewall_handshake
     docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} up -d --force-recreate --no-deps ai-sandbox firewall-init
+    # wait_for_container_ready() (followup fFSX): the force-recreate above
+    # re-runs the whole cont-init.d chain (fresh network namespace, fresh
+    # firewall handshake), same as a genuine start. Block here, before
+    # reporting success, rather than declaring the fix done while the
+    # recreated container is still initializing or -- per Phase 1 task 002's
+    # adversarial verification -- about to halt on a firewall failure.
+    wait_for_container_ready || return 1
     qecho "Container recreated with SSH_AUTH_SOCK=${SSH_AUTH_SOCK}"
 }
 
