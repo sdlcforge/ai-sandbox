@@ -131,6 +131,7 @@ phases:
           path: phase-03-doc-updates/001-update-architecture-docs.md
           done: false
           tier: sonnet-high
+          digest: Conformance-checked docs/architecture.md, docs/ai-sandbox-profiles-spec.md, docs/next-steps.md, and README.md's relevant sections against the final, fully-iterated state of all Phase 1 and Phase 2 code (including the two post-gate security-hardening fixes and the subsequent doc-accuracy correction commit). Found every file already accurate - no edits were needed. Verified this by reading actual source (src/status.sh's _render_status_json, bin/profile-installer.js's dropped_mounts shape, src/volume-override.sh, docker/init-firewall.sh's conditional registry.npmjs.org gate) rather than trusting prior task reports, and by running the task doc's own literal grep-based validation checks plus a script-assisted internal/cross-file anchor-link check (none dangling). This is a negative-finding conformance pass, not a skipped task.
           git:
             branch: plan/decided-followups-03-001
             commit:
