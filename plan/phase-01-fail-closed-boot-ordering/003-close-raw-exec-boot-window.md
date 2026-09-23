@@ -47,9 +47,7 @@ The user asked for this fix on 2026-09-23, after reviewing this plan.
 1. **No open state once the sidecar has started.** From the moment `init-firewall-sidecar.sh` starts until the container stops, the ai-sandbox namespace's IPv4 filter OUTPUT chain must never accept a packet whose destination is outside the union of the baseline and the final allow-list. The same applies to IPv6 wherever `ip6tables` is present.
    - This must hold *by construction*: an atomic commit, or an order of operations that never passes through an open state. Making the open state short is not enough. In particular, no `iptables -F` (or `-P OUTPUT ACCEPT`) may be followed by separate commands that add the catch-all back later.
    - During a first boot, W2 and W3 may pass through states that are *more* restrictive than the final ruleset.
-   - **Bound.** W2, W3, and W4 must be reduced to zero open time. W1 cannot be closed from inside the sidecar. Measure it, from the ai-sandbox container's `StartedAt` to the moment the sidecar's baseline is in place, over at least 10 boots. Report the median and the maximum. Then do one of these:
-     - close W1 with the topology change in Procedure candidate (iv), but only after escalating (see the Procedure);
-     - or record W1 as a documented residual, per Requirement 10.
+   - **Bound.** W2, W3, and W4 must be reduced to zero open time. W1 cannot be closed from inside the sidecar. Measure it, from the ai-sandbox container's `StartedAt` to the moment the sidecar's baseline is in place, over at least 10 boots. Report the median and the maximum, and record W1 as a documented residual per Requirement 10. **The user decided (2026-09-23, after reviewing this task) not to pursue the Procedure candidate (iv) topology change for this plan** — do not implement it, and do not escalate this specific question again; a residual is the settled outcome, not a fallback pending approval. Procedure candidate (iv) stays in this document only as the recorded rationale for why W1 is left open, not as a live option.
 2. **Baseline before the token wait.** The sidecar puts a minimal baseline in place *before* it starts waiting for the token. For IPv4 the baseline is: loopback ACCEPT, UDP and TCP port 53 ACCEPT to each configured `dns:` resolver, and a catch-all deny. For IPv6 it is loopback ACCEPT and a catch-all deny. Building the baseline must need no DNS lookup. The resolver list is currently hardcoded in two places, `init-firewall.sh` lines 144-147 and the compose `dns:` block. Keep the two coupled: single-source the list if you can do it cheaply, and otherwise keep the existing "coupled to that config" comment accurate.
 3. **Re-run safety (W4).** The sidecar may run against a namespace that already holds a completed ruleset: the idempotent `start`/`enter` restart, or any manual re-run. In that case:
    - it must not pass through an open state;
@@ -110,7 +108,7 @@ The user asked for this fix on 2026-09-23, after reviewing this plan.
 11. **Constraints.**
     - `make lint` passes on every new or edited shell file.
     - The ai-sandbox container gains no capability.
-    - `docker/docker-compose.yaml` does not change unless candidate (iv) was approved through escalation.
+    - `docker/docker-compose.yaml` does not change. Candidate (iv) (the topology change that would close W1) is settled as not pursued for this plan — see Requirement 1.
     - `docker/rootfs/etc/cont-init.d/03-init-firewall` does not change.
 
 ## Validation
@@ -160,7 +158,7 @@ architectural_impact: true
 
    Record everything in the task doc's Status section.
 2. **Confirm the DNS path.** Repeat the planning experiment: apply loopback-only plus catch-all, try `getent ahostsv4`, then add resolver port 53 and try again. This fixes the exact minimal baseline for this host.
-3. **Investigate the candidate mechanisms.** Compare at least (i)-(iii). Evaluate (iv) on paper. The candidates can be combined; for example (ii) or (iii) for the first boot and (i) for re-runs. For each one, record:
+3. **Investigate the candidate mechanisms.** Compare at least (i)-(iii); (iv) is recorded below for rationale only and is not to be implemented (see its entry). The candidates can be combined; for example (ii) or (iii) for the first boot and (i) for re-runs. For each one, record:
    - whether it meets Requirement 1 by construction on both a first boot and a re-run;
    - its re-run availability behavior (Requirement 3);
    - how DNS bootstrap works under it (Requirement 4);
@@ -182,7 +180,7 @@ architectural_impact: true
    - **(iii) Chain policy `DROP`.**
      - How it works: the first actions are `iptables -P OUTPUT DROP` (and the same for `ip6tables`) plus the loopback and DNS ACCEPT rules. The policy survives `-F`, so a flush can never open the chain. Because the DNS ACCEPT rules come back before any lookup, the objection in the lines 546-558 comment no longer applies.
      - Costs: a policy does not log, so keep the LOG rule. On a re-run, `-F` still removes the live allow-list until the rebuild, the same W4 dip as (ii). The policy stays in place after an aborted run, which is fail-closed and is what we want. The sidecar verification still has to tell a completed run from a partial one (Requirement 6).
-   - **(iv) Change the topology to close W1.** A container that holds the firewall capability, or a netns-holder container, owns the network namespace and applies at least the baseline *before* the ai-sandbox container starts. ai-sandbox then joins that namespace (`network_mode: service:<holder>`). This is the only candidate that closes W1. Evaluate it on paper against:
+   - **(iv) Change the topology to close W1 — settled as not pursued; recorded for rationale only, not a live option.** A container that holds the firewall capability, or a netns-holder container, owns the network namespace and applies at least the baseline *before* the ai-sandbox container starts. ai-sandbox then joins that namespace (`network_mode: service:<holder>`). This is the only candidate that would close W1, and it would need to contend with:
      - the `dns:` and `extra_hosts:` settings and network membership, which would move to the holder;
      - the lifetime of the namespace when the holder exits;
      - the launcher's reliance on `container_name: ai-sandbox-<name>`, labels, and `reset_firewall_handshake()`;
@@ -190,7 +188,7 @@ architectural_impact: true
      - the unchanged token handshake;
      - keeping the privileged holder out of the agent's reach.
 
-     **Do not implement (iv) without escalating.** It changes `docker/docker-compose.yaml`'s service topology, which is well beyond this task's file scope. If you conclude it is the only acceptable way to meet the user's intent, stop and report a design note to the manager. Otherwise, record W1 as a residual per Requirement 10.
+     **Do not implement (iv).** The user reviewed this trade-off on 2026-09-23 and chose to record W1 as a measured residual rather than take on this topology change in this plan — see Requirement 1. Do not re-raise this as an escalation; the decision is settled. `docker/docker-compose.yaml` stays unchanged (Constraints, above).
 
    I have left the choice among (i)-(iii) to you on purpose. (i) looks strongest on paper because it is the only one that also closes W4 without an outage, but it has the largest restructuring cost and the most exact-equivalence risk. Justify the choice with measurements.
 4. **Pick one mechanism, or a combination, and implement it.** Keep the change as small as the requirements allow.
