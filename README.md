@@ -122,7 +122,7 @@ The `base` standard profile (and the default pre-profile image) includes:
 - **Shell**: Zsh with Oh My Zsh
 - **Tools**: git, git-delta, jq, curl, build-essential
 - **Init system**: s6-overlay for process supervision
-- **Firewall**: default-deny outbound, explicit allow-list for GitHub + Anthropic (enforced by a privilege-isolated firewall-init sidecar — see [Network access](#network-access))
+- **Firewall**: default-deny outbound, explicit allow-list for GitHub, Anthropic, and a small set of other platform-tooling hosts (enforced by a privilege-isolated firewall-init sidecar — see [Network access](#network-access))
 - **Optional**: Chromium browser with X11 forwarding (via `--profile chromium`)
 
 ## Plugin support
@@ -590,8 +590,10 @@ actually need Docker access and trust the workload.
 
 ## Network access
 
-By default the sandbox can only reach GitHub and the Anthropic API — every
-other destination is dropped. Three capabilities extend that allow-list for
+By default the sandbox can only reach GitHub, the Anthropic API, the Go
+module proxy (`proxy.golang.org`), and the npm registry
+(`registry.npmjs.org`) — every other destination is dropped. Three
+capabilities extend that allow-list for
 specific use cases, and a CLI flag extends it for anything else. All of these
 are runtime-only: they change which egress rules the firewall applies at
 container start, not what's baked into the image.

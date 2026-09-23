@@ -430,7 +430,12 @@ scoped to one specific optional consumer rather than the tool's own baseline
 operation — a deliberately distinct third posture, see [Flow-tools
 provisioning: the `11-flow-tools-provision` stage and its firewall
 entry](#flow-tools-provisioning-the-11-flow-tools-provision-stage-and-its-firewall-entry)
-below), the `docker`
+below), a per-boot `getent`-resolved `registry.npmjs.org` entry (also
+unconditional) serving `05-install-claude`'s runtime `bun install` fallback
+for images where the `claude` binary is missing (followup AK1Z; resolved
+per-boot rather than pinned to a CIDR because the host sits behind
+Cloudflare's shared CDN edge, with no narrow, dedicated range of its own),
+the `docker`
 capability's socket-proxy sidecar when active, and `network.allow`/marketplace
 hosts — ending with a logged catch-all `DROP` on `OUTPUT`. A mirrored `ip6tables` policy (loopback plus a
 logged catch-all `DROP`, deliberately with no other `ACCEPT` entries — no

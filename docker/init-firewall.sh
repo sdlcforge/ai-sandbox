@@ -347,6 +347,64 @@ else
     done <<< "${_proxy_golang_org_resolved}"
 fi
 
+# 2.6. registry.npmjs.org (npm registry, followup AK1Z)
+#
+# Consumer: docker/rootfs/etc/cont-init.d/05-install-claude's runtime
+# fallback. That script installs claude at build time (Dockerfile.base layer
+# 9) for images that pre-bake it, but if the claude binary is ever missing
+# from a running container it falls back to
+# `bun install -g @anthropic-ai/claude-code` as the host user. Under
+# default-deny that fallback used to fail silently (caught and logged as a
+# non-fatal warning by 05-install-claude, per its own fail-soft contract) --
+# this entry makes it actually succeed instead.
+#
+# Verified empirically (see this task's Status section for the method and
+# raw evidence): running the real fallback command -- clean bun cache, HOME
+# set the way 05-install-claude sets it -- under `strace -f -e trace=connect`
+# shows every connection lands on an address `getent ahostsv4
+# registry.npmjs.org` also resolves; no other host is contacted. Neither a
+# `bunfig.toml` nor an `.npmrc` is present in the image or the mirrored home
+# to redirect the registry, and the install pulls no platform-specific
+# optional dependency or postinstall download from a separate host, so
+# registry.npmjs.org is the only host this entry needs to allow-list.
+#
+# Unconditional, not capability-gated: 05-install-claude's fallback is a
+# fixed part of the platform's own bootstrap path -- it runs on every boot
+# where claude is missing from the image, not behind a per-user/per-profile
+# opt-in -- the same posture as the proxy.golang.org entry above.
+#
+# Resolved per-boot via `getent ahostsv4`, not hardcoded as a CIDR: unlike
+# github.com/anthropic.com above, registry.npmjs.org has no narrow, dedicated,
+# stable CIDR of its own to pin -- empirically, every address this task's
+# verification observed falls inside Cloudflare's shared CDN edge
+# (104.16.0.0/13), and hardcoding a slice of a broad, shared-service CDN
+# range is exactly the CIDR-breadth risk the proxy.golang.org block above
+# (and followup eDtU) rejects. `ahostsv4`, not `getent hosts`: confirmed
+# empirically (same finding as the proxy.golang.org and host-access blocks)
+# that this image's `getent hosts registry.npmjs.org` returns only an IPv6
+# address, even though the host also has IPv4 (A) records.
+#
+# One-shot resolution caveat: like proxy.golang.org, this address list is
+# resolved once, here, at container-init time. A Cloudflare IP rotation
+# after boot is not covered until the container is recreated.
+#
+# `sort -u`, not `head -n1`: ahostsv4 repeats each IP once per socket type
+# (STREAM/DGRAM/RAW); `sort -u` collapses that down to the distinct resolved
+# IPs so a multi-IP hostname doesn't get duplicate ACCEPT rules -- same
+# rationale as the proxy.golang.org block above. `|| true` on both the
+# resolution and each resulting iptables call: same `set -euo pipefail`
+# hazard the proxy.golang.org block documents -- a resolution failure here
+# must not abort container startup; 05-install-claude's own fallback is
+# already best-effort (warn-and-continue) when claude can't be installed.
+_registry_npmjs_org_resolved="$(getent ahostsv4 registry.npmjs.org 2>/dev/null | awk '{print $1}' | sort -u || true)"
+if [ -z "${_registry_npmjs_org_resolved}" ]; then
+    echo "init-firewall.sh: registry.npmjs.org did not resolve; skipping"
+else
+    while IFS= read -r _registry_npmjs_org_ip; do
+        iptables -A "${STAGE_OUTPUT}" -p tcp -d "${_registry_npmjs_org_ip}" --dport 443 -j ACCEPT || true   # Allow HTTPS to registry.npmjs.org
+    done <<< "${_registry_npmjs_org_resolved}"
+fi
+
 # 3. Loopback -- required for any process talking to itself/other local
 # services over lo. This blanket loopback ACCEPT already covers the claude-mem
 # MCP server on 127.0.0.1:37777 (an earlier revision had a separate rule for
