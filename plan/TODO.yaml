@@ -56,3 +56,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 6
+          slug: integration-spec-stale-comments
+          title: Integration Spec Stale Comments
+          path: phase-01-doc-drift-fixes/006-integration-spec-stale-comments.md
+          done: false
+          tier: haiku-med
+          git:
+            branch: null
+            commit: []
+            merge: null
