@@ -13,6 +13,18 @@
 # -- the firewall becomes non-bypassable from inside the sandbox. ai-sandbox's
 # own 03-init-firewall cont-init stage blocks on the marker this script writes
 # before letting any later init stage or agent process send egress.
+#
+# WHEN DEFAULT-DENY TAKES EFFECT: this script's very first action (below) is
+# `init-firewall.sh --baseline`, which atomically commits a minimal baseline
+# (loopback, DNS to the configured resolvers, catch-all DROP; IPv6: loopback
+# plus catch-all) BEFORE the token wait. From then on the namespace is never
+# open: init-firewall.sh builds the full allow-list in unreferenced staging
+# chains and swaps it in with one atomic iptables-restore commit, and on a
+# re-run against a live instance (compose restarts this one-shot service on
+# every `up -d`) the baseline step is skipped so the live ruleset keeps
+# serving until the swap. The one window this container cannot close is the
+# time between ai-sandbox's own start and this sidecar's start (compose starts
+# it only after ai-sandbox's namespace exists) -- see docs/next-steps.md.
 set -euo pipefail  # Exit on error, undefined vars, and pipeline failures
 IFS=$'\n\t'        # Stricter word splitting (matches init-firewall.sh)
 
@@ -44,11 +56,12 @@ TOKEN_POLL_INTERVAL=0.2
 # that cannot, or a live `curl -6` probe that would false-pass on hosts with
 # no IPv6 route at all (e.g. Docker Desktop's default bridge network).
 IPV6_MARKER="${MARKER_DIR}/applied-ipv6"
-# Must match the LOG --log-prefix init-firewall.sh sets immediately before its
-# default-deny DROP (and the prefix test/integration/container_spec.sh asserts
-# on). Greping for it proves the rules are actually in place before we signal
-# success, so the marker means "rules applied and verified", not merely
-# "script started".
+# Must match init-firewall.sh's FINAL_LOG_PREFIX_V4 -- the LOG rule immediately
+# before the full ruleset's default-deny DROP (and the prefix
+# test/integration/container_spec.sh asserts on). Grepping for it proves the
+# full ruleset is actually in place before we signal success, so the marker
+# means "rules applied and verified", not merely "script started" (and not
+# "baseline only" -- see the verification below).
 FIREWALL_LOG_PREFIX='ai-sandbox-egress-DROP'
 # IPv6 counterpart -- see init-firewall.sh's IPv6 section for why it uses a
 # distinct log prefix rather than reusing the IPv4 one.
@@ -61,6 +74,15 @@ FIREWALL_LOG_PREFIX_V6='ai-sandbox-egress-ipv6-DROP'
 # artifact of default umask (security-005).
 mkdir -p "${MARKER_DIR}"
 chmod 700 "${MARKER_DIR}"
+
+# Close the namespace before anything else can take time (see the header).
+# Placed ahead of the token wait on purpose: 03-init-firewall only writes its
+# token after s6-overlay's bootstrap and the earlier cont-init.d stages, and
+# ai-sandbox is `docker exec`-able throughout. A failure here aborts via
+# `set -e` without writing any marker, so 03-init-firewall times out and the
+# boot halts -- the same fail-closed path as any other sidecar failure.
+/usr/local/bin/init-firewall.sh --baseline
+echo "firewall-init: baseline default-deny in place; waiting for ai-sandbox's boot token"
 
 # Wait for ai-sandbox's 03-init-firewall stage to write its fresh per-boot
 # token (007-nonce-based-firewall-handshake, replacing 006's producer-side
@@ -119,13 +141,18 @@ while [ -z "${token}" ]; do
   iterations=$((iterations + 1))
 done
 
-# Apply the egress allow-list + default-deny into the shared network namespace.
+# Apply the egress allow-list + default-deny into the shared network namespace
+# (built in staging chains, then swapped in with one atomic commit -- the
+# namespace stays at the baseline until then).
 /usr/local/bin/init-firewall.sh
 
 # Never signal completion for a run that did not land its default-deny rule:
 # fail loudly instead, so ai-sandbox's wait stage times out and refuses to
-# start rather than running unprotected.
-if ! iptables -S OUTPUT | grep -q "${FIREWALL_LOG_PREFIX}"; then
+# start rather than running unprotected. The baseline committed above uses a
+# different LOG prefix (ai-sandbox-baseline-DROP) that does not contain this
+# one, so a namespace that holds only the baseline -- for instance because
+# init-firewall.sh's final commit never happened -- cannot pass this check.
+if ! iptables -S OUTPUT | grep -qF -- "${FIREWALL_LOG_PREFIX}"; then
   echo "firewall-init: default-deny rule (${FIREWALL_LOG_PREFIX}) not found after init-firewall.sh; refusing to signal completion" >&2
   exit 1
 fi
@@ -139,7 +166,9 @@ fi
 # matching the IPv4 check's belt-and-suspenders verification immediately
 # above.
 if command -v ip6tables >/dev/null 2>&1; then
-  if ! ip6tables -S OUTPUT | grep -q "${FIREWALL_LOG_PREFIX_V6}"; then
+  # Same distinction as the IPv4 check: the IPv6 baseline's prefix
+  # (ai-sandbox-baseline6-DROP) does not satisfy this.
+  if ! ip6tables -S OUTPUT | grep -qF -- "${FIREWALL_LOG_PREFIX_V6}"; then
     echo "firewall-init: ipv6 default-deny rule (${FIREWALL_LOG_PREFIX_V6}) not found after init-firewall.sh; refusing to signal completion" >&2
     exit 1
   fi
