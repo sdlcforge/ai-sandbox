@@ -376,6 +376,30 @@ window](next-steps.md#pre-sidecar-egress-window-w1) — and the
 sidecar-failure case described above, bounded by the wait timeout plus
 kill grace rather than by this 0.2 s figure.
 
+**Binding the marker to this boot (security-001, followup task 005).** A
+bare marker-existence check is not, by itself, proof that *this* boot wrote
+it: `should_reset_firewall_handshake()`'s `running_config_matches()` check
+does not see every trigger Docker Compose can use to recreate the
+`ai-sandbox` container — a `volume-maps` edit, a new `~/.<plugin>` dot-dir,
+a changed `file://` marketplace path, or a same-tag image rebuild can all
+change Compose's own service-config hash without changing anything
+`running_config_matches()` compares (see "Why a file, not a label" in
+[`docs/ai-sandbox-profiles-spec.md`](ai-sandbox-profiles-spec.md), which
+documents the same class of gap for a different label). On that path the
+recreated container mounts the same, persistent `firewall-handshake`
+volume, which can still carry the *previous* boot's `boot-complete` marker.
+`wait_for_container_ready()` closes this by also comparing the marker's own
+mtime against the container's current `.State.StartedAt` — both read from
+the same Docker VM kernel clock, so no clock-skew handling is needed — and
+treating a marker older than the current boot exactly like "not yet
+present" (kept polling) rather than as an immediate success. The guarantee
+above is therefore "never stale across a boot this code path observes",
+not an unconditional "never stale": see `src/utils.sh`'s
+`_boot_complete_marker_is_current()` for the mechanism, and this task's own
+residual note on an in-container-root forgery of the marker or its
+timestamp (out of scope for a boot-timing signal never meant to defend
+against a hostile in-container root).
+
 **Halting on firewall failure.** When `03-init-firewall` cannot confirm the
 firewall (its wait times out), the boot stops right there. No later
 `cont-init.d` stage does any work, no s6 service starts, and the container
