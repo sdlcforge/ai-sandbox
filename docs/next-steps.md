@@ -60,8 +60,10 @@ attach to the container before the egress firewall is confirmed applied.
 
 None. The window is bounded (a normal start applies the firewall in ~1-2s;
 a failing start is bounded by `AI_SANDBOX_FIREWALL_WAIT_TIMEOUT`, default
-60s, after which the container halts per
-[`S6_BEHAVIOUR_IF_STAGE2_FAILS=2`](architecture.md#egress-firewall-default-deny-enforced-by-a-privilege-isolated-sidecar))
+60s, after which `03-init-firewall` halts the container before any later
+`cont-init.d` stage does any work, and the container exits within a few
+seconds; see "Halting on firewall failure" in
+[the egress firewall section](architecture.md#egress-firewall-default-deny-enforced-by-a-privilege-isolated-sidecar))
 but it is not currently closed. First flagged as a residual finding in
 `plan/phase-02-network-capabilities/008-set-s6-stage2-fail-behavior.md`'s
 Status section, out of scope for that task.

@@ -30,8 +30,9 @@
 #   3. Those nonzero exits also fail the legacy-cont-init oneshot, which
 #      S6_BEHAVIOUR_IF_STAGE2_FAILS=2 (docker/Dockerfile.base) turns into a halt
 #      on its own -- the backstop if this stage dies before reaching step 1.
-# No s6 service starts either way: legacy-services depends on the failed
-# legacy-cont-init. See docs/architecture.md "Halting on firewall failure".
+# With the baked =2, no s6 service starts: legacy-services depends on the
+# failed legacy-cont-init. See docs/architecture.md "Halting on firewall
+# failure".
 set -u
 
 MARKER_DIR="${AI_SANDBOX_FIREWALL_MARKER_DIR:-/var/lib/ai-sandbox-firewall}"
@@ -83,7 +84,7 @@ CONFIRMED=/run/ai-sandbox/egress-firewall-confirmed
 # (and, with S6_BEHAVIOUR_IF_STAGE2_FAILS=2, s6-overlay itself) also records
 # the failure. Never returns.
 halt_boot() {
-  echo "       halting the container boot: no later cont-init.d stage or s6 service will run" >&2
+  echo "       halting the container boot: no later cont-init.d stage will do any work" >&2
   echo 1 > /run/s6-linux-init-container-results/exitcode \
     || echo "warn: could not record the container exit code; the halt still proceeds" >&2
   /run/s6/basedir/bin/halt \
@@ -93,8 +94,8 @@ halt_boot() {
 
 # Clear any confirmation left over from a previous container lifecycle (the
 # container's writable layer, including /run/ai-sandbox, survives a restart)
-# BEFORE doing anything else, so the gate can only ever see this boot's
-# confirmation. If it cannot be cleared, a stale file could open the gate:
+# BEFORE writing the token or waiting, so the gate can only ever see this
+# boot's confirmation. If it cannot be cleared, a stale file could open the gate:
 # fail closed.
 if ! rm -f "${CONFIRMED}" || [ -e "${CONFIRMED}" ]; then
   echo "error: could not clear stale firewall confirmation ${CONFIRMED};" >&2

@@ -341,17 +341,48 @@ is confirmed applied — a [known boot-window
 race](next-steps.md#boot-window-race-between-enterdocker-exec-and-the-firewall-handshake)
 with a proposed fix.
 
-**Halting on firewall failure.** A `03-init-firewall` timeout or failure
-exits nonzero, but s6-overlay's default (unset) behavior for a failed
-`cont-init.d` script is to run every remaining stage anyway and still report
-the container as started — it does *not* halt boot. `docker/Dockerfile.base`
-sets `ENV S6_BEHAVIOUR_IF_STAGE2_FAILS=2`, the minimum value that actually
-makes a `cont-init.d` failure halt the container, so a firewall-init failure
-now stops the container from starting unprotected instead of silently
-booting with no egress restriction. The setting is baked into the image
-layer (not the Compose `environment:` block) so it can't be silently dropped
-by a compose-file edit, and it's inert on the `firewall-init` sidecar itself,
-which sets `entrypoint: []` and never runs `/init`.
+**Halting on firewall failure.** When `03-init-firewall` cannot confirm the
+firewall (its wait times out), the boot stops right there. No later
+`cont-init.d` stage does any work, no s6 service starts, and the container
+exits nonzero within a few seconds of the failure. Three pieces make that
+happen:
+
+- `03-init-firewall` halts the container itself. It prints `refusing to
+  start the sandbox without a confirmed egress firewall`, followed by
+  `halting the container boot`, writes exit code 1 to
+  `/run/s6-linux-init-container-results/exitcode`, and calls
+  `/run/s6/basedir/bin/halt`. Both are documented s6-overlay v3 interfaces.
+  This halt does not depend on `S6_BEHAVIOUR_IF_STAGE2_FAILS`, so a runtime
+  override of that variable cannot reopen the boot.
+- s6-overlay cannot act on the halt until its `cont-init.d` runner finishes,
+  and the runner still steps through every later script first. So every
+  stage ordered after `03-init-firewall` starts by calling
+  `/usr/local/libexec/ai-sandbox/require-egress-firewall`. That gate exits
+  nonzero, and logs `[<stage>] not running: …`, unless `03-init-firewall`
+  wrote this boot's confirmation file (`/run/ai-sandbox/egress-firewall-confirmed`).
+  `03-init-firewall` deletes that file before it starts waiting and recreates
+  it only after the handshake succeeds. `test/unit/cont_init_firewall_gate_spec.sh`
+  fails if a new stage omits the gate, so new stages are covered too.
+- `docker/Dockerfile.base` sets `ENV S6_BEHAVIOUR_IF_STAGE2_FAILS=2`.
+  s6-overlay's default (unset) behavior for a failed `cont-init.d` script is
+  to run every remaining stage and still report the container as started. At
+  `=2` the failed stages fail the `legacy-cont-init` oneshot, so s6 starts no
+  services and halts the container. This is the backstop if
+  `03-init-firewall` dies before it can request the halt, and it is what
+  makes a failure in any other stage fatal. The setting is baked into the
+  image layer (not the Compose `environment:` block) so a compose-file edit
+  can't silently drop it. It's inert on the `firewall-init` sidecar itself,
+  which sets `entrypoint: []` and never runs `/init`.
+
+Before this change (FCGy), `=2` was the only mechanism. The halt came only
+after every later stage had run with an unrestricted default-ACCEPT `OUTPUT`
+policy: `04-write-credentials`, `05-install-claude`, `06-overlay-playground`,
+`10-plugin-setup`, and `11-flow-tools-provision`.
+`test/integration/firewall_fail_closed_spec.sh` guards the current behavior.
+If `S6_BEHAVIOUR_IF_STAGE2_FAILS` is overridden to `0` at run time, the
+gated stages still do nothing and the container still halts, but s6-overlay
+then counts `legacy-cont-init` as successful and may start s6 services for a
+moment before the pending halt stops them. The image defines none today.
 
 **Rule shape.** `docker/init-firewall.sh` flushes existing rules, adds
 explicit `ACCEPT` entries — loopback, the configured DNS resolvers, GitHub
@@ -518,8 +549,8 @@ stage resolves `<marketplace>`'s `installLocation` — preferring
 provisioning script needs).
 
 **Non-fatal by hard constraint, not convention.** `docker/Dockerfile.base`
-bakes in `ENV S6_BEHAVIOUR_IF_STAGE2_FAILS=2` — the same setting that makes
-the egress-firewall handshake fail closed (see [Egress
+bakes in `ENV S6_BEHAVIOUR_IF_STAGE2_FAILS=2` — the same setting that backs
+the egress-firewall handshake's fail-closed halt (see [Egress
 firewall](#egress-firewall-default-deny-enforced-by-a-privilege-isolated-sidecar)
 above) — which also means *any* `cont-init.d` script exiting non-zero halts
 the entire container boot, for every user, not just one hitting a flow-tools
