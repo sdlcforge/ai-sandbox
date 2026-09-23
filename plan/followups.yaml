@@ -890,16 +890,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Pre-existing, harmless drift noticed in passing (not touched, out of scope): add_host_spec.sh/docker_proxy_spec.sh/host_access_spec.sh carry stale comments claiming .shellspec lacks --helperdir test/--require spec_helper, but the current .shellspec already sets both.'
-    - title: 'src/help.sh''s CLI help text does not mention '
-      id: n7tg
-      date: "2026-09-06"
-      tags:
-        - type:ambiguity
-        - plan/phase:mirror-mode-credentials
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: src/help.sh's CLI help text does not mention AI_SANDBOX_CLAUDE_TOKEN_FILE - out of this task's scope (README/architecture only), worth a small follow-up so in-CLI help and README don't drift.
     - title: Flow-side feedback items (informational hand-
       id: QvAQ
       date: "2026-09-06"
