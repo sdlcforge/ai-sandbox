@@ -221,15 +221,6 @@ items:
         - effort:unspecified
         - plan/phase:add-host-passthrough
       text: '[phase-review, phase-01-add-host-passthrough, arch-review-003] running_config_matches() (src/utils.sh ~697-770) relies on a hand-maintained, positionally-ordered docker-inspect format string (fmt) and matching IFS read field list, now at 14 fields (grew from 9 to 11 to 14 across three phases). A single misordered insertion or forgotten local declaration would silently misalign every field after it, with no compiler/structural check to catch it — only test coverage. Not blocking, not introduced by this diff (pre-existing pattern, compounded by it). Worth a future followup to consider a self-describing comparison (e.g. decode the same jq-parseable structure the ai.sandbox.config input record already uses) instead of continuing to extend a fixed-position delimited string, now that the field count is large enough for ordinal-alignment risk to be real. No concrete alternative mandated — flagging for awareness.'
-    - title: 'README.md''s Network access section documents '
-      id: t1on
-      date: "2026-07-19"
-      tags:
-        - type:documentation
-        - priority:unspecified
-        - effort:unspecified
-        - plan/phase:doc-updates
-      text: '[phase-02-doc-updates/001-update-architecture-docs.md] README.md''s Network access section documents --allow-egress in prose but has no equivalent coverage for --add-host (pre-existing convention gap, not a regression) — candidate follow-up doc task, out of this task''s scope (docs/architecture.md and docs/ai-sandbox-profiles-spec.md only).'
     - title: Determine real github subdomain coverage
       id: KMrt
       date: "2026-07-22"
