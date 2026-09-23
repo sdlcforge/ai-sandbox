@@ -26,3 +26,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 3
+          slug: help-text-updates
+          title: Help Text Updates
+          path: phase-01-doc-drift-fixes/003-help-text-updates.md
+          done: false
+          tier: haiku-med
+          git:
+            branch: null
+            commit: []
+            merge: null
