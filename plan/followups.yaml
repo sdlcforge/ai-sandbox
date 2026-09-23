@@ -954,3 +954,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Out of scope per task boundary but worth a follow-up: proxy.golang.org (docker/init-firewall.sh section 2.5) shares a similar shared-front-end/anycast property per the security review''s notes - its consumer (11-flow-tools-provision) was not investigated for an equivalent gating condition.'
+    - title: Doubled docker exec on stale-marker poll
+      id: HgH0
+      date: "2026-09-23"
+      tags:
+        - type:optimization
+        - priority:low
+        - plan/phase:phase-02-decided-followup-fixes
+        - plan/slug:decided-followups
+        - effort:unspecified
+      text: '[minor, phase-02 gate re-run] wait_for_container_ready() (src/utils.sh) runs a separate docker exec test -f followed by _boot_complete_marker_is_current()''s own docker exec for every poll iteration while a stale-but-present marker persists across polls (bounded by AI_SANDBOX_START_READY_TIMEOUT, default 300s) - doubling Docker API round trips during that window versus the pre-freshness-check cost. The idempotent fast path (fresh marker on iteration 1) is unaffected. Recommendation: fetch started_at once unconditionally at the top of the function (not gated on marker presence) and combine the existence+freshness check into one docker exec per iteration, e.g. `test -f "$1" && marker_epoch=$(stat -c %Y "$1") && started_epoch=$(date -d "$2" +%s) && [ "$marker_epoch" -ge "$started_epoch" ]`, passing values positionally as the current code already does.'
