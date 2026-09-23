@@ -20,6 +20,18 @@ Verify and, if needed, fix followup `ZiET` (research group 8): `docker/docker-co
 - `grep -n -i "clears any stale\|wait stage clears" docker/docker-compose.yaml` returns no matches either way (confirming the stale phrasing, if it ever existed, is gone).
 - No other file in the repository changed.
 
+## Status
+
+Verified 2026-09-23; no edit made (no-op confirmed).
+
+Independently re-read `docker/docker-compose.yaml`'s four firewall-handshake-related comment blocks (the inline `volumes:` comment on the `ai-sandbox` service at lines 154-158; the `AI_SANDBOX_FIREWALL_MARKER_DIR` comment at lines 236-239; the `firewall-init` service header comment at lines 251-254; and the top-level `volumes:` block comment at lines 308-328) against the current `docker/init-firewall-sidecar.sh` (producer) and `docker/rootfs/etc/cont-init.d/03-init-firewall` (consumer).
+
+Confirmed directly from the scripts: `03-init-firewall` generates a fresh per-lifecycle token via `/proc/sys/kernel/random/uuid` and writes it to `expected-token` as its very first action (lines 52-61), then polls `MARKER` for content equality against that token (lines 64-75) — it never clears or removes any file. `init-firewall-sidecar.sh` waits for that token (lines 65-120), applies and verifies the firewall, then echoes the same token value back as `MARKER`'s content via a temp-file-plus-rename (lines 151-169) — it also never clears anything independently of writing.
+
+All four comment blocks in `docker/docker-compose.yaml` already describe exactly this producer-writes/consumer-compares mechanism, with explicit "content comparison, not marker-clearing" language and correct references to both scripts by path. None describe the older "wait stage clears any stale marker before polling" (006) mechanism. `grep -n -i "clears any stale\|wait stage clears" docker/docker-compose.yaml` returns no matches. `git status` shows no changes.
+
+No files modified other than this task document's own Status update.
+
 ## References
 
 - [`docker/init-firewall-sidecar.sh`](../../docker/init-firewall-sidecar.sh) — the producer script; its own header/inline comments already carry a detailed rationale for the content-comparison handshake.
