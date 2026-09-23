@@ -9,6 +9,9 @@ This directory contains the bundled standard profiles shipped with ai-sandbox. A
 | `base` | The fully-featured default runtime. Compose with a mode profile for a complete environment. |
 | `docker` | Adds Docker CLI and socket-proxy sidecar access. |
 | `chromium` | Adds Chromium browser and X11 forwarding. |
+| `web-search` | Allow-lists egress to any public (non-private) IPv4 host on port 443. |
+| `host-access` | Allow-lists egress to any TCP port currently listening on the host. |
+| `lan-access` | Allow-lists egress to any IP address and TCP port on the host's LAN. |
 | `mirror` | Selects host-identity mirroring (SSH keys, git config, `~/.claude`, `~/.config`). |
 | `static` | Selects self-contained mode with no host identity mirroring; suitable for CI/CD. |
 

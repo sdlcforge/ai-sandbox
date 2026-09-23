@@ -37,13 +37,6 @@
 # `make test.integration` runs serialize (bounded wait) on this file rather
 # than colliding on the same container/compose project.
 Describe 'Container boot (default, no-capability composition)' integration
-  # test/spec_helper.sh isn't auto-required by .shellspec (no `--require
-  # spec_helper` there), so acquire_anonymous_instance_lock()/
-  # release_anonymous_instance_lock() (referenced by the BeforeAll/AfterAll
-  # hooks below) need this explicit Include to be defined in this file's
-  # scope -- same technique lifecycle_spec.sh uses for bin/ai-sandbox.sh.
-  Include "$PWD/test/spec_helper.sh"
-
   container_name='ai-sandbox-'
 
   ensure_clean_slate() {

@@ -112,7 +112,7 @@ ai-sandbox start --profile base --mode static
 
 Multiple `--profile` flags are merged left to right. Scalar conflicts (e.g. two profiles both setting `mode` to different values) are an error — resolve them by using only one, or override with `--mode`. You can set a `default_profiles` list in `~/.config/ai-sandbox/config.yaml` so you don't need to pass `--profile` on every invocation.
 
-See [`docs/ai-sandbox-profiles-spec.md`](docs/ai-sandbox-profiles-spec.md) for the full schema, composition rules, storage and discovery order, and the `profile-installer.js` interface.
+See [`docs/ai-sandbox-profiles-spec.md`](docs/ai-sandbox-profiles-spec.md) for the full schema, composition rules, storage and discovery order, and the `profile-installer.js` interface (see also the [bundled profiles list](profiles/README.md) for the standard profiles shipped with ai-sandbox).
 
 ## What's inside
 
@@ -608,6 +608,9 @@ ai-sandbox start --profile lan-access
 
 # Allow one more specific destination without a named capability
 ai-sandbox start --allow-egress 10.0.0.5:8080 --allow-egress registry.example.com:443
+
+# Pin a hostname to a literal IPv4, then allow-list it separately to reach it
+ai-sandbox start --add-host otel-collector:192.168.65.254 --allow-egress 192.168.65.254:4318
 ```
 
 - **`web-search`** (`capabilities: [web-search]`) — allow egress to any
@@ -631,6 +634,17 @@ ai-sandbox start --allow-egress 10.0.0.5:8080 --allow-egress registry.example.co
   the built-in GitHub/Anthropic rules already have). Participates in
   [config persistence](docs/architecture.md#config-persistence-and-restore)
   like every other config-changing flag.
+- **`--add-host <name>:<ip>`** — repeatable CLI flag that pins a
+  caller-chosen hostname to a literal IPv4 address in the container's
+  `/etc/hosts` (name *resolution* only). It does not by itself grant egress
+  — reaching the pinned IP still requires `--allow-egress <ip>:<port>`.
+  `host.docker.internal` is a reserved name and cannot be pinned via
+  `--add-host` — it's already statically mapped, and the `host-access`
+  capability already covers both resolution and egress for it, so no
+  `--add-host`/`--allow-egress` pairing is needed for that one destination.
+  See
+  [`docs/architecture.md`'s "Caller-pinned host reachability: `--add-host`"](docs/architecture.md#caller-pinned-host-reachability---add-host)
+  for the full mechanism.
 
 ### Security caveat
 
@@ -669,6 +683,9 @@ narrow it for you.
 - [`docs/next-steps.md`](docs/next-steps.md) — deferred features and known
   gaps (symmetric mutual exclusion, MCP service manager, plugin-binary
   architecture mismatch).
+- [`CLAUDE.md`](CLAUDE.md) — this project's Claude Code-specific
+  instructions (build/test commands, architecture summary, conventions);
+  the de facto agent-instructions doc, since there is no `AGENTS.md`.
 
 ## License
 

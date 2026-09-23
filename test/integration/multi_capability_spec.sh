@@ -27,13 +27,6 @@ Describe 'multiple simultaneous network capabilities (--profile web-search --pro
   listener_pidfile="./.ai-sandbox.multi-capability-listener.pid"
   # Same well-known public (non-private) IPv4 host web_search_spec.sh probes.
   public_host='1.1.1.1'
-  # unique_instance_name() (test/integration/support/unique-instance-name.sh)
-  # is sourced by test/spec_helper.sh, but .shellspec does not carry a
-  # project-wide `--require spec_helper`, so nothing auto-loads it -- an
-  # explicit Include is required in every spec that calls it, the same
-  # technique lan_access_spec.sh already uses to reach compute_lan_cidr()
-  # from bin/ai-sandbox.sh.
-  Include "$PWD/test/spec_helper.sh"
   # Per-run-unique instance name so two concurrent `make test.integration`
   # invocations don't collide on the shared default instance.
   instance_name="$(unique_instance_name multi-capability)"
