@@ -93,10 +93,55 @@ function _status_gather_config() {
 # as _status_gather_config() above. Prints the raw label value (possibly
 # empty) on stdout; the caller decides whether an empty value means "no
 # section" or "no mounts declared".
+#
+# Retained purely as the pre-existing-container fallback for
+# _render_status_human()/_render_status_json() below (followup fism): the
+# label is container-identity-only (Requirement 1) and no longer drives the
+# primary Mounts display, which now reads the effective/dropped state
+# _status_gather_mounts_state() (below) persists instead -- the label alone
+# cannot distinguish "declared but dropped" from "declared and bound".
 function _status_gather_mounts() {
     local ctr_name
     ctr_name="$(sandbox_container_name)"
     docker inspect --format='{{index .Config.Labels "ai.sandbox.mounts"}}' "${ctr_name}" 2>/dev/null || true
+}
+
+# Read the per-instance mounts-state file _vo_write_mounts_state()
+# (src/volume-override.sh) persists at container-create time (followup
+# fism): the effective (post-precedence, post-skip) mount set actually bound
+# into the container, plus every mount dropped at either the profile layer
+# (bin/profile-installer.js) or the emission layer
+# (generate_volume_override()), with a reason and (for a collision) the
+# winner -- see docs/ai-sandbox-profiles-spec.md's "Persisted mounts state
+# for `detail`" section for the full shape.
+#
+# Deliberately a plain file read, not a fresh generate_volume_override()
+# call: this invocation's own host state (volume-maps, installed plugin
+# dot-dirs, marketplace paths) can differ from what was actually bound when
+# the container was created, and re-deriving it here would silently render
+# the wrong thing as if it were authoritative. See
+# _vo_write_mounts_state()'s own comment for the full rationale.
+#
+# Gated on the container actually existing (works whether running or merely
+# created, same as _status_gather_mounts() above) so a leftover file from a
+# deleted, same-named instance is never rendered for a container that no
+# longer exists -- this per-instance cache file is not itself cleaned up on
+# delete, matching this codebase's existing convention for
+# ${GENERATED_COMPOSE} and its per-instance cache-dir siblings. Prints the
+# raw JSON on stdout when present and well-formed; prints nothing (and
+# returns 0) when there is no container, no file, an empty file, or invalid
+# JSON -- all of which the caller treats as "fall back to the label, or omit
+# the section entirely".
+function _status_gather_mounts_state() {
+    local ctr_name state_file content
+    ctr_name="$(sandbox_container_name)"
+    docker inspect "${ctr_name}" >/dev/null 2>&1 || return 0
+    state_file="${XDG_CACHE_HOME:-$HOME/.cache}/ai-sandbox/${SANDBOX_NAME}/mounts-state.json"
+    [ -f "${state_file}" ] || return 0
+    content="$(cat "${state_file}" 2>/dev/null || true)"
+    [ -n "${content}" ] || return 0
+    printf '%s' "${content}" | jq -e . >/dev/null 2>&1 || return 0
+    printf '%s' "${content}"
 }
 
 function _status_gather_host_access() {
@@ -152,7 +197,7 @@ function _render_config_section() {
 }
 
 function _render_status_human() {
-    local state="$1" images="$2" conflicts_claude="$3" conflicts_workers="$4" config_json="$5" host_access_marker="$6" mounts_label="$7"
+    local state="$1" images="$2" conflicts_claude="$3" conflicts_workers="$4" config_json="$5" host_access_marker="$6" mounts_label="$7" mounts_state_json="$8"
 
     echo "Container: ${state}"
     echo
@@ -212,13 +257,56 @@ function _render_status_human() {
         _render_config_section "${config_json}"
     fi
 
-    # Omit the Mounts section entirely (not an error, no placeholder) when the
-    # label is absent or empty -- covers "no container", "container predates
-    # the ai.sandbox.mounts label", and "no profile declared any mounts"
-    # alike, none of which need distinguishing here.
-    if [ -n "${mounts_label}" ]; then
+    # Mounts / Dropped mounts (followup fism). Three cases:
+    #   1. mounts_state_json present -- the normal, post-this-feature case:
+    #      render the real effective (post-precedence, post-skip) set as
+    #      "Mounts:", and every dropped entry (either layer) as a separate
+    #      "Dropped mounts:" section, omitting each independently when
+    #      empty -- a configured mount is never silently hidden from the
+    #      operator in either direction (task doc Purpose and scope).
+    #   2. mounts_state_json absent but mounts_label present -- a container
+    #      created before this feature existed (no mounts-state.json was
+    #      ever written for it): fall back to the pre-existing declared-set
+    #      listing, with a one-line note that the effective/dropped
+    #      breakdown is unavailable, rather than erroring or fabricating it.
+    #   3. Neither present -- no container, or no mounts of any kind:
+    #      nothing is printed, exactly as before this feature.
+    if [ -n "${mounts_state_json}" ]; then
+        local _eff_count _drop_count
+        _eff_count="$(printf '%s' "${mounts_state_json}" | jq '.effective | length')"
+        _drop_count="$(printf '%s' "${mounts_state_json}" | jq '.dropped | length')"
+
+        if [ "${_eff_count}" -gt 0 ]; then
+            echo
+            echo "Mounts:"
+            local _m_src _m_dst _m_ro _m_source _m_mode
+            while IFS=$'\t' read -r _m_src _m_dst _m_ro _m_source; do
+                [ -z "${_m_src}" ] && continue
+                [ "${_m_ro}" = "true" ] && _m_mode=ro || _m_mode=rw
+                echo "  ${_m_src} -> ${_m_dst} (${_m_mode}) [${_m_source}]"
+            done < <(printf '%s' "${mounts_state_json}" \
+                | jq -r '.effective[] | [.src, .dst, (.read_only | tostring), .source] | @tsv')
+        fi
+
+        if [ "${_drop_count}" -gt 0 ]; then
+            echo
+            echo "Dropped mounts:"
+            local _d_src _d_dst _d_ro _d_source _d_reason _d_wsource _d_wsrc _d_mode _d_line
+            while IFS=$'\t' read -r _d_src _d_dst _d_ro _d_source _d_reason _d_wsource _d_wsrc; do
+                [ -z "${_d_src}" ] && continue
+                [ "${_d_ro}" = "true" ] && _d_mode=ro || _d_mode=rw
+                _d_line="  ${_d_src} -> ${_d_dst} (${_d_mode}) [${_d_source}]: ${_d_reason}"
+                if [ -n "${_d_wsrc}" ]; then
+                    _d_line="${_d_line} (kept ${_d_wsource} '${_d_wsrc}')"
+                fi
+                echo "${_d_line}"
+            done < <(printf '%s' "${mounts_state_json}" \
+                | jq -r '.dropped[] | [.src, .dst, (.read_only | tostring), .source, .reason, (.winner.source // ""), (.winner.src // "")] | @tsv')
+        fi
+    elif [ -n "${mounts_label}" ]; then
         echo
         echo "Mounts:"
+        echo "  (effective and dropped mount details are unavailable for this container -- it predates this feature; showing the declared mount set)"
         local _mounts_entries _mounts_entry _m_src _m_dst _m_mode
         IFS='|' read -ra _mounts_entries <<< "${mounts_label}"
         for _mounts_entry in "${_mounts_entries[@]}"; do
@@ -230,7 +318,7 @@ function _render_status_human() {
 }
 
 function _render_status_json() {
-    local state="$1" images="$2" conflicts_claude="$3" conflicts_workers="$4" config_json="$5" host_access_marker="$6" mounts_label="$7"
+    local state="$1" images="$2" conflicts_claude="$3" conflicts_workers="$4" config_json="$5" host_access_marker="$6" mounts_label="$7" mounts_state_json="$8"
 
     local images_json='[]'
     if [ -n "${images}" ]; then
@@ -283,12 +371,26 @@ function _render_status_json() {
         host_access_arg='{"resolved":true}'
     fi
 
-    # mounts_json: array of {src, dst, read_only} objects parsed from the
-    # same '|'-joined `src:dst:mode` ai.sandbox.mounts label the human
-    # renderer above reads -- `[]` when the label is absent/empty (covers "no
-    # container", "predates the label", and "no mounts declared" alike).
+    # mounts_json / dropped_mounts_json (followup fism): the *effective*
+    # array (post-precedence, post-skip, each entry annotated with `source`)
+    # and every dropped mount (either layer), both read straight from
+    # mounts_state_json -- `_status_gather_mounts_state()`'s own JSON shape
+    # already matches this key's documented shape 1:1
+    # (docs/architecture.md, "Status as both human and machine interface").
+    # Both keys are always present, `[]` when empty, so an existing consumer
+    # reading `mounts[].src/dst/read_only` keeps working unchanged.
+    #
+    # Falls back to the pre-existing label-derived {src, dst, read_only}
+    # shape (with `source` explicitly `null`, since the label carries no
+    # per-entry origin) only for a container that predates this feature --
+    # `dropped_mounts` is `[]` in that case, since nothing about what was
+    # dropped is recoverable for such a container.
     local mounts_json='[]'
-    if [ -n "${mounts_label}" ]; then
+    local dropped_mounts_json='[]'
+    if [ -n "${mounts_state_json}" ]; then
+        mounts_json="$(printf '%s' "${mounts_state_json}" | jq -c '.effective')"
+        dropped_mounts_json="$(printf '%s' "${mounts_state_json}" | jq -c '.dropped')"
+    elif [ -n "${mounts_label}" ]; then
         local _mounts_entries _entry _src _dst _mode
         IFS='|' read -ra _mounts_entries <<< "${mounts_label}"
         mounts_json=$(for _entry in "${_mounts_entries[@]}"; do
@@ -297,7 +399,7 @@ function _render_status_json() {
             local _read_only=false
             [ "${_mode}" = "ro" ] && _read_only=true
             jq -n --arg src "${_src}" --arg dst "${_dst}" --argjson read_only "${_read_only}" \
-                '{src:$src, dst:$dst, read_only:$read_only}'
+                '{src:$src, dst:$dst, read_only:$read_only, source:null}'
         done | jq -s '.')
     fi
 
@@ -309,18 +411,20 @@ function _render_status_json() {
         --argjson config "${config_arg}" \
         --argjson host_access "${host_access_arg}" \
         --argjson mounts "${mounts_json}" \
-        '{container:{state:$state}, images:$images, runnable:$runnable, blockers:$blockers, config:$config, host_access:$host_access, mounts:$mounts}'
+        --argjson dropped_mounts "${dropped_mounts_json}" \
+        '{container:{state:$state}, images:$images, runnable:$runnable, blockers:$blockers, config:$config, host_access:$host_access, mounts:$mounts, dropped_mounts:$dropped_mounts}'
 }
 
 # Main entry point for `ai-sandbox detail` (the CLI-facing command word; this
 # file/function name is unchanged from when the word was called `status`).
 function do_status() {
-    local state images config_json host_access_marker mounts_label
+    local state images config_json host_access_marker mounts_label mounts_state_json
     state="$(_status_container_state)"
     images="$(_status_gather_images)"
     config_json="$(_status_gather_config)"
     host_access_marker="$(_status_gather_host_access "${state}")"
     mounts_label="$(_status_gather_mounts)"
+    mounts_state_json="$(_status_gather_mounts_state)"
 
     # Populate _PLUGIN_CONFLICTS_* unless explicitly skipped.
     if [ "${AI_SANDBOX_SKIP_PLUGIN_CHECK:-0}" = "1" ]; then
@@ -356,9 +460,9 @@ function do_status() {
     fi
 
     if [ "${STATUS_JSON}" = "true" ]; then
-        _render_status_json "${state}" "${images}" "${c_claude}" "${c_workers}" "${config_json}" "${host_access_marker}" "${mounts_label}"
+        _render_status_json "${state}" "${images}" "${c_claude}" "${c_workers}" "${config_json}" "${host_access_marker}" "${mounts_label}" "${mounts_state_json}"
     else
         echo "Sandbox: ${SANDBOX_NAME}"
-        _render_status_human "${state}" "${images}" "${c_claude}" "${c_workers}" "${config_json}" "${host_access_marker}" "${mounts_label}"
+        _render_status_human "${state}" "${images}" "${c_claude}" "${c_workers}" "${config_json}" "${host_access_marker}" "${mounts_label}" "${mounts_state_json}"
     fi
 }

@@ -4044,6 +4044,119 @@ Describe 'ai-sandbox.sh'
     End
   End
 
+  Describe 'do_status() — Mounts: / Dropped mounts: display (persisted mounts-state.json, followup fism)'
+    # Distinct from the label-decode Describe above: this exercises the
+    # *primary* mechanism -- the per-instance mounts-state.json
+    # _vo_write_mounts_state() (src/volume-override.sh) persists at
+    # container-create time -- which the label-decode block's four examples
+    # never touch (their filesystem has no such file, so those examples
+    # continue to exercise the fallback branch below, unaffected by this
+    # feature).
+    setup() {
+      SANDBOX_NAME="test"
+      STATUS_JSON=false
+      STATUS_TEST_CHECK=false
+      AI_SANDBOX_SKIP_PLUGIN_CHECK=1
+      MSTATE_WORK_DIR="$(mktemp -d)"
+      export XDG_CACHE_HOME="${MSTATE_WORK_DIR}/cache"
+      MSTATE_DIR="${XDG_CACHE_HOME}/ai-sandbox/${SANDBOX_NAME}"
+      mkdir -p "${MSTATE_DIR}"
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *"State.Status"* ]]; then
+            echo "running"
+          elif [[ "$*" == *"ai.sandbox.mounts"* ]]; then
+            echo ""
+          fi
+          return 0
+        fi
+        return 0
+      }
+    }
+    cleanup() {
+      rm -rf "${MSTATE_WORK_DIR}"
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'renders the effective set as "Mounts:" annotated with source, and drops as "Dropped mounts:" with reason and winner (human output)'
+      cat > "${MSTATE_DIR}/mounts-state.json" <<'EOF'
+{
+  "effective": [
+    {"src": "/host/winner", "dst": "/opt/shared", "read_only": false, "source": "volume-maps"}
+  ],
+  "dropped": [
+    {"src": "/host/loser", "dst": "/opt/shared", "read_only": true, "source": "marketplace", "profile": null, "reason": "destination-collision", "winner": {"source": "volume-maps", "src": "/host/winner", "profile": null}},
+    {"src": "/x", "dst": "/opt/y", "read_only": false, "source": "profile-mounts", "profile": "p1", "reason": "optional-src-missing", "winner": null}
+  ]
+}
+EOF
+      When call do_status
+      The output should include 'Mounts:'
+      The output should include '/host/winner -> /opt/shared (rw) [volume-maps]'
+      The output should include 'Dropped mounts:'
+      The output should include '/host/loser -> /opt/shared (ro) [marketplace]: destination-collision'
+      The output should include "kept volume-maps '/host/winner'"
+      The output should include '/x -> /opt/y (rw) [profile-mounts]: optional-src-missing'
+      The output should not include 'unavailable for this container'
+    End
+
+    It 'omits both sections when the persisted effective and dropped sets are both empty (human output)'
+      printf '{"effective":[],"dropped":[]}' > "${MSTATE_DIR}/mounts-state.json"
+      When call do_status
+      The output should not include 'Mounts:'
+      The output should not include 'Dropped mounts:'
+    End
+
+    It 'omits "Dropped mounts:" but still renders "Mounts:" when only the dropped set is empty (human output)'
+      printf '{"effective":[{"src":"/a","dst":"/b","read_only":false,"source":"dot-dir"}],"dropped":[]}' \
+        > "${MSTATE_DIR}/mounts-state.json"
+      When call do_status
+      The output should include 'Mounts:'
+      The output should include '/a -> /b (rw) [dot-dir]'
+      The output should not include 'Dropped mounts:'
+    End
+
+    It 'carries the effective and dropped sets through to --json output as "mounts"/"dropped_mounts"'
+      STATUS_JSON=true
+      cat > "${MSTATE_DIR}/mounts-state.json" <<'EOF'
+{
+  "effective": [
+    {"src": "/host/winner", "dst": "/opt/shared", "read_only": false, "source": "volume-maps"}
+  ],
+  "dropped": [
+    {"src": "/host/loser", "dst": "/opt/shared", "read_only": true, "source": "marketplace", "profile": null, "reason": "destination-collision", "winner": {"source": "volume-maps", "src": "/host/winner", "profile": null}}
+  ]
+}
+EOF
+      When call do_status
+      The output should include '"src": "/host/winner"'
+      The output should include '"source": "volume-maps"'
+      The output should include '"dropped_mounts"'
+      The output should include '"reason": "destination-collision"'
+      The output should include '"winner"'
+    End
+
+    It 'falls back to the declared-label listing with an unavailable-details note when no mounts-state.json exists for this container (human output, pre-existing-container compatibility)'
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *"ai.sandbox.mounts"* ]]; then
+            echo "/host/src:/container/dst:rw"
+          elif [[ "$*" == *"State.Status"* ]]; then
+            echo "running"
+          fi
+          return 0
+        fi
+        return 0
+      }
+      When call do_status
+      The output should include 'Mounts:'
+      The output should include 'unavailable for this container'
+      The output should include '/host/src -> /container/dst (rw)'
+      The output should not include 'Dropped mounts:'
+    End
+  End
+
   Describe 'do_status() — host-access resolution-failure marker (phase-01/004)'
     # Helper: the marker content docker/init-firewall.sh's host-access `else`
     # branch writes (timestamp + reason), mirroring the real script's format.
@@ -4667,6 +4780,91 @@ Describe 'ai-sandbox.sh'
       The contents of file "${OUT}" should include "'/host/data:${HOME}/.config/foo'"
       The stderr should eq ''
       The status should be success
+    End
+  End
+
+  Describe '_vo_write_mounts_state() (followup fism)'
+    # Exercises the persistence mechanism generate_volume_override() feeds
+    # (via the _VO_WIN_*/_VO_DROP_* globals it populates) independent of
+    # src/status.sh's rendering, which has its own Describe block above.
+    setup() {
+      export TMPDIR_MS="$(mktemp -d)"
+      export HOME="${TMPDIR_MS}"
+      export OUT="${TMPDIR_MS}/compose-override.yaml"
+      export STATE_OUT="${TMPDIR_MS}/mounts-state.json"
+      mkdir -p "${HOME}/.config/ai-sandbox"
+      unset AI_SANDBOX_MARKETPLACES
+      unset AI_SANDBOX_CLEAN_SLATE
+      unset AI_SANDBOX_MOUNTS
+      unset PROFILE_JSON
+      unset EFFECTIVE_MODE
+      unset NO_ISOLATE_CONFIG
+    }
+    cleanup() {
+      rm -rf "${TMPDIR_MS}"
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'records the winner in "effective" with its source token, for a plain (uncontested) volume-maps entry'
+      printf '%s\n' '/host/data:/opt/data' > "${HOME}/.config/ai-sandbox/volume-maps"
+      generate_volume_override "${OUT}" 2>/dev/null
+      When call _vo_write_mounts_state "${STATE_OUT}"
+      The status should be success
+      The contents of file "${STATE_OUT}" should include '"src": "/host/data"'
+      The contents of file "${STATE_OUT}" should include '"source": "volume-maps"'
+      The contents of file "${STATE_OUT}" should include '"dropped": []'
+    End
+
+    It 'records a differing cross-source collision under "dropped" with reason destination-collision and the winner'
+      printf '%s\n' '/host/rw-data:/opt/shared' > "${HOME}/.config/ai-sandbox/volume-maps"
+      export AI_SANDBOX_MARKETPLACES="file:///opt/shared"
+      generate_volume_override "${OUT}" 2>/dev/null
+      When call _vo_write_mounts_state "${STATE_OUT}"
+      The status should be success
+      The contents of file "${STATE_OUT}" should include '"src": "/opt/shared"'
+      The contents of file "${STATE_OUT}" should include '"reason": "destination-collision"'
+      The contents of file "${STATE_OUT}" should include '"source": "marketplace"'
+      The contents of file "${STATE_OUT}" should include '"winner": {'
+      The contents of file "${STATE_OUT}" should include '"src": "/host/rw-data"'
+    End
+
+    It 'does not record an identical duplicate under "dropped" (no information lost)'
+      printf '%s\n' '/host/data:/opt/data' > "${HOME}/.config/ai-sandbox/volume-maps"
+      export AI_SANDBOX_MOUNTS="/host/data:/opt/data:rw"
+      generate_volume_override "${OUT}" 2>/dev/null
+      When call _vo_write_mounts_state "${STATE_OUT}"
+      The status should be success
+      The contents of file "${STATE_OUT}" should include '"dropped": []'
+    End
+
+    It 'records a profile mounts: entry skipped under HOME/playground with reason playground-reserved (no winner)'
+      mkdir -p "${HOME}/playground"
+      export AI_SANDBOX_MOUNTS="/host/data:${HOME}/playground/sub:rw"
+      generate_volume_override "${OUT}" 2>/dev/null
+      When call _vo_write_mounts_state "${STATE_OUT}"
+      The status should be success
+      The contents of file "${STATE_OUT}" should include '"reason": "playground-reserved"'
+      The contents of file "${STATE_OUT}" should include '"source": "profile-mounts"'
+      The contents of file "${STATE_OUT}" should include '"winner": null'
+    End
+
+    It 'merges profile-layer drops from PROFILE_JSON.dropped_mounts, normalized to source "profile-mounts"'
+      export PROFILE_JSON='{"dropped_mounts":[{"src":"/x","dst":"/opt/y","read_only":false,"profile":"p1","reason":"optional-src-missing"}]}'
+      generate_volume_override "${OUT}" 2>/dev/null
+      When call _vo_write_mounts_state "${STATE_OUT}"
+      The status should be success
+      The contents of file "${STATE_OUT}" should include '"reason": "optional-src-missing"'
+      The contents of file "${STATE_OUT}" should include '"profile": "p1"'
+      The contents of file "${STATE_OUT}" should include '"source": "profile-mounts"'
+    End
+
+    It 'produces an empty "effective" array and an empty "dropped" array when nothing was mounted or dropped'
+      generate_volume_override "${OUT}" 2>/dev/null
+      When call _vo_write_mounts_state "${STATE_OUT}"
+      The status should be success
+      The contents of file "${STATE_OUT}" should include '"effective": []'
+      The contents of file "${STATE_OUT}" should include '"dropped": []'
     End
   End
 

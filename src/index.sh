@@ -567,6 +567,19 @@ GENERATED_COMPOSE="${XDG_CACHE_HOME:-$HOME/.cache}/ai-sandbox/${SANDBOX_NAME}/do
 mkdir -p "$(dirname "${GENERATED_COMPOSE}")"
 generate_volume_override "${GENERATED_COMPOSE}"
 
+# Per-instance mounts-state file (followup fism): _vo_write_mounts_state()
+# (src/volume-override.sh) persists the effective + dropped mount sets THIS
+# invocation's generate_volume_override() call just computed, for `detail`
+# to read back on a later invocation. Path only -- the write itself happens
+# at each call site that actually runs a successful `up -d` (create/start/
+# enter/fix-ssh below), never unconditionally here, so a `detail`/`stop`/
+# `delete` invocation (which also reaches this line) never overwrites the
+# creation-time record with a fresh recomputation against the host's
+# current state. See _vo_write_mounts_state()'s own comment for the full
+# rationale.
+MOUNTS_STATE_FILE="${XDG_CACHE_HOME:-$HOME/.cache}/ai-sandbox/${SANDBOX_NAME}/mounts-state.json"
+export MOUNTS_STATE_FILE
+
 COMPOSE_FILES="-f ${PROJECT_ROOT}/docker/docker-compose.yaml"
 if profile_has_capability chromium; then
   COMPOSE_FILES="${COMPOSE_FILES} -f ${PROJECT_ROOT}/docker/docker-compose.chromium.yaml"
@@ -798,6 +811,17 @@ if [ "${CMD}" == "start" ] || [ "${CMD}" == "enter" ]; then
     # so the dropped capability's sidecar is torn down along with the
     # composition change instead of leaking (followup iLwl).
     docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} up -d --remove-orphans
+    # Persist the mount state THIS `up -d` just applied (followup fism) --
+    # reached only on success (set -euo pipefail above). See
+    # _vo_write_mounts_state()'s own comment (src/volume-override.sh) for why
+    # this is not folded into generate_volume_override() itself. Recorded
+    # before the readiness wait below: the mounts are already bound the
+    # moment `up -d` returns, independent of whether the container's own
+    # cont-init.d chain goes on to succeed or halt.
+    # `${MOUNTS_STATE_FILE:-}`-gated (nounset-safe): always set by this point
+    # in a real invocation (assembled above, before command dispatch); the
+    # guard only matters to a unit test exercising this arm in isolation.
+    [ -n "${MOUNTS_STATE_FILE:-}" ] && _vo_write_mounts_state "${MOUNTS_STATE_FILE}"
     # wait_for_container_ready() (followup fFSX): block here until this
     # boot's cont-init.d chain (firewall handshake, ~/.config overlay,
     # credentials, plugin setup) has actually finished, before warning about
@@ -919,4 +943,15 @@ else
     # -- it structurally covers every CMD value none of the arms above name,
     # which is_forwarding_verb() has no fixed member list to enumerate.
     docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} "${CMD}" "${ARGS[@]+"${ARGS[@]}"}"
+    # A bare `ai-sandbox <name> up [-d]` reaches this catch-all too (it names
+    # no dedicated arm above) and can itself apply this invocation's mount
+    # set. Persist the mount state THIS command just applied (followup
+    # fism) -- reached only on success (set -euo pipefail). No other verb
+    # this catch-all forwards (down/stop/logs/ps/...) creates or recreates
+    # the container, so nothing else here needs the same treatment. See
+    # _vo_write_mounts_state()'s own comment (src/volume-override.sh) for why
+    # this is not folded into generate_volume_override() itself.
+    if [ "${CMD}" = "up" ] && [ -n "${MOUNTS_STATE_FILE:-}" ]; then
+        _vo_write_mounts_state "${MOUNTS_STATE_FILE}"
+    fi
 fi

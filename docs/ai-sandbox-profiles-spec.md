@@ -583,6 +583,47 @@ The label name is `ai.sandbox.mounts`, matching the `ai.sandbox.<field>` shape e
 
 `mounts` is deliberately **absent** from the `ai.sandbox.config` record. That label is the canonical *CLI-input* record `restore_saved_config()` decodes to rehydrate a bare `start`/`enter`, and it stores CLI deltas only: profile-contributed values are excluded by design because re-running `profile-installer.js` against the persisted `ai.sandbox.profiles` list reproduces them for free. `mounts:` is profile-only, with no CLI equivalent to persist, so it needs no entry and gets none. `restore_saved_config()` therefore needs no change: a bare `start` restores the profile *names*, re-resolves them, and re-derives the identical mount set.
 
+This label's meaning is unchanged by the persisted mounts state below: it still carries the declared, composed set only, and `running_config_matches()` still compares only this label for the mounts dimension. `ai-sandbox detail`'s Mounts display, however, no longer reads this label as its primary source — see the next section for what it reads instead and why.
+
+### Persisted mounts state for `detail`
+
+`ai-sandbox detail`'s "Mounts:" section used to decode the `ai.sandbox.mounts` label directly, which meant it showed the *declared, composed* set — the previous section's definition — rather than what was actually bound. That let it disagree with the container's real mounts in both directions: a declared mount that lost a destination collision, or that was skipped under `${HOME}/playground`, still showed as mounted; an `optional: true` entry whose `src` went missing never appeared at all (followup fism).
+
+**What is persisted.** `generate_volume_override()` (`src/volume-override.sh`) already computes, every time it runs, both the winning entry per destination (`_VO_WIN_*`, across all four sources) and — as of this fix — every entry it drops, with a reason:
+
+| Layer | Drop | Reason |
+|---|---|---|
+| Profile (`bin/profile-installer.js` `compose()`) | a later profile's `mounts:` entry, differing from an earlier profile's entry at the same `dst` | `destination-collision` |
+| Profile (`bin/profile-installer.js` `validateMounts()`) | an `optional: true` entry whose `src` is missing | `optional-src-missing` |
+| Emission (`src/volume-override.sh` `_vo_claim_mount()`) | any of the four sources, differing from a higher-precedence source at the same `dst` | `destination-collision` |
+| Emission (`src/volume-override.sh`, profile `mounts:` source only) | a declared mount skipped because its destination is under `${HOME}/playground` | `playground-reserved` |
+
+An identical-duplicate drop (same `src` and mode as the winner) is not recorded at either layer — the mount is in effect via its winner, so there is nothing to report as dropped. A collision's record names the winner (`{source, src}`, plus `profile` for a profile-layer collision); a `playground-reserved`/`optional-src-missing` record does not.
+
+`bin/profile-installer.js` carries its own drops in the JSON blob as `dropped_mounts: [{src, dst, read_only, profile, reason, winner?}]`, alongside the unchanged `mounts` array — this is purely additive: `mounts`, `AI_SANDBOX_MOUNTS`, and the composition hash are byte-for-byte unaffected, so it cannot itself be a source of a spurious recreate.
+
+`_vo_write_mounts_state()` (`src/volume-override.sh`) merges both layers — the emission-layer winners/drops it just computed, plus the profile-layer drops read from `PROFILE_JSON.dropped_mounts` — into one JSON document:
+
+```json
+{
+  "effective": [{"src": "...", "dst": "...", "read_only": false, "source": "volume-maps"}],
+  "dropped": [
+    {"src": "...", "dst": "...", "read_only": true, "source": "marketplace", "profile": null,
+     "reason": "destination-collision", "winner": {"source": "volume-maps", "src": "...", "profile": null}}
+  ]
+}
+```
+
+`source` is one of `volume-maps`, `profile-mounts`, `dot-dir`, or `marketplace` (the same four sources [Declared mounts and mount-source precedence](#declared-mounts-and-mount-source-precedence) lists, above). `profile` is non-null only for a profile-layer drop, whose declaring profile is known; an emission-layer drop's origin has already lost that attribution by the time it reaches bash (see [Transport from the installer to bash](#transport-from-the-installer-to-bash)).
+
+**Where it is written.** `${XDG_CACHE_HOME:-$HOME/.cache}/ai-sandbox/${SANDBOX_NAME}/mounts-state.json` — the same per-instance cache directory as `${GENERATED_COMPOSE}`. `src/index.sh`'s `create`/`start`/`enter` arms, `src/utils.sh`'s `fix_ssh()`, and the generic-forwarding `up` arm each call `_vo_write_mounts_state()` immediately after their own `docker compose ... up -d` call **succeeds** — never before, and never from `generate_volume_override()` itself, which runs on every invocation including `detail`, `stop`, and `delete`.
+
+**Why a file, not a label.** Requirement 1 fixes `ai.sandbox.mounts`'s meaning in place; a *new* label carrying effective/dropped detail would need to never change value except when the emitted `volumes:` list or an existing identity label also changes — otherwise Compose's own config-hash comparison could recreate a container `running_config_matches()` says still matches. Proving that independence for every source of drift (host-side `volume-maps` edits, a `~/.<plugin>` dot-dir appearing, a `file://` marketplace path changing) is exactly the class of bug this task exists to fix, not reproduce under a new name. A plain host-side JSON file sidesteps the question entirely: it participates in no `docker compose config` comparison, so nothing it contains can trigger a recreate no matter when it changes.
+
+**Why write-after-success, not write-unconditionally.** `generate_volume_override()`'s own computation reflects *this invocation's* host state, which can differ from what the running container actually has bound (`volume-maps` and the other host-derived sources are deliberately outside container identity, so they can drift without recreating — see the previous section). Writing on every invocation, including `detail` itself, would silently overwrite an accurate creation-time record with a fresh, potentially-stale recomputation presented as if it were authoritative. Writing only immediately after a *successful* `up -d` ties the record to a real container mutation, and skipping the write on failure means a failed `create`/`start` never leaves a state file describing binds that were never actually applied.
+
+**Compatibility.** A container created before this fix has no `mounts-state.json`. `detail` falls back to decoding `ai.sandbox.mounts` as before (declared set only, no drop/source information), with a one-line note that the effective/dropped breakdown is unavailable for that container — it never errors, and it never fabricates a source or a drop reason it cannot know.
+
 ### Decision index
 
 Every design decision the `mounts` field required, and where it is stated:
@@ -604,6 +645,7 @@ Every design decision the `mounts` field required, and where it is stated:
 | `${HOME}/playground` handling | skip, with a warning for the declared source | [Reserved and skipped destinations](#reserved-and-skipped-destinations) |
 | Container-identity label | `ai.sandbox.mounts`, carrying the declared composed set | [Container identity: the `ai.sandbox.mounts` label](#container-identity-the-aisandboxmounts-label) |
 | `ai.sandbox.config` participation | none | [Container identity: the `ai.sandbox.mounts` label](#container-identity-the-aisandboxmounts-label) |
+| `detail`'s effective/dropped mount reporting | per-instance `mounts-state.json` file, written after a successful `up -d`, not a label | [Persisted mounts state for `detail`](#persisted-mounts-state-for-detail) |
 
 ## The `profile-installer.js` Node script
 

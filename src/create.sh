@@ -75,6 +75,20 @@ function do_create() {
         return "${rc}"
     }
 
+    # Persist the mount state THIS `up -d` just applied (followup fism) --
+    # only reached on success, so a failed create never leaves a mounts-state
+    # file describing binds that were never actually applied. See
+    # _vo_write_mounts_state()'s own comment (src/volume-override.sh) for why
+    # this is not folded into generate_volume_override() itself. Recorded
+    # before the readiness wait below: the mounts are already bound the
+    # moment `up -d` returns, independent of whether the container's own
+    # cont-init.d chain goes on to succeed or halt.
+    # `${MOUNTS_STATE_FILE:-}`-gated (nounset-safe): a unit test calling
+    # do_create() directly, bypassing src/index.sh's own assembly of that
+    # path, leaves this as a harmless no-op rather than an unbound-variable
+    # abort or a write to an empty path.
+    [ -n "${MOUNTS_STATE_FILE:-}" ] && _vo_write_mounts_state "${MOUNTS_STATE_FILE}"
+
     # --- 4b. Wait for this boot's cont-init.d chain to finish ---
     # wait_for_container_ready() (followup fFSX, src/utils.sh): a fresh
     # `create` always starts a brand-new container, so this never returns
