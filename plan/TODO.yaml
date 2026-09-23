@@ -52,7 +52,7 @@ phases:
           slug: allow-list-npm-registry
           title: Allow-List Npm Registry
           path: phase-02-decided-followup-fixes/001-allow-list-npm-registry.md
-          done: false
+          done: true
           tier: sonnet-med
           digest: Verified empirically (strace against the real bun install fallback, confirmed again end-to-end inside the actual built image under the live firewall) that docker/rootfs/etc/cont-init.d/05-install-claude's runtime bun-install fallback contacts exactly one host, registry.npmjs.org, with no config-file redirection and no separate host for platform-specific deps or postinstall. Added an unconditional, per-boot getent-resolved allow-list entry for it in docker/init-firewall.sh (modeled on the existing proxy.golang.org pattern, appending to STAGE_OUTPUT per the current staging-chain mechanism), a matching reachability example in test/integration/container_spec.sh, and corrected the now-stale GitHub + Anthropic default-allow-list wording across README.md, docs/ai-sandbox-profiles-spec.md, and docs/architecture.md's Rule shape paragraph. All validation checks pass, including a manual end-to-end confirmation that removing and reinstalling the claude binary via the real 05-install-claude script now succeeds under the live default-deny firewall.
           git:
