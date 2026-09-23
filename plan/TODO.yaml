@@ -74,7 +74,7 @@ phases:
           slug: block-start-until-cont-init-completes
           title: Block Start Until Cont-Init Completes
           path: phase-02-decided-followup-fixes/003-block-start-until-cont-init-completes.md
-          done: false
+          done: true
           tier: sonnet-high
           digest: Implemented fFSX by adding a final gated cont-init.d stage (12-mark-boot-complete) that marks a boot complete on the firewall-handshake volume, and a shared wait_for_container_ready() helper that every launcher up-d site (start/enter, create, fix-ssh) now blocks on before attaching or reporting success. Reused Phase 1's existing host-side volume-clearing mechanism (reset_firewall_handshake()) for the new marker rather than inventing a second nonce scheme, closing the stale-marker race by construction. All required and pre-existing unit/integration specs pass, including new coverage for repeated-boot overlay/marker check, idempotent-return-promptly case, and sabotaged-firewall nonzero-exit case (start/fix-ssh now exit nonzero within ~90s under a sabotaged sidecar, not the 300s ready-timeout).
           git:
