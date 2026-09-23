@@ -51,7 +51,7 @@ phases:
           slug: docker-compose-firewall-comment
           title: Docker Compose Firewall Comment
           path: phase-01-doc-drift-fixes/005-docker-compose-firewall-comment.md
-          done: false
+          done: true
           tier: sonnet-low
           digest: Verified all four firewall-handshake-related comment blocks in docker/docker-compose.yaml (lines ~154-158, 236-239, 251-254, 308-328) against the current docker/init-firewall-sidecar.sh (producer) and docker/rootfs/etc/cont-init.d/03-init-firewall (consumer). Confirmed directly from the scripts that the consumer writes a fresh per-lifecycle token first and only ever compares marker content (never clears), and the producer waits for that token then echoes it back as the marker's content (never clears independently of writing). All existing comments already describe this content-comparison mechanism accurately, with no remnant of the older (006) 'wait stage clears stale marker' language. This is a confirmed no-op — no functional or comment edit was made to docker-compose.yaml; the only file changed is the task document's own Status update.
           git:
