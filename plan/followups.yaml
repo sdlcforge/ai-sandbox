@@ -902,3 +902,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: '[design-level, overlaps Phase 2 task 003 fFSX] If the sidecar dies or never starts, the namespace stays fully open for the whole wait plus ~3s grace on the launcher-attach path (fFSX''s to close) and the raw-exec path (task 003/W1''s documented residual). docs/next-steps.md''s W1 entry currently says the window is ''a fraction of a second'' which understates this failure case - not edited here since it''s task 003''s text and this diff is scoped to tests.'
+    - title: '[low, owned by siblings] A session attached d'
+      id: 7UEE
+      date: "2026-09-23"
+      tags:
+        - type:ambiguity
+        - plan/phase:fail-closed-boot-ordering
+        - plan/slug:decided-followups
+        - priority:unspecified
+        - effort:unspecified
+      text: '[low, owned by siblings] A session attached during the wait can forge the confirmation file via docker exec + sudo touch, letting stages 04-11 run (no service starts, no new privilege gained since that session already has root/egress). Optional hardening: halt_boot could rm -f the confirmation file.'
