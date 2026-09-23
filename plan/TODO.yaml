@@ -68,7 +68,8 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/decided-followups-02-002
-            commit: []
+            commit:
+                - d052350
             merge: null
         - number: 3
           slug: block-start-until-cont-init-completes
