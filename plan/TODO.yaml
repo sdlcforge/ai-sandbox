@@ -18,7 +18,7 @@ phases:
             branch: plan/decided-followups-01-001
             commit:
                 - 2a47934
-            merge: null
+            merge: 5d57bc87a1539043ca39211f3ef2cd91bc38973c
         - number: 2
           slug: verify-fail-closed-boot
           title: Verify Fail-Closed Boot
