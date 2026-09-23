@@ -29,4 +29,14 @@ phases:
     - number: 2
       slug: decided-followup-fixes
       title: Decided Followup Fixes
-      tasks: []
+      tasks:
+        - number: 1
+          slug: allow-list-npm-registry
+          title: Allow-List Npm Registry
+          path: phase-02-decided-followup-fixes/001-allow-list-npm-registry.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
