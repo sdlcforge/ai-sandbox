@@ -33,7 +33,7 @@ phases:
           slug: help-text-updates
           title: Help Text Updates
           path: phase-01-doc-drift-fixes/003-help-text-updates.md
-          done: false
+          done: true
           tier: haiku-med
           digest: 'Added two one-line documentation entries to src/help.sh''s help heredoc: the ''up'' per-instance command in the Per-instance commands section (line 55) and the AI_SANDBOX_CLAUDE_TOKEN_FILE environment variable in the Environment section (line 72). Both entries follow existing sibling documentation style and format. All validation checks pass; the help output renders correctly after make build.'
           git:
