@@ -46,6 +46,7 @@ phases:
     - number: 2
       slug: decided-followup-fixes
       title: Decided Followup Fixes
+      diff_base: 2f0806ebca9608c72e35682ee8ebccc6215477c0
       tasks:
         - number: 1
           slug: allow-list-npm-registry
