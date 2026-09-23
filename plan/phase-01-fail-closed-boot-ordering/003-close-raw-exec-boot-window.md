@@ -210,3 +210,55 @@ architectural_impact: true
 - After the mechanism is implemented in `init-firewall.sh` and `init-firewall-sidecar.sh`, with a green manual hold-point check.
 - After `firewall_boot_window_spec.sh` is red, then green, and the affected specs pass.
 - After the comment and doc updates.
+
+## Status
+
+**Outcome: succeeded (2026-09-23).** Docker Desktop 29.6.1, `iptables v1.8.11 (nf_tables)` in the image (atomic per-table restore confirmed by the instrumented spec: no intermediate state is ever observable).
+
+### Procedure steps 1-2: reproduction and DNS path (pre-change code)
+
+- **W1/W2 open.** A fresh `docker run` of the image with no sidecar had *no filter table at all* in its namespace (`iptables-save` showed only Docker's nat `DOCKER_OUTPUT`/`DOCKER_POSTROUTING`), and `docker exec <c> curl https://example.com` returned `200`. Docker never writes this namespace's filter table, so replacing it wholesale with `iptables-restore` is safe.
+- **Pre-change open window on a compose boot:** `StartedAt` 19:09:10.420 -> sidecar "applied and verified" 19:09:10.842, i.e. ~420 ms fully open (W1+W2+W3) on that boot.
+- **W4 confirmed.** Re-running the pre-change sidecar against a namespace holding the full ruleset, with a tight `iptables -S OUTPUT` observer in the same namespace: 30 open samples (only `-P OUTPUT ACCEPT`) per re-run, twice (~120 ms each). The new code under the same observer: 0 open samples, both times. (A compose-based W4 attempt on the old code was spoiled by a stale-image rebuild that recreated the container, so the raw-docker re-run is the pre-change evidence; the instrumented spec's red run below also shows it.)
+- **DNS path (step 2) confirmed as planned.** Loopback + LOG + DROP: `getent ahostsv4 registry.npmjs.org` exit 2, LOG/DROP counters rose. Adding UDP/TCP 53 to 8.8.8.8/8.8.4.4: lookups succeed and `curl https://example.com` still times out. Baseline = loopback + resolver DNS + catch-all, a subset of the final ruleset.
+
+### Procedure step 3: candidates
+
+- **(i) build then atomic commit** — chosen, in a variant: rules are still added with ordinary `iptables -A` (so hostname resolution, multi-IP expansion and per-rule `|| true` are *exactly* today's), but into unreferenced staging chains; the staged chains are read back with `iptables -S`, renamed, and committed as the whole filter table in one `iptables-restore`. Never open on first boot or re-run by construction; no allow-list outage on re-run (measured: 64/64 `curl https://github.com` succeeded across an idempotent `enter`); DNS works under the baseline (first boot) or the live previous ruleset (re-run); final ruleset identical; aborts leave the previous closed table. Cost: moderate restructuring, and the extension pattern changes by one token (see below).
+- **(ii) early catch-all + insert ahead** — rejected: the flush-and-re-add still needs `*-restore` to be atomic, re-runs drop the live allow-list until the rebuild finishes (W4 availability dip), and positional `-I` inserts make the extension pattern fragile.
+- **(iii) policy DROP** — rejected: never open, but `-F` still removes the live allow-list on every idempotent `enter` (same W4 dip as ii), and the sidecar check still needs a separate distinction.
+- **(iv)** not implemented, per the user's 2026-09-23 decision; recorded as the W1 residual entry in `docs/next-steps.md`.
+
+### Mechanism implemented
+
+- `docker/init-firewall.sh --baseline`: one atomic restore of loopback, UDP/TCP 53 to `DNS_RESOLVERS` (single-sourced at the top of the script; the compose `dns:` coupling comment is kept), and a LOG (`ai-sandbox-baseline-DROP: `) + DROP catch-all; IPv6 loopback + LOG (`ai-sandbox-baseline6-DROP: `) + DROP. Skipped per family when that family's full-ruleset prefix is already live.
+- `docker/init-firewall-sidecar.sh` runs `--baseline` as its first action after `mkdir`/`chmod` of the marker dir, *before* the token wait. Token wait, marker content, and marker semantics unchanged. Verification now uses `grep -F`; the baseline prefixes never contain `ai-sandbox-egress-DROP`/`ai-sandbox-egress-ipv6-DROP`, so a baseline-only namespace cannot produce a marker.
+- Full run: `_apply_baseline_v4` (no-op/skip as appropriate) -> reset staging chains (via `iptables-restore --noflush`, no `-F`) -> build into `AIS_STAGE_OUTPUT` / `AIS_STAGE_WEB_SEARCH` / `AIS_STAGE_HOST_ACCESS` -> append LOG/DROP -> promote (renames to `OUTPUT` / `AI_SANDBOX_*`; refuses to commit unless the rendered OUTPUT ends in `-A OUTPUT -j DROP`). IPv6 final table is one `ip6tables-restore`. `grep -n "iptables -F\|ip6tables -F" docker/init-firewall.sh` now matches nothing.
+- **Allow-list extension pattern changed (one token):** `iptables -A OUTPUT ...` becomes `iptables -A "${STAGE_OUTPUT}" ...`, anywhere above section 7. The script header ("ADDING A FUTURE ALLOW-LIST ENTRY") and section 2.5 document it. Phase 2 task 001 (npm registry) must write its rules as `iptables -A "${STAGE_OUTPUT}" -p tcp -d "${ip}" --dport 443 -j ACCEPT || true`; a rule written to `OUTPUT` directly would land after the live catch-all and be discarded by the promote (fail-closed, but the entry would silently not work).
+
+### Measurements after the change
+
+- **W1 (residual):** 12 compose `stop`/`start` boots, `StartedAt` -> sidecar's "default-deny in place" log timestamp (written just after the commit, so an upper bound): **median 181.9 ms, max 211.8 ms, min 165.8 ms**. Full ruleset in place: median 296 ms, max 394 ms. Recorded as a separate `docs/next-steps.md` entry ("Pre-sidecar egress window (W1)").
+- **W2, W3, W4:** zero open time (hold-point probe and instrumented spec below; W4 manual observer 6875 samples, 0 open, 0 baseline-only; `curl https://github.com` loop 64 ok / 0 fail across `ai-sandbox <name> enter </dev/null` against a running instance, container not recreated).
+
+### Requirement 5 ruleset diff (representative env: marketplace https + file, network.allow hostname + CIDR, allow-egress hostname/IP/CIDR, `web-search host-access lan-access` with listen ports and LAN CIDR, `DOCKER_HOST`)
+
+`iptables -S` + `ip6tables -S` before vs after, fresh namespace: the only difference is the order of `example.org`'s two resolved addresses within its block (getaddrinfo round-robin order); as sorted sets the rulesets are identical. Same result for a re-run of the new code over the old ruleset. Separately observed run-to-run: `proxy.golang.org` resolved to a different single IP on different runs (DNS rotation, not a code difference).
+
+### Validation
+
+- `make lint`: pass. `make build`: pass; the launcher rebuilt the image with the new scripts (confirmed in-container).
+- `firewall_boot_window_spec.sh` (13 examples): green on the new code. **Red on the pre-change scripts: 6 failures** — hold-point curl succeeded; first-boot IPv4 and IPv6 states open after every `iptables -A`/`ip6tables -A`; re-run IPv4 open after `iptables -F`/`-X`/...; re-run IPv6 open; re-run dropped the full ruleset.
+- Listed specs (one combined run, 100 examples): 4 failures, all unrelated to this change:
+  - `container_spec.sh` "authenticates to github.com over SSH" and, on a re-run, "still allows egress to a default-allow-listed host" (github.com 443): **github.com now resolves to Azure addresses outside `140.82.112.0/20` about 25% of the time** (40 lookups: 29x 140.82.116.3/.4, 9x 172.182.252.133, 2x 20.29.134.23; the LOG/DROP counter rose). Pre-existing allow-list-contents issue, out of this task's scope.
+  - `container_spec.sh` "proxy.golang.org": passed when re-checked by hand; a single-IP boot-time resolution vs. rotated answer at curl time (pre-existing).
+  - `network_allow_spec.sh` two "reaches ..." examples: `sandbox-exec-shim: exec: --profile: not found` / `--add-marketplace: not found` — flags placed after `user-exec` are passed through as the command (pre-existing launcher argument-order bug, unrelated to docker/).
+  - All marker, IPv6 marker, blocked-`example.com`, Anthropic, fail-closed, handshake restart/idempotent, allow-egress, web-search, host-access, lan-access, multi-capability, and flow-tools examples passed; the other warnings are the suite's existing "stderr not asserted" warnings on blocked-curl examples.
+
+### Residuals
+
+- **W1** (container start -> sidecar baseline, ~0.2 s): open, documented, not pursued per the user's decision.
+- **Launcher-path attach before cont-init completes**: still open (Phase 2 task 003); egress is closed during it apart from W1.
+- Leftover `AIS_STAGE_*` chains after an aborted run: unreferenced, harmless, reset on the next run.
+
+Files: `docker/init-firewall.sh`, `docker/init-firewall-sidecar.sh`, `test/integration/firewall_boot_window_spec.sh`, `test/integration/support/firewall-state-shim.sh`, `docs/architecture.md`, `docs/next-steps.md`.

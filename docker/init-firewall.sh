@@ -136,7 +136,9 @@ _reset_staging_chains() {
     {
         printf '%s\n' '*filter' ":${STAGE_OUTPUT} - [0:0]"
         while IFS= read -r chain; do
-            [ -n "${chain}" ] && [ "${chain}" != "${STAGE_OUTPUT}" ] && printf ':%s - [0:0]\n' "${chain}"
+            if [ -n "${chain}" ] && [ "${chain}" != "${STAGE_OUTPUT}" ]; then
+                printf ':%s - [0:0]\n' "${chain}"
+            fi
         done <<< "${staged}"
         printf '%s\n' 'COMMIT'
     } | iptables-restore --noflush   # --noflush: empties only the chains declared here
@@ -155,9 +157,9 @@ _reset_staging_chains() {
 # have (only OUTPUT is restricted -- see the note after section 7); nothing
 # else, Docker included, writes to this namespace's filter table.
 _promote_staged_chains() {
-    local rules line chain rest
+    local rules line chain rest table last_output_rule
     rules="$(iptables -S)"
-    {
+    table="$(
         printf '%s\n' '*filter' ':INPUT ACCEPT [0:0]' ':FORWARD ACCEPT [0:0]' ':OUTPUT ACCEPT [0:0]'
         while IFS= read -r line; do
             case "${line}" in
@@ -179,7 +181,17 @@ _promote_staged_chains() {
             esac
         done <<< "${rules}"
         printf '%s\n' 'COMMIT'
-    } | iptables-restore
+    )"
+    # Refuse to commit a table whose OUTPUT chain does not end in the
+    # unconditional DROP, so the never-open invariant holds by construction
+    # even if the staged chain were somehow incomplete (e.g. a future edit
+    # appending after section 7). Aborting here leaves the live table as is.
+    last_output_rule="$(grep '^-A OUTPUT ' <<< "${table}" | tail -n1 || true)"
+    if [ "${last_output_rule}" != '-A OUTPUT -j DROP' ]; then
+        echo "init-firewall.sh: staged OUTPUT chain does not end in the catch-all DROP (last rule: '${last_output_rule}'); refusing to commit" >&2
+        return 1
+    fi
+    printf '%s\n' "${table}" | iptables-restore
 }
 
 case "${1:-}" in

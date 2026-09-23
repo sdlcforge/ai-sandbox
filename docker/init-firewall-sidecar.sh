@@ -14,7 +14,7 @@
 # own 03-init-firewall cont-init stage blocks on the marker this script writes
 # before letting any later init stage or agent process send egress.
 #
-# WHEN DEFAULT-DENY TAKES EFFECT: this script's very first action (below) is
+# WHEN DEFAULT-DENY TAKES EFFECT: this script's first firewall action (below) is
 # `init-firewall.sh --baseline`, which atomically commits a minimal baseline
 # (loopback, DNS to the configured resolvers, catch-all DROP; IPv6: loopback
 # plus catch-all) BEFORE the token wait. From then on the namespace is never
