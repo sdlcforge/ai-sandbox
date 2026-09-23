@@ -23,7 +23,7 @@ phases:
           slug: verify-fail-closed-boot
           title: Verify Fail-Closed Boot
           path: phase-01-fail-closed-boot-ordering/002-verify-fail-closed-boot.md
-          done: false
+          done: true
           tier: opus-med
           digest: 'Adversarially tried to break task 001''s halt mechanism across all Requirement-1 scenarios (no sidecar, sidecar dying before/after baseline, stale marker + wrong token, raw stop/start with stale confirmation file, launcher start-after-stop with sabotaged sidecar, fix-ssh force-recreate): held every time — all later stages refused by the gate, no service started, container exited 1 ~3.02-3.03s after 03 failed, docker exec refused once exited. Success controls (create, idempotent start, stop/start, recovery after sabotage removed) all passed, stages ran 01-11 in order. S6_BEHAVIOUR_IF_STAGE2_FAILS=2 confirmed still baked in and effective; no capability added; 001''s s6-overlay v3.2.3.2 citations verified accurate. Added deterministic specs (red against scratch images) for scenarios 001 had not covered. One requirement fails as worded: an ungated future cont-init.d stage added outside docker/rootfs (e.g. via a derived/capability image) is NOT protected at runtime by this mechanism — only by the unit spec''s static scan of docker/rootfs/etc/cont-init.d, which cannot see stages added elsewhere.'
           git:
