@@ -46,3 +46,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 5
+          slug: docker-compose-firewall-comment
+          title: Docker Compose Firewall Comment
+          path: phase-01-doc-drift-fixes/005-docker-compose-firewall-comment.md
+          done: false
+          tier: sonnet-low
+          git:
+            branch: null
+            commit: []
+            merge: null
