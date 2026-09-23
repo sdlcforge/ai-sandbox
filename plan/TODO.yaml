@@ -11,11 +11,13 @@ phases:
           slug: halt-boot-on-firewall-failure
           title: Halt Boot On Firewall Failure
           path: phase-01-fail-closed-boot-ordering/001-halt-boot-on-firewall-failure.md
-          done: false
+          done: true
           tier: opus-high
+          digest: 'When 03-init-firewall cannot confirm the firewall, it now stops the boot itself: writes exit code 1 to /run/s6-linux-init-container-results/exitcode, calls /run/s6/basedir/bin/halt, and exits 1. Since that halt cannot take effect until s6''s cont-init runner finishes stepping through every later script, each stage after 03 now starts with a gate command, /usr/local/libexec/ai-sandbox/require-egress-firewall, which refuses to run unless a per-boot confirmation file exists; 03 deletes that file before waiting and writes it only after the nonce/token handshake succeeds. S6_BEHAVIOUR_IF_STAGE2_FAILS=2 stays as the backstop. A new unit spec fails if any stage ordered after 03 does not call the gate first. Handshake protocol unchanged, no capability added. Verified: 03 gave up at ~t+5.1s, all five later stages refused within ~11ms, container exited code 1 ~8.2s total, no 04-write-credentials probe line observed.'
           git:
-            branch: null
-            commit: []
+            branch: plan/decided-followups-01-001
+            commit:
+                - 2a47934
             merge: null
         - number: 2
           slug: verify-fail-closed-boot
@@ -31,12 +33,14 @@ phases:
           slug: close-raw-exec-boot-window
           title: Close Raw-Exec Boot Window
           path: phase-01-fail-closed-boot-ordering/003-close-raw-exec-boot-window.md
-          done: false
+          done: true
           tier: opus-high
+          digest: Sidecar now applies an atomic iptables-restore baseline (loopback+DNS+DROP) before its token wait via init-firewall.sh --baseline; init-firewall.sh no longer flushes OUTPUT, builds rules in staging chains (AIS_STAGE_*) then atomically promotes via iptables-restore refusing unless OUTPUT ends -j DROP. W2/W3/W4 windows are now zero; W1 (container start to sidecar start) measured median 181.9ms/max 211.8ms, recorded as accepted residual per user decision. Ruleset identical as a set pre/post change. Idempotent enter/start no longer drops live firewall (64/64 curls ok across re-run, 6875/6875 samples closed).
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/decided-followups-01-003
+            commit:
+                - 4f9f603
+            merge: e01f1623ebf8b636cbb2ab82d15f613a0c2e330e
     - number: 2
       slug: decided-followup-fixes
       title: Decided Followup Fixes

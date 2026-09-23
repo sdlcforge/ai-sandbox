@@ -336,10 +336,22 @@ one-shot `firewall-init` service on every invocation regardless of whether
 This handshake gates the `cont-init.d` chain, not attachment: the container
 is `docker exec`-able the moment s6-svscan starts, and `ai-sandbox enter`
 attaches immediately after `up -d` without waiting on the firewall marker,
-so a racing `enter` can briefly land in the container before the firewall
-is confirmed applied — a [known boot-window
-race](next-steps.md#boot-window-race-between-enterdocker-exec-and-the-firewall-handshake)
-with a proposed fix.
+so a racing `enter` can land in the container before the firewall is
+confirmed applied and before the later init stages have run — a [known
+boot-window
+race](next-steps.md#boot-window-race-between-enter-and-the-firewall-handshake)
+with a proposed fix. Egress, however, is default-deny from the moment the
+sidecar starts, not from the moment the handshake completes: the sidecar's
+first action, before it waits for the token, is to commit a minimal
+baseline (see "Rule shape" below), and from then on the namespace only ever
+moves between closed rulesets. A session that attaches early — through the
+launcher or through a raw `docker exec`, which no launcher-side gate can
+see — is therefore blocked rather than open. The one open interval left is
+the time between the `ai-sandbox` container's start and the sidecar's start
+(Compose starts the sidecar only once `ai-sandbox`'s namespace exists):
+about 0.2 s, measured at a median of 182 ms and a maximum of 212 ms over 12
+boots, and recorded as the [pre-sidecar egress
+window](next-steps.md#pre-sidecar-egress-window-w1).
 
 **Halting on firewall failure.** When `03-init-firewall` cannot confirm the
 firewall (its wait times out), the boot stops right there. No later
@@ -384,8 +396,8 @@ gated stages still do nothing and the container still halts, but s6-overlay
 then counts `legacy-cont-init` as successful and may start s6 services for a
 moment before the pending halt stops them. The image defines none today.
 
-**Rule shape.** `docker/init-firewall.sh` flushes existing rules, adds
-explicit `ACCEPT` entries — loopback, the configured DNS resolvers, GitHub
+**Rule shape.** The final ruleset is a list of explicit `ACCEPT` entries —
+loopback, the configured DNS resolvers, GitHub
 (matched by its stable, long-published CIDR rather than a single resolved IP,
 since GitHub sits behind heavily weighted DNS round-robin and a one-shot
 hostname resolution would allow-list only whichever backend happened to
@@ -403,7 +415,7 @@ provisioning: the `11-flow-tools-provision` stage and its firewall
 entry](#flow-tools-provisioning-the-11-flow-tools-provision-stage-and-its-firewall-entry)
 below), the `docker`
 capability's socket-proxy sidecar when active, and `network.allow`/marketplace
-hosts — then ends with a logged catch-all `DROP` on `OUTPUT`. A mirrored `ip6tables` policy (loopback plus a
+hosts — ending with a logged catch-all `DROP` on `OUTPUT`. A mirrored `ip6tables` policy (loopback plus a
 logged catch-all `DROP`, deliberately with no other `ACCEPT` entries — no
 currently allow-listed host is confirmed IPv6-reachable, and this project is
 Docker-Desktop/macOS-focused where IPv6 egress isn't part of the supported
@@ -412,6 +424,44 @@ surface) closes the equivalent IPv6 gap, guarded so a host without
 restricted; `INPUT`/`FORWARD` keep their default `ACCEPT` policy, since
 return traffic on already-established outbound connections isn't gated by
 the `OUTPUT` restriction either way.
+
+*When* that ruleset takes effect matters as much as what it contains,
+because a raw `docker exec` into `ai-sandbox` never passes through the
+launcher. `docker/init-firewall.sh` never flushes the live `OUTPUT` chain
+and rebuilds it in place (which used to leave it open for the length of the
+rebuild, on every boot and on every sidecar re-run). Instead:
+
+- **Baseline first.** The sidecar's first action, before its token wait, is
+  `init-firewall.sh --baseline`: one atomic `iptables-restore` commit of
+  loopback, UDP/TCP 53 to the configured resolvers, and a catch-all `DROP`
+  logged with its own `ai-sandbox-baseline-DROP: ` prefix (IPv6: loopback
+  plus a catch-all). It needs no DNS lookup, and it is skipped when the full
+  ruleset is already live. Docker's embedded resolver forwards upstream
+  queries from inside this namespace, so the DNS rules are what keep the
+  script's own hostname lookups working under the baseline.
+- **Build in staging chains.** Every allow-list rule is appended with an
+  ordinary `iptables -A` — so hostname resolution and the per-rule
+  best-effort `|| true` behave exactly as before — but to unreferenced
+  staging chains (`AIS_STAGE_OUTPUT`, `AIS_STAGE_WEB_SEARCH`, …), while the
+  baseline (first boot) or the previous full ruleset (re-run) keeps
+  governing traffic.
+- **Promote atomically.** The staged chains are read back, renamed to
+  `OUTPUT` / `AI_SANDBOX_*`, and committed as the whole filter table in one
+  `iptables-restore` call. The image's iptables uses the `nf_tables`
+  backend, where that commit is a single transaction; a failed commit, or
+  an abort anywhere earlier, leaves the previous closed ruleset in place.
+  The IPv6 table, which has no allow-list to build, is committed the same
+  way.
+
+This matters beyond boot: `docker compose up -d` restarts the one-shot
+sidecar on every idempotent `start`/`enter` (see "Closing the restart gap"
+above), so the sidecar re-runs against a live session routinely. Because
+the baseline is skipped when the full ruleset is live and the swap is
+atomic, such a re-run neither opens the namespace nor interrupts the live
+session's allow-listed traffic. The baseline's distinct LOG prefix keeps the
+sidecar's verification meaningful: it signals completion only when
+`ai-sandbox-egress-DROP: ` (and, for IPv6, `ai-sandbox-egress-ipv6-DROP: `)
+is present, which the baseline alone never satisfies.
 
 ### Capability-driven dynamic firewall rules
 
