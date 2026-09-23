@@ -720,16 +720,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: Task doc references a non-existent 'Requirement 8' (Requirement 6 says 'Verify this mechanically (Requirement 8)' but requirements stop at 7) - minor doc correction worth making.
-    - title: 'For task 005 (documentation): ANTHROPIC_API_K'
-      id: Inni
-      date: "2026-09-06"
-      tags:
-        - type:ambiguity
-        - plan/phase:mirror-mode-credentials
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: 'For task 005 (documentation): ANTHROPIC_API_KEY precedence is now stated in the fragment header and warned about at runtime, but not yet in README.md/docs/architecture.md; the fragment header is currently the only place the read-write/EBUSY dependency on Claude Code 2.1.261 is recorded outside src/claude-credentials.sh.'
     - title: 'Pre-existing, unrelated to this task: 7 faili'
       id: Bw8c
       date: "2026-09-06"
