@@ -100,7 +100,7 @@ phases:
           slug: bind-readiness-marker-to-boot
           title: Bind Readiness Marker To Boot Start
           path: phase-02-decided-followup-fixes/005-bind-readiness-marker-to-boot.md
-          done: false
+          done: true
           tier: sonnet-high
           digest: 'Hardened wait_for_container_ready() (src/utils.sh) against security-001: a bare boot-complete marker test -f success no longer suffices, since it only proves SOME marker exists on the persistent firewall-handshake volume, not that the CURRENT boot wrote it. Added _boot_complete_marker_is_current(), which compares the marker''s mtime against the container''s .State.StartedAt, computed entirely inside the container via one docker exec to avoid host-side BSD/GNU date-parsing divergence; a stale or unconfirmable marker is treated as not-yet-present (fails closed, keeps polling). Verified GNU coreutils date/stat availability directly against a real locally built image. Fixing this surfaced and required fixing a real regression across 7 pre-existing unit examples whose minimal docker() mocks didn''t model the new call shape - all same-diff self-fixes. Documented the hardening and its residual limit (in-container-root forgery, explicitly out of scope) in docs/architecture.md. Inline security review: no critical/major findings; new docker calls pass untrusted-adjacent values as sh -c positional arguments, never interpolated.'
           git:
