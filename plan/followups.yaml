@@ -311,14 +311,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: make qa cannot serve as a single pass/fail gate today since make halts at the first failing prerequisite before reaching lint/test.unit (Makefile fragments are generated, not in this task's scope to change) — worth tracking so future phase-closeout validation tasks know to verify make lint and make test.unit as separate invocations instead of relying on make qa's exit code alone.
-    - title: Stale .shellspec workaround comment
-      id: Tpp0
-      date: "2026-07-29"
-      tags:
-        - type:documentation
-        - priority:unspecified
-        - effort:unspecified
-      text: '[Discovered while fixing followup XVBw — sandbox-volumes diff comment/test update] test/integration/container_spec.sh''s file header comment (~lines 4-20) states this repo''s .shellspec lacks `--helperdir test` / `--require spec_helper`, causing spec_helper.sh (and unique_instance_name()) to never auto-load via a plain `shellspec <path>` invocation, and that this file works around it locally via an explicit Include. However, the task agent directly read the current .shellspec and observed it DOES contain both `--helperdir test` and `--require spec_helper`. This suggests the header comment describing the workaround''s rationale may now be stale/inaccurate relative to the current .shellspec config. Needs verification: confirm whether the explicit Include workaround is still necessary given the current .shellspec content, and update or remove the stale comment accordingly.'
     - title: delete leaks firewall-handshake volume
       id: M8ya
       date: "2026-09-04"
