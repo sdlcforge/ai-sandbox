@@ -1,25 +1,6 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2016 # we want to send unexpected variables into the container so they expand in the container
 Describe 'Container internals' integration
-  # Explicitly Include the naming helper rather than relying on
-  # test/spec_helper.sh's auto-load: this project's .shellspec carries
-  # neither `--helperdir test` nor `--require spec_helper`, so
-  # test/spec_helper.sh (and therefore its `source
-  # .../unique-instance-name.sh` line) is never actually sourced by a plain
-  # `shellspec <path>` invocation -- confirmed empirically ("unique_instance_name:
-  # command not found" even from inside a BeforeAll hook, and independently
-  # via a throwaway spec asserting on `$__SOURCED__`, which spec_helper.sh's
-  # own spec_helper_configure() sets and which also came back unset). This
-  # contradicts phase 2 task 001's own "already auto-loaded by ShellSpec for
-  # every spec" assumption; that task's validation only `source`d the helper
-  # file directly in a bare shell, never through a live `shellspec` run, so
-  # the gap was never exercised. Flagged for the manager as a likely
-  # repo-wide `.shellspec` fix (out of this task's file-scope); this file
-  # works around it locally the same way lan_access_spec.sh already sources
-  # bin/ai-sandbox.sh directly for compute_lan_cidr() rather than depending
-  # on implicit auto-load.
-  Include "$PWD/test/integration/support/unique-instance-name.sh"
-
   # Per-run-unique instance name rather than the shared, unnamed default
   # instance -- so two concurrent `make test.integration` invocations (e.g.
   # two worktrees) never fight over the same instance. `exit 1` (not `return

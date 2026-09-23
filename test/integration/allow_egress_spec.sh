@@ -29,12 +29,6 @@
 # established precedent for no allow-egress-specific reason; see this task's
 # own report for the fuller reasoning.
 Describe '--allow-egress' integration
-  # Explicitly Include the naming helper rather than relying on
-  # test/spec_helper.sh's own source line, which .shellspec's missing
-  # `--helperdir test` currently makes unreachable at runtime -- see
-  # add_host_spec.sh's identical Include for the full explanation.
-  Include "$PWD/test/integration/support/unique-instance-name.sh"
-
   # 1.1.1.1 is the same well-known public (non-private) IPv4 host
   # web_search_spec.sh / multi_capability_spec.sh use -- not on the default
   # allow-list (github.com / Anthropic API hosts) and not a real

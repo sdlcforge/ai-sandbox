@@ -34,12 +34,6 @@
 # exists for environments lacking real internet egress -- see
 # plan/phase-01-firewall-enforcement/001-author-failing-egress-test.md).
 Describe 'host-access capability (--profile host-access)' integration
-  # Explicitly Include the naming helper rather than relying on
-  # test/spec_helper.sh's own source line, which .shellspec's missing
-  # `--helperdir test` currently makes unreachable at runtime -- see
-  # add_host_spec.sh's identical Include for the full explanation.
-  Include "$PWD/test/integration/support/unique-instance-name.sh"
-
   # Fixed, high, almost-certainly-unused ports. Deliberately not derived
   # from mktemp/$$/etc: this Describe block's top-level statements are
   # translated into plain shell once, and BeforeAll/AfterAll hooks (which

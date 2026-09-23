@@ -19,13 +19,6 @@
 
 Describe 'Docker lifecycle' integration
   Include "$PWD/bin/ai-sandbox.sh"
-  # test/spec_helper.sh isn't auto-required by .shellspec (no `--require
-  # spec_helper` there), so acquire_anonymous_instance_lock()/
-  # release_anonymous_instance_lock() (referenced by the BeforeAll/AfterAll
-  # hooks below) need this explicit Include to be defined in this file's
-  # scope -- same technique this file already uses one line up for
-  # bin/ai-sandbox.sh.
-  Include "$PWD/test/spec_helper.sh"
   # Ensure clean state before and after the suite
   cleanup_containers() {
     ./bin/ai-sandbox.sh clean 2> /dev/null # shellspec thinks it's an error if there is stderr output
