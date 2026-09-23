@@ -34,3 +34,18 @@ Both README-side counterparts of these two followups are already documented (`RE
 - [`docs/architecture.md`'s Command flow, step 10](../../docs/architecture.md#command-flow) — current `PER_INSTANCE_COMMANDS` enumeration and how `up` fits.
 - [README.md's "Claude Code credentials in sandbox mode"](../../README.md#claude-code-credentials-in-sandbox-mode) — authoritative `AI_SANDBOX_CLAUDE_TOKEN_FILE` description to summarize from.
 - [`plan/notes/doc-followups-research.md`](../notes/doc-followups-research.md) — Groups 4 and 7.
+
+## Status
+
+**Implementation succeeded.** Date: 2026-09-23.
+
+Updated `src/help.sh` to document the `up` per-instance command and the `AI_SANDBOX_CLAUDE_TOKEN_FILE` environment variable in the in-CLI help heredoc. Both additions are short, single-line entries consistent with existing sibling documentation. All validation checks pass:
+
+- `git diff --stat` shows exactly one file changed: `src/help.sh`
+- New `up` line present in Per-instance commands section
+- New `AI_SANDBOX_CLAUDE_TOKEN_FILE` line present in Environment section
+- `./bin/ai-sandbox.sh help` renders both lines correctly without error
+- `make lint` passes with no new warnings
+- No other files changed
+
+Assumptions applied: `PER_INSTANCE_COMMANDS` already includes `up` (verified in `src/options.sh` line 307).

@@ -1058,6 +1058,15 @@ piece is shaped the way it is:
   file entirely — reporting "absent" for a command that did run. "Not a
   regular file" is therefore its own answer, and the response to it is a
   warning and no re-run.
+- **This is a user-visible upgrade consequence, not just a fallback detail.**
+  An `ai-sandbox` upgrade that bumps `ai.sandbox.exec-shim`'s label value
+  (`AI_SANDBOX_EXEC_SHIM_LABEL_VALUE`, `src/utils.sh`) does not touch any
+  already-running container — that instance was built from the old image and
+  so still carries the old (or absent) label — so `user-exec`/`root-exec`
+  against it silently loses signal forwarding (a supervisor's `SIGTERM`, or an
+  out-of-band `kill`, no longer reaches the in-container process) until the
+  instance is rebuilt. The warning above already names the remedy:
+  `ai-sandbox <name> build`.
 
 One limitation is inherent to the caller's shell and cannot be fixed here:
 bash sets SIGINT and SIGQUIT to `SIG_IGN` for an asynchronous list when job

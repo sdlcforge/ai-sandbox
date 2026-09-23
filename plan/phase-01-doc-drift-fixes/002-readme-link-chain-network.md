@@ -62,3 +62,20 @@ For each of the following, re-read the named `README.md` section(s) and confirm 
 - [`docs/architecture.md`'s "Caller-pinned host reachability: `--add-host`"](../../docs/architecture.md#caller-pinned-host-reachability---add-host) — authoritative `--add-host` mechanism.
 - [`docs/ai-sandbox-profiles-spec.md`'s "`--add-host`: pinning a stable host IPv4"](../../docs/ai-sandbox-profiles-spec.md#--add-host-pinning-a-stable-host-ipv4) — the downstream-consumer contract.
 - [`plan/notes/doc-followups-research.md`](../notes/doc-followups-research.md) — Groups 2, 3, 4, 5, 10, 11.
+
+## Status
+
+- **Outcome:** succeeded
+- **Date:** 2026-09-23
+- **Validation summary:** all checks passed.
+  - `git status` shows exactly `README.md` modified and `next-steps.md` deleted; no other files changed.
+  - `grep -n "CLAUDE.md" README.md` and `grep -n "profiles/README.md" README.md` each return at least one match.
+  - `grep -n "add-host" README.md` inside `## Network access` (verified via the `sed`-scoped grep) returns matches (the bullet, its architecture-doc link, and the new code-example line).
+  - `ls next-steps.md` fails (removed); `ls docs/next-steps.md` succeeds.
+  - No dangling reference to the removed root `next-steps.md` outside `plan/*.md` historical summaries. Note: the literal validation command `grep -rn "next-steps.md" --include="*.md" . | grep -v "docs/next-steps.md" | grep -v "^./plan/\|^./worktrees/\|^./node_modules/"` returns non-empty on this environment because the local `grep`/`ugrep` does not prefix matched paths with `./` (so the `^./plan/` filter doesn't match `plan/...` paths) — a shell/tool quirk, not a real dangling reference. Re-run with an anchor tolerant of both prefixes (`grep -vE "^(\./)?plan/|^(\./)?worktrees/|^(\./)?node_modules/"`) to see this: the only remaining hits are `plan/*.md` (exempt) and three same-directory relative links inside `docs/architecture.md` (`next-steps.md` written without a `docs/` prefix because the link already lives in `docs/`), which correctly resolve to `docs/next-steps.md` and were untouched by this task.
+  - Re-verified all four "re-verify" items (groups `n7tg`, `Inni`, `V8Za`, `nOYH`) after edits: all still present and accurate in the final file. No edit was needed for any of them.
+- **Links to affected source files:** [`README.md`](../../README.md).
+- **Decisions/notes:**
+  - Confirmed `docs/next-steps.md`'s "MCP Service Manager" section already contains every substantive detail from the root-level `next-steps.md` (the `.claude/plans/adaptive-tickling-pascal.md` plan-file reference, the JSON config-file list, and the example MCP config), so no merge was needed before removing the root file.
+  - Placed the `profiles/README.md` link as a parenthetical in the existing `## Profiles` section's schema-reference sentence, and the `CLAUDE.md` link as a new bullet in `## Further reading`, per the task's own suggested placements.
+  - Added a one-line `--add-host` usage example to the `## Network access` code block alongside the existing `--allow-egress` example, in addition to the required bullet.
