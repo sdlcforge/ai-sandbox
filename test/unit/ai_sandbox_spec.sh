@@ -5509,7 +5509,7 @@ EOF
       The variable CALL_LOG should eq 'volume inspect ai-sandbox-test_firewall-handshake ## '
     End
 
-    It 'issues the clearing docker run with -u root, the volume mount, and the three target files when the volume exists'
+    It 'issues the clearing docker run with -u root, the volume mount, and the four target files when the volume exists'
       COMPOSE_PROJECT="ai-sandbox-test"
       AI_SANDBOX_IMAGE_TAG="ai-sandbox:abc123"
       CALL_LOG=""
@@ -5530,6 +5530,8 @@ EOF
       The variable CALL_LOG should include '"$1/applied"'
       # shellcheck disable=SC2016
       The variable CALL_LOG should include '"$1/applied-ipv6"'
+      # shellcheck disable=SC2016 # the cont-init-chain completion marker (followup fFSX, docker/rootfs/etc/cont-init.d/12-mark-boot-complete)
+      The variable CALL_LOG should include '"$1/boot-complete"'
     End
 
     It 'derives the mounted marker directory from AI_SANDBOX_FIREWALL_MARKER_DIR when set'
@@ -5560,6 +5562,148 @@ EOF
       When call reset_firewall_handshake
       The status should be success
       The stderr should include 'warn:'
+    End
+  End
+
+  Describe 'wait_for_container_ready() (followup fFSX)'
+    # Blocks every up-d launcher path (start/enter, create, fix-ssh) until
+    # THIS boot's cont-init.d chain has finished, by polling
+    # docker/rootfs/etc/cont-init.d/12-mark-boot-complete's marker on the
+    # firewall-handshake volume via a root `docker exec`. sleep() is stubbed
+    # to a no-op in every example below so the (fast, deterministic) polling
+    # loop runs to completion without actually waiting in real time; a
+    # side-channel counter/CALL_LOG variable (same technique
+    # reset_firewall_handshake()'s own tests above use) proves how many
+    # times the loop actually iterated.
+    It 'returns success immediately when the marker is already present (idempotent start/enter)'
+      SANDBOX_NAME="test"
+      CALL_LOG=""
+      docker() {
+        CALL_LOG="${CALL_LOG}$* ## "
+        case "$1" in
+          exec) return 0 ;;
+        esac
+      }
+      sleep() { CALL_LOG="${CALL_LOG}SLEEP ## "; }
+      When call wait_for_container_ready
+      The status should be success
+      The variable CALL_LOG should equal 'exec -u root ai-sandbox-test test -f /var/lib/ai-sandbox-firewall/boot-complete ## '
+    End
+
+    It 'derives the polled marker path from AI_SANDBOX_FIREWALL_MARKER_DIR when set'
+      SANDBOX_NAME="test"
+      AI_SANDBOX_FIREWALL_MARKER_DIR="/custom/marker/dir"
+      CALL_LOG=""
+      docker() {
+        CALL_LOG="${CALL_LOG}$* ## "
+        case "$1" in
+          exec) return 0 ;;
+        esac
+      }
+      When call wait_for_container_ready
+      The status should be success
+      The variable CALL_LOG should include 'ai-sandbox-test test -f /custom/marker/dir/boot-complete'
+    End
+
+    It 'returns failure immediately, naming the likely cause, when the container stops mid-wait'
+      SANDBOX_NAME="test"
+      docker() {
+        case "$1" in
+          exec) return 1 ;;
+          inspect) return 1 ;;
+        esac
+      }
+      sleep() { :; }
+      When call wait_for_container_ready
+      The status should be failure
+      The stderr should include "sandbox 'test' stopped while it was still initializing"
+      The stderr should include 'egress firewall could not be confirmed'
+      The stderr should include 'docker logs ai-sandbox-test'
+    End
+
+    It 'keeps polling (does not report "stopped") while the container is still running'
+      SANDBOX_NAME="test"
+      AI_SANDBOX_START_READY_TIMEOUT=2
+      sleep_calls=0
+      sleep() { sleep_calls=$((sleep_calls + 1)); }
+      docker() {
+        case "$1" in
+          exec) return 1 ;;
+          inspect) printf 'running\n' ;;
+        esac
+      }
+      When call wait_for_container_ready
+      The status should be failure
+      The stderr should not include 'stopped while it was still initializing'
+      The stderr should include 'timed out after 2s'
+      The variable sleep_calls should eq 2
+    End
+
+    It 'is overridable via AI_SANDBOX_START_READY_TIMEOUT and names the override in the timeout error'
+      SANDBOX_NAME="test"
+      AI_SANDBOX_START_READY_TIMEOUT=1
+      sleep() { :; }
+      docker() {
+        case "$1" in
+          exec) return 1 ;;
+          inspect) printf 'running\n' ;;
+        esac
+      }
+      When call wait_for_container_ready
+      The status should be failure
+      The stderr should include 'timed out after 1s'
+      The stderr should include 'AI_SANDBOX_START_READY_TIMEOUT=<seconds>'
+    End
+
+    It 'defaults the timeout to 300s when AI_SANDBOX_START_READY_TIMEOUT is unset'
+      SANDBOX_NAME="test"
+      unset AI_SANDBOX_START_READY_TIMEOUT
+      sleep_calls=0
+      sleep() { sleep_calls=$((sleep_calls + 1)); }
+      docker() {
+        case "$1" in
+          exec) return 1 ;;
+          inspect) printf 'running\n' ;;
+        esac
+      }
+      When call wait_for_container_ready
+      The status should be failure
+      The stderr should include 'timed out after 300s'
+      The variable sleep_calls should eq 300
+    End
+
+    It 'emits a progress line once the wait has run for about a second, when not QUIET'
+      SANDBOX_NAME="test"
+      AI_SANDBOX_START_READY_TIMEOUT=2
+      QUIET=0
+      sleep() { :; }
+      docker() {
+        case "$1" in
+          exec) return 1 ;;
+          inspect) printf 'running\n' ;;
+        esac
+      }
+      When call wait_for_container_ready
+      The status should be failure
+      The output should include "Waiting for 'test' to finish initializing"
+      The stderr should include 'timed out after 2s'
+    End
+
+    It 'stays silent (no progress line) under QUIET=1 while waiting'
+      SANDBOX_NAME="test"
+      AI_SANDBOX_START_READY_TIMEOUT=2
+      QUIET=1
+      sleep() { :; }
+      docker() {
+        case "$1" in
+          exec) return 1 ;;
+          inspect) printf 'running\n' ;;
+        esac
+      }
+      When call wait_for_container_ready
+      The status should be failure
+      The output should not include 'Waiting for'
+      The stderr should include 'timed out after 2s'
     End
   End
 

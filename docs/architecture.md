@@ -124,7 +124,12 @@ a clearly commented block in `src/index.sh` and only runs when it applies:
     word list (`PER_INSTANCE_COMMANDS` in `src/options.sh`):
     `start`/`enter`/`attach`/`fix-ssh`/`build`/`user-exec`/`root-exec`/
     `detail`/`stop`/`delete`/`clean`/`up`; any other word is forwarded to
-    `docker compose <word>`.
+    `docker compose <word>`. `start`/`enter`, `instances create`, and
+    `fix-ssh` each call `docker compose ... up -d` and then block in
+    `wait_for_container_ready()` (`src/utils.sh`) before attaching or
+    reporting success — see the egress-firewall section's "gates the
+    `cont-init.d` chain, not attachment" paragraph below for what that wait
+    covers.
 
 Keeping each concern in its own phase is what makes the otherwise large script
 tractable: you can reason about each phase without tracing control flow across
@@ -333,27 +338,36 @@ one-shot `firewall-init` service on every invocation regardless of whether
 `ai-sandbox` itself changes) with no token to find, turning a routine
 `enter` into a spurious `firewall-init` failure.
 
-This handshake gates the `cont-init.d` chain, not attachment: the container
-is `docker exec`-able the moment s6-svscan starts, and `ai-sandbox enter`
-attaches immediately after `up -d` without waiting on the firewall marker,
-so a racing `enter` can land in the container before the firewall is
-confirmed applied and before the later init stages have run — a [known
-boot-window
-race](next-steps.md#boot-window-race-between-enter-and-the-firewall-handshake)
-with a proposed fix. Egress, however, is default-deny from the moment the
-sidecar *reaches its baseline commit*, not from the moment the handshake
+This handshake gates the `cont-init.d` chain, not attachment by itself: the
+container is `docker exec`-able the moment s6-svscan starts. `ai-sandbox
+start`/`enter`/`instances create`/`fix-ssh` no longer attach, or report
+success, right after `up -d` the way they once did: `wait_for_container_ready()`
+(`src/utils.sh`) polls a per-boot completion marker — written by a final,
+gated `cont-init.d` stage, `12-mark-boot-complete`, once every earlier stage
+has run — after every `up -d` that (re)starts the `ai-sandbox`/`firewall-init`
+pair, and blocks until this boot's whole chain has finished, the container
+stops (the firewall-failure halt then surfaces as a clear error instead of a
+silent early attach), or the wait times out (`AI_SANDBOX_START_READY_TIMEOUT`,
+default 300s; see "Command flow" above and the launcher code paths listed
+there). This closes the race a racing `enter` used to be exposed to
+(followup fFSX). A *raw* `docker exec`, issued outside the launcher, is
+unaffected — no launcher-side gate can see it, and it can still land before
+the firewall is confirmed. Egress, however, is default-deny from the moment
+the sidecar *reaches its baseline commit*, not from the moment the handshake
 completes: the sidecar's first action, before it waits for the token, is
 to commit a minimal baseline (see "Rule shape" below), and from then on
-the namespace only ever moves between closed rulesets. A session that
-attaches early — through the launcher or through a raw `docker exec`,
-which no launcher-side gate can see — is therefore blocked rather than
-open, **provided the sidecar reaches that baseline commit**. If the
+the namespace only ever moves between closed rulesets. A raw `docker exec`
+session that attaches early is therefore blocked rather than open,
+**provided the sidecar reaches that baseline commit**. If the
 sidecar never starts, or dies before committing the baseline, the
 namespace has no filter rules at all for the whole of `03-init-firewall`'s
 wait (`AI_SANDBOX_FIREWALL_WAIT_TIMEOUT`, default 60s) plus the kill-grace
-period that follows a subsequent halt — a measured, known gap (see
-next-steps.md's "Boot-window race" entry, Current mitigation), not merely
-theoretical. Two open intervals remain, both bounded: the time between the
+period that follows a subsequent halt — a measured, known gap for a raw
+`docker exec` during that window (see "Halting on firewall failure" below
+for the halt timing), not merely theoretical; the launcher itself no longer
+attaches during this window either, since it waits on the same completion
+signal. Two open intervals remain for a raw `docker exec` specifically,
+both bounded: the time between the
 `ai-sandbox` container's start and a *successful* sidecar's start (Compose
 starts the sidecar only once `ai-sandbox`'s namespace exists) — about
 0.2 s, measured at a median of 182 ms and a maximum of 212 ms over 12
@@ -430,7 +444,12 @@ scoped to one specific optional consumer rather than the tool's own baseline
 operation — a deliberately distinct third posture, see [Flow-tools
 provisioning: the `11-flow-tools-provision` stage and its firewall
 entry](#flow-tools-provisioning-the-11-flow-tools-provision-stage-and-its-firewall-entry)
-below), the `docker`
+below), a per-boot `getent`-resolved `registry.npmjs.org` entry (also
+unconditional) serving `05-install-claude`'s runtime `bun install` fallback
+for images where the `claude` binary is missing (followup AK1Z; resolved
+per-boot rather than pinned to a CIDR because the host sits behind
+Cloudflare's shared CDN edge, with no narrow, dedicated range of its own),
+the `docker`
 capability's socket-proxy sidecar when active, and `network.allow`/marketplace
 hosts — ending with a logged catch-all `DROP` on `OUTPUT`. A mirrored `ip6tables` policy (loopback plus a
 logged catch-all `DROP`, deliberately with no other `ACCEPT` entries — no

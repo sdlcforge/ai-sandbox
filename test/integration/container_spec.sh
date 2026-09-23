@@ -332,6 +332,23 @@ Describe 'Container internals' integration
       The status should be success
     End
 
+    It 'still allows egress to registry.npmjs.org (AK1Z)'
+      # Regression test for followup AK1Z: docker/init-firewall.sh resolves
+      # registry.npmjs.org via `getent ahostsv4` on every boot
+      # (unconditionally, not capability-gated) and allow-lists the resolved
+      # IPv4 address(es) on port 443, so 05-install-claude's
+      # `bun install -g @anthropic-ai/claude-code` runtime fallback (the
+      # path taken when the claude binary is missing from a running
+      # container) no longer fails silently under default-deny. An
+      # unauthenticated GET to the root path returns 200 (a real HTTP
+      # response proving reachability, not a connection failure), confirmed
+      # empirically outside the container during this task's implementation
+      # (see the task doc's Status section).
+      When call user_exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://registry.npmjs.org/"
+      The output should include '200'
+      The status should be success
+    End
+
     It 'applies an IPv6 default-deny policy (security-003)'
       # Regression test for security-003: the IPv4 default-deny above says
       # nothing about ip6tables, which ships alongside iptables

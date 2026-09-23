@@ -814,11 +814,25 @@ if [ "${CMD}" == "start" ] || [ "${CMD}" == "enter" ]; then
     # Persist the mount state THIS `up -d` just applied (followup fism) --
     # reached only on success (set -euo pipefail above). See
     # _vo_write_mounts_state()'s own comment (src/volume-override.sh) for why
-    # this is not folded into generate_volume_override() itself.
+    # this is not folded into generate_volume_override() itself. Recorded
+    # before the readiness wait below: the mounts are already bound the
+    # moment `up -d` returns, independent of whether the container's own
+    # cont-init.d chain goes on to succeed or halt.
     # `${MOUNTS_STATE_FILE:-}`-gated (nounset-safe): always set by this point
     # in a real invocation (assembled above, before command dispatch); the
     # guard only matters to a unit test exercising this arm in isolation.
     [ -n "${MOUNTS_STATE_FILE:-}" ] && _vo_write_mounts_state "${MOUNTS_STATE_FILE}"
+    # wait_for_container_ready() (followup fFSX): block here until this
+    # boot's cont-init.d chain (firewall handshake, ~/.config overlay,
+    # credentials, plugin setup) has actually finished, before warning about
+    # a stale SSH mount or attaching a shell -- rather than returning, or
+    # entering, the instant `up -d` does. Returns almost immediately for the
+    # common idempotent case (already running, already complete); surfaces a
+    # firewall-halt or a timeout as a loud, nonzero exit instead of letting
+    # `start`/`enter` report success while the boot is still initializing or
+    # has already halted (see src/utils.sh's header comment on the
+    # function).
+    wait_for_container_ready || exit 1
     warn_if_ssh_mount_stale
 
     run_enter_shell_if_requested
