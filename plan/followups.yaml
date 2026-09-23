@@ -18,25 +18,6 @@ items:
         - effort:unspecified
         - plan/phase:lockdown-egress
       text: 'The lockdown-egress plan''s host-access and lan-access capabilities (plan/phase-02-network-capabilities/003-add-host-access-capability.md, 005-add-lan-access-capability.md) implement host-side detection (listening-port enumeration via lsof, LAN-CIDR detection via route get default/ipconfig) as macOS-only, consistent with the project''s macOS-first stance — this is a deliberate, flagged V1 scope limit, not an oversight. Follow-up: add Linux equivalents (ss/ip route or similar) for both detection steps so host-access/lan-access work when ai-sandbox runs on a Linux host. Also needs a cross-platform test structure before this can be validated: settle on an approach that is host-aware (run definitive tests against whatever host OS is actually running the suite) plus uses Docker to run the same suite against one or more Linux target images for verification from a macOS host (and vice versa in principle). Investigate existing frameworks/patterns for this kind of host-plus-containerized-target test matrix before hand-rolling one.'
-    - title: claude-install fallback broken under deny
-      id: AK1Z
-      date: "2026-07-10"
-      tags:
-        - type:bug
-        - priority:unspecified
-        - effort:unspecified
-        - plan/phase:firewall-enforcement
-      text: 'DECIDED (2026-09-23): allow-list the registry, not document-only. docker/rootfs/etc/cont-init.d/05-install-claude falls back to `bun install -g @anthropic-ai/claude-code` against registry.npmjs.org when the claude binary is missing at container start; registry.npmjs.org is not on the default-deny firewall allow-list, so this fallback now silently fails (caught, logged as warning, non-fatal) instead of always succeeding. Next session: add registry.npmjs.org (and bun''s own registry host, if distinct) to the default egress allow-list so this bootstrap fallback keeps working at container runtime, not just at Dockerfile build time. Verify against the actual host(s) `bun install`/`npm install` resolve to before allow-listing.'
-    - title: No CIDR breadth floor on egress-widening
-      id: RbKz
-      date: "2026-07-10"
-      tags:
-        - type:documentation
-        - priority:unspecified
-        - effort:unspecified
-        - plan/phase:firewall-enforcement
-        - plan/phase:allow-egress-flag
-      text: 'DECIDED (2026-09-23): document only, no validation floor added. Neither bin/profile-installer.js''s network.allow schema check nor docker/init-firewall.sh''s marketplace/network.allow ACCEPT-rule loops validate CIDR breadth (a profile with network.allow: ["0.0.0.0/0"] silently defeats default-deny scoping), and is_valid_ipv4_cidr() (--allow-egress) accepts any prefix 0-32 with no lower bound. Manager/user decision: leave both as-is (the --allow-egress breadth is an existing, tested Requirement 1 design choice) and instead document that CIDR breadth is the operator''s own responsibility, on the same footing as README''s existing --allow-egress security-caveat language. Next session: add this documentation to README.md''s Network access "Security caveat" section (and docs/ai-sandbox-profiles-spec.md''s network.allow section if it doesn''t already carry an equivalent caveat).'
     - title: Non-atomic firewall flush window
       id: NlrG
       date: "2026-07-10"
@@ -140,15 +121,6 @@ items:
         - effort:unspecified
         - plan/phase:allow-egress-flag
       text: '[phase-review, phase-03-allow-egress-flag, security-002] restore_saved_config() rehydrates CLI_ALLOW_EGRESS by jq-joining the ai.sandbox.config label''s allow_egress JSON array with "|" then splitting on "|" before per-entry validation. A directly-tampered label (requires the same access needed to write the label field at all, so no privilege is actually gained) with a JSON array element embedding a literal "|" can produce a different set of validated entries than the JSON array''s actual elements, since the join/split round-trip isn''t count-preserving. Low severity (attacker could get the identical result by just writing the entry directly), but this delimiter-confusion pattern is shared with the pre-existing saved_marketplaces/saved_plugins handling it was modeled on, so any fix belongs at the shared-pattern level (e.g. re-split and compare element counts, or a NUL-delimited join) not allow-egress-specific.'
-    - title: CRITICAL, previously-unknown finding discover
-      id: FCGy
-      date: "2026-07-11"
-      tags:
-        - type:security
-        - priority:high
-        - effort:unspecified
-        - plan/phase:network-capabilities
-      text: 'DECIDED (2026-09-23): full fix — set the var AND close the ordering window, not a minimal set-only fix. CRITICAL, previously-unknown finding: S6_BEHAVIOUR_IF_STAGE2_FAILS is unset everywhere in this project. Empirically confirmed (real s6-overlay v3.2.0.2 container repro): with it unset, a cont-init.d script exiting nonzero — including docker/rootfs/etc/cont-init.d/03-init-firewall''s own exit 1 after its 60s wait for the firewall-init sidecar times out — does NOT halt the container; all later cont-init.d stages still run and the container reports started successfully. This means the "wait-then-fail-loud" mechanism the Phase 1 code comments describe does not actually function as documented: any future failure of the firewall-init sidecar would let ai-sandbox start with an unrestricted default-ACCEPT OUTPUT policy, undermining the fail-closed guarantee the entire Phase 1 security fix depends on. Confirmed fix direction: with S6_BEHAVIOUR_IF_STAGE2_FAILS=2 explicitly set, the container DOES correctly halt — but only after every cont-init.d script in the directory has already run to completion (pass/fail decided once, at the end), so setting the var alone may still leave a window. Manager/user decision: next session must (1) set S6_BEHAVIOUR_IF_STAGE2_FAILS=2 in the relevant s6 service/container definition, AND (2) investigate and add earlier-ordered guarding (e.g. an early-ordered stage that blocks progression as soon as the firewall-init wait fails, rather than waiting for every other cont-init.d script to finish first) so the window is closed, not just narrowed. High-priority security fix — dedicate a full task to it, not a quick patch.'
     - title: One transient failure observed in the new spe
       id: r3Q2
       date: "2026-07-14"
@@ -585,16 +557,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'New finding for task 002/004: after the boot-time chown pass has already metadata-copied-up a file, a subsequent host-side in-place edit to that same file is read through correctly by cat/normal reads, but the file''s cached stat size on the overlay side stays frozen at the copy-up-time value (confirmed reproducible: edited a probe file 14->24 bytes on host, cat returned new 24-byte content, but stat -c %s kept reporting 14 indefinitely). Because sandbox-volumes status/diff -qr appears to rely on that stale size for its own comparison, this manifests as sandbox-volumes status reporting spurious ''drift'' for a file whose actual content is unchanged - a false positive distinct from genuine container-side-write drift. Variant of the already-documented ''lower must not change underneath the mount'' overlayfs contract violation (same family as the existing atomic-rename-replace caveat), manifesting as stale metadata rather than a vanished file. Does not cause a false positive in the base case the existing test covers (metadata-only copy-up alone, no subsequent lower-side edit) - only appears once a post-copy-up host edit lands. Out of this task''s one-file scope; flagging for whichever of tasks 002/004 covers sandbox-volumes behavior/documentation.'
-    - title: 'Design judgment call worth a ruling: when a d'
-      id: DFR8
-      date: "2026-09-05"
-      tags:
-        - type:documentation
-        - priority:unspecified
-        - effort:unspecified
-        - plan/phase:profile-declared-mounts
-        - plan/slug:flow-claude-ai-sandbox
-      text: 'DECIDED (2026-09-23): ratify current behavior in the spec, no code change. Design judgment call: when a destination-keyed merge across composed profiles has a losing duplicate, and the winning (leftmost) entry is later dropped as an optional:true missing-src, the dst is simply absent from output rather than re-opened to the next profile''s competing declaration. Not explicitly addressed by task 001''s spec merge-rule table. Manager/user decision: keep the current "absent, not re-opened" behavior — it is simpler and predictable — and document it explicitly. Next session: add a one-line ruling to docs/ai-sandbox-profiles-spec.md''s merge-rule table stating that a winning entry dropped as optional:true missing-src leaves its destination absent from the composed output, and is never re-opened to a lower-precedence profile''s competing declaration for that same destination.'
     - title: 'Task 002 input note: this task''s module expor'
       id: hpj2
       date: "2026-09-06"
@@ -705,16 +667,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'New data point for followup AQag''s family of issues: network_allow_spec.sh''s two ''user-exec --profile .../--add-marketplace ...'' examples now fail with ''sandbox-exec-shim: exec: --profile: not found'' - the spec file is unmodified from phase-03, but its invocation shape places --profile/--add-marketplace AFTER user-exec, which phase 5''s new argv-passthrough boundary now correctly treats as opaque passthrough to the inner command rather than ai-sandbox''s own flags (the old, buggy pre-phase-5 behavior this test apparently relied on). The fix is moving these flags before user-exec in the test''s own invocation - same stale-CLI-grammar category AQag already covers for three other files, just not previously observed for this one.'
-    - title: detail Mounts shows declared not effective
-      id: fism
-      date: "2026-09-06"
-      tags:
-        - type:bug
-        - priority:unspecified
-        - effort:unspecified
-        - plan/phase:profile-declared-mounts
-        - plan/slug:flow-claude-ai-sandbox
-      text: 'DECIDED (2026-09-23): expose effective mounts AND surface dropped mounts, not a reword-only fix. `ai-sandbox detail`''s optional "Mounts:" section (src/status.sh''s _status_gather_mounts()/_render_status_human()/_render_status_json(), added by task 004) reads the ai.sandbox.mounts container-identity label directly, which per docs/ai-sandbox-profiles-spec.md is deliberately the pre-dedup, pre-playground-skip "declared, composed" set (correct for the container-identity/recreate comparison it was designed for). But task 004''s own Requirement asked to "surface the effective mount set", so the status display can silently disagree with what generate_volume_override() actually bound — e.g. a lower-precedence profile''s mounts: entry loses a destination collision to a higher-precedence volume-maps entry, or a declared mount under ${HOME}/playground is skipped-with-warning at emission time, and `ai-sandbox detail` still shows it as mounted. Manager/user decision (goes beyond the two options originally posed): next session should change generate_volume_override()/do_status() to (1) surface the real post-precedence, post-skip effective mount set as the primary "Mounts:" listing, AND (2) explicitly list any DROPPED mount (lost to a destination collision, or skipped for a missing optional:true src) with its reason when available, so a configured mount is never silently hidden from the operator either way.'
     - title: clean was exercised at dispatch/unit level bu
       id: 6CUn
       date: "2026-09-06"
@@ -795,15 +747,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Flow-side feedback items (informational hand-off for the separate flow project''s own plan, not actionable on the ai-sandbox side): (1) flow-claude setup is now a real prerequisite for --sandbox and must be checked/reported clearly; (2) the input contract AI_SANDBOX_CLAUDE_TOKEN_FILE requires in-place writes, contradicting flow-claude''s own account-config.sh mktemp+mv atomic-write convention; (3) ANTHROPIC_API_KEY is passed into every container and outranks the placed credential in headless mode - flow should consider suppressing it for sandbox launches or documenting the precedence loudly.'
-    - title: start returns before container usable
-      id: fFSX
-      date: "2026-09-13"
-      tags:
-        - type:bug
-        - priority:medium
-        - cross-repo/origin:flow
-        - effort:unspecified
-      text: 'DECIDED (2026-09-23): make `start` block until cont-init completes, not a separate readiness verb. `<name> start` returns as soon as `docker compose up -d` returns, before the container''s own cont-init chain (the ~/.config overlay, the egress firewall) has completed, and there is no readiness verb a caller can wait on. A caller that treats exit 0 as "the container is ready" and immediately execs into it races that chain: the ~/.config overlay is not yet mounted, so a mirrored configuration file the in-container process needs is missing or unreadable, and the process aborts with a message blaming the operator''s configuration for what is a timing bug. Measured deterministically (2 of 2) and independently re-confirmed: a probe issued immediately after start returned EACCES on a file that the identical probe read successfully at t+10s, and the overlay and file were both present by t+1s on a clean boot. Manager/user decision: `start` itself should not return until the cont-init chain has completed — not a bolted-on separate readiness verb the caller must remember to use. Next session: implement by polling/waiting on an s6 completion signal (or an equivalent completion marker) from within the `start` command path before it returns, in src/ and/or docker/; update README.md accordingly once implemented.'
     - title: flow-tools provision rejects worktree
       id: OykC
       date: "2026-09-13"
@@ -831,3 +774,223 @@ items:
         - cross-repo/origin:flow
         - effort:unspecified
       text: '[src/, bin/ai-sandbox.sh] Three small, independently-reproduced leftovers, each observed on every instance across a long verification pass. (a) <name> delete removes the container, network, and _firewall-handshake volume cleanly, but leaves ~/.cache/ai-sandbox/<instance>/ behind holding a 141-byte docker-compose.generated.yaml; every consumer ends up removing it by hand. (b) instances ls renders a spurious blank-named exited row for each "...-firewall-init-1" sidecar, so the instance count a reader sees is wrong. (c) <name> start prints Recreate / Recreated and genuinely recreates the container rather than restarting the stopped one, even with no configuration change requested -- which means there is no true "restart" verb on this CLI at all, and a caller that expects start to be a no-op against a running instance silently loses whatever was inside it.'
+    - title: 'Pre-existing, out of scope: github.com resolv'
+      id: BC7Q
+      date: "2026-09-23"
+      tags:
+        - type:ambiguity
+        - plan/phase:fail-closed-boot-ordering
+        - plan/slug:decided-followups
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Pre-existing, out of scope: github.com resolves to Azure IPs outside allow-listed 140.82.112.0/20 ~25% of the time causing intermittent GitHub HTTPS/SSH failures - likely needs a followup for the GitHub CIDR set'
+    - title: 'Pre-existing: network_allow_spec ''reaches'' ex'
+      id: EBRa
+      date: "2026-09-23"
+      tags:
+        - type:ambiguity
+        - plan/phase:fail-closed-boot-ordering
+        - plan/slug:decided-followups
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Pre-existing: network_allow_spec ''reaches'' examples fail due to a launcher argument-order bug (flags after user-exec exec''d as command), unrelated to this change'
+    - title: docs/next-steps.md's '1-2s' firewall-apply fi
+      id: egYv
+      date: "2026-09-23"
+      tags:
+        - type:ambiguity
+        - plan/phase:fail-closed-boot-ordering
+        - plan/slug:decided-followups
+        - priority:unspecified
+        - effort:unspecified
+      text: docs/next-steps.md's '1-2s' firewall-apply figure is task 001's text; measured now as median 296ms/max 394ms from container start
+    - title: Residual, pre-existing and owned by Phase 1 t
+      id: owWq
+      date: "2026-09-23"
+      tags:
+        - type:ambiguity
+        - plan/phase:fail-closed-boot-ordering
+        - plan/slug:decided-followups
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Residual, pre-existing and owned by Phase 1 task 003: a raw docker exec is still possible while 03 waits (up to the timeout) and during the ~3s shutdown grace after a failure; this change does not widen it'
+    - title: 'Residual: under a runtime S6_BEHAVIOUR_IF_STA'
+      id: dHjP
+      date: "2026-09-23"
+      tags:
+        - type:ambiguity
+        - plan/phase:fail-closed-boot-ordering
+        - plan/slug:decided-followups
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Residual: under a runtime S6_BEHAVIOUR_IF_STAGE2_FAILS=0 override, s6 counts legacy-cont-init as successful so legacy-services/user services can start for a few milliseconds before the queued halt stops them; the image defines no such services today and the baked =2 prevents it'
+    - title: 'Residual by design: stages that sort before 0'
+      id: bETH
+      date: "2026-09-23"
+      tags:
+        - type:ambiguity
+        - plan/phase:fail-closed-boot-ordering
+        - plan/slug:decided-followups
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Residual by design: stages that sort before 03-init-firewall are not gated'
+    - title: '[design-level, security-relevant] A cont-init'
+      id: RxHO
+      date: "2026-09-23"
+      tags:
+        - type:ambiguity
+        - plan/phase:fail-closed-boot-ordering
+        - plan/slug:decided-followups
+        - priority:unspecified
+        - effort:unspecified
+      text: '[design-level, security-relevant] A cont-init.d stage added outside docker/rootfs (e.g. by a derived/capability image) is not protected by task 001''s gate mechanism at runtime - only the unit spec''s static scan of docker/rootfs/etc/cont-init.d catches an ungated stage, and it cannot see stages added elsewhere. Repro: COPY a new 07-probe with no gate line into a derived image; it runs with open egress during a sidecar failure. Options raised: auto-inject the gate at image build time for every script sorting after 03, or add a Dockerfile RUN assertion that fails the build. No such stage exists in the codebase today, so this is a structural/defense-in-depth gap, not an active vulnerability.'
+    - title: '[design-level, overlaps Phase 2 task 003 fFSX'
+      id: bWRc
+      date: "2026-09-23"
+      tags:
+        - type:ambiguity
+        - plan/phase:fail-closed-boot-ordering
+        - plan/slug:decided-followups
+        - priority:unspecified
+        - effort:unspecified
+      text: '[design-level, overlaps Phase 2 task 003 fFSX] If the sidecar dies or never starts, the namespace stays fully open for the whole wait plus ~3s grace on the launcher-attach path (fFSX''s to close) and the raw-exec path (task 003/W1''s documented residual). docs/next-steps.md''s W1 entry currently says the window is ''a fraction of a second'' which understates this failure case - not edited here since it''s task 003''s text and this diff is scoped to tests.'
+    - title: '[low, owned by siblings] A session attached d'
+      id: 7UEE
+      date: "2026-09-23"
+      tags:
+        - type:ambiguity
+        - plan/phase:fail-closed-boot-ordering
+        - plan/slug:decided-followups
+        - priority:unspecified
+        - effort:unspecified
+      text: '[low, owned by siblings] A session attached during the wait can forge the confirmation file via docker exec + sudo touch, letting stages 04-11 run (no service starts, no new privilege gained since that session already has root/egress). Optional hardening: halt_boot could rm -f the confirmation file.'
+    - title: '[owned by siblings, relevant to fFSX] docker '
+      id: BtSU
+      date: "2026-09-23"
+      tags:
+        - type:ambiguity
+        - plan/phase:fail-closed-boot-ordering
+        - plan/slug:decided-followups
+        - priority:unspecified
+        - effort:unspecified
+      text: '[owned by siblings, relevant to fFSX] docker exec can still attach during the ~3s halt grace after 03 fails, with egress equal to whatever the sidecar had achieved (baseline, or fully open if sidecar died before baseline). Confirms launcher start/fix-ssh currently exit 0 on a boot that then halts - fFSX (Phase 2 task 003) needs to fix this.'
+    - title: '[pre-existing, outside this plan] src/tool-ve'
+      id: C35w
+      date: "2026-09-23"
+      tags:
+        - type:ambiguity
+        - plan/phase:fail-closed-boot-ordering
+        - plan/slug:decided-followups
+        - priority:unspecified
+        - effort:unspecified
+      text: '[pre-existing, outside this plan] src/tool-versions.sh''s curl | jq pipeline never falls back (pipeline exit status is jq''s) - when GitHub API is rate-limited, versions resolve empty and make build 404s. Worked around locally (not committed); likely needs its own followup.'
+    - title: '[pre-existing, minor] firewall_fail_closed_sp'
+      id: yQdC
+      date: "2026-09-23"
+      tags:
+        - type:ambiguity
+        - plan/phase:fail-closed-boot-ordering
+        - plan/slug:decided-followups
+        - priority:unspecified
+        - effort:unspecified
+      text: '[pre-existing, minor] firewall_fail_closed_spec.sh''s resolve_ai_sandbox_image takes head -n1 of any ai-sandbox:* image - on a host with stale variants it can pick a pre-gate image, causing a false spec failure (never a false pass).'
+    - title: IPv6 not baseline-closed at full-run step 1
+      id: KWLx
+      date: "2026-09-23"
+      tags:
+        - type:security
+        - priority:low
+        - plan/phase:phase-01-fail-closed-boot-ordering
+        - plan/slug:decided-followups
+        - effort:unspecified
+      text: '[suggestion, phase-01 review] docker/init-firewall.sh''s full-run mode step 1 calls _apply_baseline_v4 only; the header comment says this step ensures the namespace is closed before anything else happens, but IPv6 is left as-found until the final ip6tables-restore near the end of the script, relying on the caller (only docker/init-firewall-sidecar.sh today) having already run --baseline first. Not reachable today since the one production caller always runs --baseline first, but a future caller, manual re-run, or sidecar entrypoint edit that drops --baseline would leave IPv6 open for the length of the IPv4 build. Recommendation: at step 1, alongside _apply_baseline_v4, add `if command -v ip6tables >/dev/null 2>&1; then _apply_baseline_v6; fi` (no-op when already closed) so the closed-before-anything-else property holds for both families independent of the caller.'
+    - title: config_overlay_ownership_spec.sh's bounded-po
+      id: 6QWU
+      date: "2026-09-23"
+      tags:
+        - type:ambiguity
+        - plan/phase:decided-followup-fixes
+        - plan/slug:decided-followups
+        - priority:unspecified
+        - effort:unspecified
+      text: config_overlay_ownership_spec.sh's bounded-poll workaround is now redundant (the launcher already waits for the full chain) but still correct; left alone to keep this task's diff scoped — candidate for a follow-up cleanup task.
+    - title: 'Inherited residual, out of this task''s scope:'
+      id: hUPy
+      date: "2026-09-23"
+      tags:
+        - type:ambiguity
+        - plan/phase:decided-followup-fixes
+        - plan/slug:decided-followups
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Inherited residual, out of this task''s scope: a hypothetical non-firewall stage hard failure would not stop the legacy cont-init runner from reaching 12-mark-boot-complete before the aggregate S6_BEHAVIOUR_IF_STAGE2_FAILS=2 halt catches up seconds later — wait_for_container_ready() could then report ready moments before the container stops. Not reachable by any stage in this image today. Fixing it would mean changing what a non-firewall stage does, which is Phase 1''s territory.'
+    - title: Pre-existing, unrelated defect discovered whi
+      id: 9bYu
+      date: "2026-09-23"
+      tags:
+        - type:ambiguity
+        - plan/phase:decided-followup-fixes
+        - plan/slug:decided-followups
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Pre-existing, unrelated defect discovered while validating the no-silent-recreate requirement: ai.sandbox.profiles (docker-compose.yaml, sourced from SANDBOX_PROFILES in src/options.sh) is populated only on create and is empty on every other command including a bare start. running_config_matches() does not compare this label, so ai-sandbox''s own confirm-before-recreate gate never fires, but Docker Compose''s own independent config-hash comparison recreates the container anyway (confirmed via label diff: ai.sandbox.profiles ''base,mirror'' -> '''' between create and start, alongside a changed com.docker.compose.config-hash). Reproduced against a vanilla base+mirror profile with zero declared mounts, unrelated to fism. Any named instance created with an explicit --profile list silently recreates on its very next bare start in the current codebase state. Not touched by this task; worth a dedicated followup.'
+    - title: test/integration/container_spec.sh's pre-exis
+      id: cgEL
+      date: "2026-09-23"
+      tags:
+        - type:ambiguity
+        - plan/phase:decided-followup-fixes
+        - plan/slug:decided-followups
+        - priority:unspecified
+        - effort:unspecified
+      text: test/integration/container_spec.sh's pre-existing SSH agent forwarding to github.com example failed (port 22 timeout) during validation, unrelated to this diff (section 2 GitHub CIDR untouched) and task 001's own run had 0 failures on this file - looks like an environmental flake (outbound TCP 22 reachability from this host), not a regression.
+    - title: Out of scope per task boundary but worth a fo
+      id: EDgU
+      date: "2026-09-23"
+      tags:
+        - type:ambiguity
+        - plan/phase:decided-followup-fixes
+        - plan/slug:decided-followups
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Out of scope per task boundary but worth a follow-up: proxy.golang.org (docker/init-firewall.sh section 2.5) shares a similar shared-front-end/anycast property per the security review''s notes - its consumer (11-flow-tools-provision) was not investigated for an equivalent gating condition.'
+    - title: Doubled docker exec on stale-marker poll
+      id: HgH0
+      date: "2026-09-23"
+      tags:
+        - type:optimization
+        - priority:low
+        - plan/phase:phase-02-decided-followup-fixes
+        - plan/slug:decided-followups
+        - effort:unspecified
+      text: '[minor, phase-02 gate re-run] wait_for_container_ready() (src/utils.sh) runs a separate docker exec test -f followed by _boot_complete_marker_is_current()''s own docker exec for every poll iteration while a stale-but-present marker persists across polls (bounded by AI_SANDBOX_START_READY_TIMEOUT, default 300s) - doubling Docker API round trips during that window versus the pre-freshness-check cost. The idempotent fast path (fresh marker on iteration 1) is unaffected. Recommendation: fetch started_at once unconditionally at the top of the function (not gated on marker presence) and combine the existence+freshness check into one docker exec per iteration, e.g. `test -f "$1" && marker_epoch=$(stat -c %Y "$1") && started_epoch=$(date -d "$2" +%s) && [ "$marker_epoch" -ge "$started_epoch" ]`, passing values positionally as the current code already does.'
+    - title: Redundant jq spawns in mounts rendering
+      id: F81L
+      date: "2026-09-23"
+      tags:
+        - type:optimization
+        - priority:low
+        - plan/phase:phase-02-decided-followup-fixes
+        - plan/slug:decided-followups
+        - effort:unspecified
+      text: '[suggestion, phase-02 gate re-run] Two cold-path (admin-command-only) spots spawn more jq processes than needed over small, already-in-memory JSON: (1) src/status.sh''s _render_status_human() mounts block runs jq four separate times over the same mounts_state_json (two `... | length` gating calls plus two `-r` row-extraction calls) - derive the gating booleans from whether the already-extracted TSV rows are non-empty instead of two extra length calls. (2) src/volume-override.sh''s _vo_write_mounts_state() spawns one `jq -n` per effective/dropped mount entry inside a bash for loop, then a final `jq -s ''.''` to assemble the array, instead of building each array with a single jq invocation over the parallel bash arrays. Both are negligible in absolute cost given typical mount-list sizes; recorded for a future cleanup pass, not urgent.'
+    - title: Further hardening of boot-complete marker
+      id: ZaSa
+      date: "2026-09-23"
+      tags:
+        - type:security
+        - priority:low
+        - plan/phase:phase-02-decided-followup-fixes
+        - plan/slug:decided-followups
+        - effort:unspecified
+      text: '[minor+suggestion, phase-02 gate re-run, within an already-accepted residual] Two optional hardenings for wait_for_container_ready()''s marker-freshness check (src/utils.sh), both within the explicitly-accepted in-container-root-forgery residual (docs/architecture.md, "Binding the marker to this boot" - see the 2026-09-23 correction describing the actual scope): (1) the mtime comparison follows symlinks and accepts a future-dated marker, letting a single in-container-root forgery persist across multiple later lifecycles rather than just the boot that planted it - cheap reader-side hardening: reject non-regular-file markers (`[ -f "$2" ] && [ ! -L "$2" ]`) and add an upper bound (`marker_epoch <= now`); have 12-mark-boot-complete rm -f a planted symlink before writing instead of following it. A more thorough but scope-changing fix would bind the marker by content (container ID) rather than mtime, but that requires changing the marker producer, which task 005 explicitly scoped out - would need a decision if pursued. (2) Both timestamps are truncated to whole seconds, so an undetected recreate starting within the same wall-clock second as the old boot''s marker write is not caught (narrow window, requires a concurrent launcher invocation) - GNU date/stat support sub-second precision if this is ever tightened; the content-binding fix in (1) would remove this too. Neither is reachable by anyone without root inside the container already, and egress stays default-deny once the sidecar''s baseline commits regardless.'
+    - title: 'Process note, not a doc defect: the task doc'''
+      id: T23h
+      date: "2026-09-23"
+      tags:
+        - type:ambiguity
+        - plan/phase:doc-updates
+        - plan/slug:decided-followups
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Process note, not a doc defect: the task doc''s Requirements section names role_doc architect-backend.md, but this dispatch''s Role instruction named tech-writer.md (derive-role.sh''s high-confidence result for a doc-only task). Followed the dispatch''s explicit role as authoritative; no conflict arose since no edits were ultimately needed, but flagging the doc/dispatch role mismatch as a minor planning-time inconsistency worth reconciling for future phases.'
