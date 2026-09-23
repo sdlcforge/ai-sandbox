@@ -15,7 +15,8 @@ phases:
           tier: haiku-med
           git:
             branch: plan/doc-drift-fixes-01-001
-            commit: []
+            commit:
+                - "1756e73"
             merge: null
         - number: 2
           slug: readme-link-chain-network
