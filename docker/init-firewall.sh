@@ -1,13 +1,226 @@
 #!/bin/bash
+# Egress allow-list + default-deny for the ai-sandbox network namespace. Runs
+# only inside the firewall-init sidecar (docker/init-firewall-sidecar.sh),
+# which holds CAP_NET_ADMIN and shares ai-sandbox's network namespace.
+#
+# NEVER-OPEN INVARIANT (plan phase-01 task 003, "close raw-exec boot window"):
+# once the sidecar has started, the namespace's filter OUTPUT chain must never
+# be in a state that accepts a packet outside the baseline plus the final
+# allow-list -- not even for the few milliseconds a flush-then-rebuild would
+# take. A raw `docker exec` into ai-sandbox bypasses the launcher entirely, so
+# the only defense is for the chain itself never to pass through an open state.
+# The mechanism has three parts:
+#
+#   1. Baseline (`init-firewall.sh --baseline`, which the sidecar runs as its
+#      very first action, before it waits for 03-init-firewall's token): one
+#      atomic `iptables-restore` commit of loopback ACCEPT, DNS to the
+#      configured resolvers, and a logged catch-all DROP (IPv6: loopback plus
+#      the catch-all). It is skipped when the namespace already carries the
+#      full ruleset (a re-run against a live instance -- `docker compose up -d`
+#      restarts this one-shot sidecar on every idempotent `start`/`enter`), so
+#      a live session never drops back to baseline-only. Building it needs no
+#      DNS lookup.
+#   2. Build: every allow-list rule below is appended with ordinary `iptables`
+#      calls -- so hostname resolution and the per-rule `|| true` best-effort
+#      behavior are exactly what plain `iptables -A` has always done -- but
+#      into STAGING chains (${STAGE_OUTPUT} and friends) that nothing jumps to.
+#      The live OUTPUT chain (the baseline on a first boot, the previous full
+#      ruleset on a re-run) keeps governing traffic, untouched, for the whole
+#      build, and it allows DNS to the resolvers, so this script's own lookups
+#      keep working.
+#   3. Promote: the staged chains are read back (`iptables -S`, which shows
+#      each hostname already expanded to one rule per resolved address),
+#      renamed to their final names (${STAGE_OUTPUT} -> OUTPUT,
+#      ${STAGE_PREFIX}<X> -> AI_SANDBOX_<X>), and committed as the whole filter
+#      table in ONE `iptables-restore` call. The image's iptables uses the
+#      nf_tables backend, where a restore is a single atomic transaction: the
+#      namespace moves straight from the old ruleset to the new one, and a
+#      failed restore leaves the old one in place.
+#
+# If this script aborts at any point (`set -e`), the live table is whatever it
+# was before the run -- the baseline or the previous full ruleset -- never
+# open. Leftover staging chains from an aborted run are unreferenced (no rule
+# jumps to them) and are reset at the start of the next run.
+#
+# ADDING A FUTURE ALLOW-LIST ENTRY: follow the proxy.golang.org block (section
+# 2.5) -- resolve with `getent ahostsv4 ... | awk '{print $1}' | sort -u ||
+# true`, then append one rule per address with
+#     iptables -A "${STAGE_OUTPUT}" -p tcp -d "<ip>" --dport 443 -j ACCEPT || true
+# i.e. exactly the old `iptables -A OUTPUT ...` pattern with the chain name
+# swapped for "${STAGE_OUTPUT}". Place it anywhere above section 7. Do NOT
+# append to OUTPUT directly: on a live namespace such a rule would land after
+# the catch-all DROP (dead), and the promote step replaces OUTPUT wholesale, so
+# it would never take effect. A new sub-chain is created as
+# "${STAGE_PREFIX}<NAME>" and becomes AI_SANDBOX_<NAME> on promote (see the
+# web-search block).
 set -euo pipefail  # Exit on error, undefined vars, and pipeline failures
 IFS=$'\n\t'        # Stricter word splitting (excludes space to handle filenames safely)
 
-# 1. Flush existing filter/mangle rules and delete existing ipsets. The NAT
-# table is deliberately left untouched (see note below) -- this script only
-# needs to restrict the filter table's OUTPUT chain (see the "only OUTPUT
-# needs restricting" note at the end of this file).
-iptables -F                            # Flush all rules in the filter table
-iptables -X                            # Delete all user-defined chains in filter table
+# Upstream resolvers Docker's embedded DNS (127.0.0.11) forwards to, from
+# inside this network namespace -- so those queries traverse this namespace's
+# filter OUTPUT chain and need an explicit ACCEPT in both the baseline and the
+# final ruleset. Coupled to docker/docker-compose.yaml's ai-sandbox `dns:`
+# block: if those resolvers ever change, change this list too.
+DNS_RESOLVERS=(8.8.8.8 8.8.4.4)
+
+# LOG prefixes. The two FINAL_* prefixes are what init-firewall-sidecar.sh
+# (and, via its completion markers, test/integration/container_spec.sh) treat
+# as proof that the full ruleset landed. The baseline's prefixes deliberately
+# do NOT contain either of those strings, so a namespace holding only the
+# baseline can never pass that verification. (--log-prefix is capped at 29
+# characters.)
+FINAL_LOG_PREFIX_V4='ai-sandbox-egress-DROP: '
+FINAL_LOG_PREFIX_V6='ai-sandbox-egress-ipv6-DROP: '
+BASELINE_LOG_PREFIX_V4='ai-sandbox-baseline-DROP: '
+BASELINE_LOG_PREFIX_V6='ai-sandbox-baseline6-DROP: '
+
+# Staging chains (see the header). Chain names are capped at 28 characters,
+# which is why the prefix is short.
+STAGE_PREFIX='AIS_STAGE_'
+STAGE_OUTPUT="${STAGE_PREFIX}OUTPUT"
+STAGE_WEB_SEARCH="${STAGE_PREFIX}WEB_SEARCH"
+STAGE_HOST_ACCESS="${STAGE_PREFIX}HOST_ACCESS"
+
+# True when the family's OUTPUT chain already carries the full ruleset's
+# catch-all (i.e. this is a re-run against a live, fully-firewalled namespace).
+# $1: iptables or ip6tables; $2: that family's FINAL_LOG_PREFIX.
+_has_full_ruleset() {
+    "$1" -S OUTPUT 2>/dev/null | grep -qF -- "--log-prefix \"$2\""
+}
+
+# Commit the baseline for one family in a single atomic restore, unless the
+# full ruleset is already live (see the header, part 1). Replacing the whole
+# filter table also discards any staging chains an aborted earlier run left
+# behind.
+_apply_baseline_v4() {
+    _has_full_ruleset iptables "${FINAL_LOG_PREFIX_V4}" && return 0
+    local resolver
+    {
+        printf '%s\n' '*filter' ':INPUT ACCEPT [0:0]' ':FORWARD ACCEPT [0:0]' ':OUTPUT ACCEPT [0:0]'
+        printf '%s\n' '-A OUTPUT -o lo -j ACCEPT'
+        for resolver in "${DNS_RESOLVERS[@]}"; do
+            printf -- '-A OUTPUT -d %s/32 -p udp -m udp --dport 53 -j ACCEPT\n' "${resolver}"
+            printf -- '-A OUTPUT -d %s/32 -p tcp -m tcp --dport 53 -j ACCEPT\n' "${resolver}"
+        done
+        printf -- '-A OUTPUT -j LOG --log-prefix "%s" --log-level 4\n' "${BASELINE_LOG_PREFIX_V4}"
+        printf '%s\n' '-A OUTPUT -j DROP' 'COMMIT'
+    } | iptables-restore
+}
+
+_apply_baseline_v6() {
+    _has_full_ruleset ip6tables "${FINAL_LOG_PREFIX_V6}" && return 0
+    {
+        printf '%s\n' '*filter' ':INPUT ACCEPT [0:0]' ':FORWARD ACCEPT [0:0]' ':OUTPUT ACCEPT [0:0]'
+        printf '%s\n' '-A OUTPUT -o lo -j ACCEPT'
+        printf -- '-A OUTPUT -j LOG --log-prefix "%s" --log-level 4\n' "${BASELINE_LOG_PREFIX_V6}"
+        printf '%s\n' '-A OUTPUT -j DROP' 'COMMIT'
+    } | ip6tables-restore
+}
+
+# Map a staging chain name to its final name.
+_final_chain_name() {
+    if [ "$1" = "${STAGE_OUTPUT}" ]; then
+        printf 'OUTPUT'
+    else
+        printf 'AI_SANDBOX_%s' "${1#"${STAGE_PREFIX}"}"
+    fi
+}
+
+# Empty ${STAGE_OUTPUT} (creating it if needed) and delete every other staging
+# chain, so this run's build starts from nothing. Only a re-run against a live
+# full ruleset, or a run after an aborted one, finds anything to reset. The
+# chains are unreferenced from OUTPUT, so none of this touches live traffic.
+_reset_staging_chains() {
+    local staged chain
+    staged="$(iptables -S | sed -n "s/^-N \(${STAGE_PREFIX}[A-Za-z0-9_]*\)\$/\1/p")"
+    {
+        printf '%s\n' '*filter' ":${STAGE_OUTPUT} - [0:0]"
+        while IFS= read -r chain; do
+            if [ -n "${chain}" ] && [ "${chain}" != "${STAGE_OUTPUT}" ]; then
+                printf ':%s - [0:0]\n' "${chain}"
+            fi
+        done <<< "${staged}"
+        printf '%s\n' 'COMMIT'
+    } | iptables-restore --noflush   # --noflush: empties only the chains declared here
+    while IFS= read -r chain; do
+        if [ -n "${chain}" ] && [ "${chain}" != "${STAGE_OUTPUT}" ]; then
+            iptables -X "${chain}"
+        fi
+    done <<< "${staged}"
+}
+
+# Render the staged chains as a complete filter table under their final names
+# and commit it atomically (see the header, part 3). `iptables -S` prints rules
+# in the same syntax iptables-restore reads, so each staged rule is copied
+# verbatim apart from the chain name in `-A <chain>` and a `-j`/`-g` jump
+# target. INPUT and FORWARD come out empty with policy ACCEPT, as they always
+# have (only OUTPUT is restricted -- see the note after section 7); nothing
+# else, Docker included, writes to this namespace's filter table.
+_promote_staged_chains() {
+    local rules line chain rest table last_output_rule
+    rules="$(iptables -S)"
+    table="$(
+        printf '%s\n' '*filter' ':INPUT ACCEPT [0:0]' ':FORWARD ACCEPT [0:0]' ':OUTPUT ACCEPT [0:0]'
+        while IFS= read -r line; do
+            case "${line}" in
+                "-N ${STAGE_OUTPUT}") ;;
+                "-N ${STAGE_PREFIX}"*) printf ':%s - [0:0]\n' "$(_final_chain_name "${line#-N }")" ;;
+            esac
+        done <<< "${rules}"
+        while IFS= read -r line; do
+            case "${line}" in
+                "-A ${STAGE_PREFIX}"*)
+                    chain="${line#-A }"
+                    chain="${chain%% *}"
+                    rest="${line#"-A ${chain}"}"
+                    if [[ "${rest}" =~ ^(.*\ -[jg]\ )(${STAGE_PREFIX}[A-Za-z0-9_]+)(\ .*)?$ ]]; then
+                        rest="${BASH_REMATCH[1]}$(_final_chain_name "${BASH_REMATCH[2]}")${BASH_REMATCH[3]}"
+                    fi
+                    printf -- '-A %s%s\n' "$(_final_chain_name "${chain}")" "${rest}"
+                    ;;
+            esac
+        done <<< "${rules}"
+        printf '%s\n' 'COMMIT'
+    )"
+    # Refuse to commit a table whose OUTPUT chain does not end in the
+    # unconditional DROP, so the never-open invariant holds by construction
+    # even if the staged chain were somehow incomplete (e.g. a future edit
+    # appending after section 7). Aborting here leaves the live table as is.
+    last_output_rule="$(grep '^-A OUTPUT ' <<< "${table}" | tail -n1 || true)"
+    if [ "${last_output_rule}" != '-A OUTPUT -j DROP' ]; then
+        echo "init-firewall.sh: staged OUTPUT chain does not end in the catch-all DROP (last rule: '${last_output_rule}'); refusing to commit" >&2
+        return 1
+    fi
+    printf '%s\n' "${table}" | iptables-restore
+}
+
+case "${1:-}" in
+    '')
+        ;;
+    --baseline)
+        # The sidecar's pre-token-wait call: close the namespace and stop.
+        _apply_baseline_v4
+        if command -v ip6tables >/dev/null 2>&1; then
+            _apply_baseline_v6
+        fi
+        exit 0
+        ;;
+    *)
+        echo "init-firewall.sh: unknown argument '$1' (usage: init-firewall.sh [--baseline])" >&2
+        exit 2
+        ;;
+esac
+
+# 1. Make sure the namespace is closed before anything else happens (a no-op
+# re-commit when the sidecar's --baseline call already did it, and skipped
+# when the full ruleset is live), then reset the staging chains. The mangle
+# table is flushed as before; it holds no rules of ours and never accepts or
+# drops anything, so flushing it opens nothing. The NAT table is deliberately
+# left untouched (see note below) -- this script only needs to restrict the
+# filter table's OUTPUT chain (see the "only OUTPUT needs restricting" note
+# after section 7).
+_apply_baseline_v4
+_reset_staging_chains
 iptables -t mangle -F                  # Flush all rules in the mangle table
 iptables -t mangle -X                  # Delete all user-defined chains in mangle table
 ipset destroy allowed-domains 2>/dev/null || true  # Destroy existing allowed-domains ipset if it exists
@@ -42,9 +255,9 @@ ipset destroy allowed-domains 2>/dev/null || true  # Destroy existing allowed-do
 # failure rates from ~15% up to ~83% across repeated single- and
 # many-query-snapshot trials during implementation). The CIDR is
 # deterministic and needs no DNS lookup at rule-insertion time at all.
-iptables -A OUTPUT -p tcp -d 140.82.112.0/20 --dport 22 -j ACCEPT     # Allow SSH to github.com (git push/pull)
-iptables -A OUTPUT -p tcp -d 140.82.112.0/20 --dport 443 -j ACCEPT    # Allow HTTPS to github.com
-iptables -A OUTPUT -p tcp -d 140.82.112.0/20 --dport 80 -j ACCEPT     # Allow HTTP to github.com
+iptables -A "${STAGE_OUTPUT}" -p tcp -d 140.82.112.0/20 --dport 22 -j ACCEPT     # Allow SSH to github.com (git push/pull)
+iptables -A "${STAGE_OUTPUT}" -p tcp -d 140.82.112.0/20 --dport 443 -j ACCEPT    # Allow HTTPS to github.com
+iptables -A "${STAGE_OUTPUT}" -p tcp -d 140.82.112.0/20 --dport 80 -j ACCEPT     # Allow HTTP to github.com
 #
 # This block previously also carried leading-dot entries (`.github.com`,
 # `.githubusercontent.com`, `.githubassets.com`, `.anthropic.com`) intended to
@@ -75,7 +288,7 @@ iptables -A OUTPUT -p tcp -d 140.82.112.0/20 --dport 80 -j ACCEPT     # Allow HT
 # no longer depends on which specific IP either hostname happens to resolve
 # to at container-init time. No `|| true` needed: a literal CIDR, unlike a
 # hostname lookup, never fails to parse.
-iptables -A OUTPUT -p tcp -d 160.79.104.0/23 --dport 443 -j ACCEPT    # Allow HTTPS to anthropic.com/api.anthropic.com
+iptables -A "${STAGE_OUTPUT}" -p tcp -d 160.79.104.0/23 --dport 443 -j ACCEPT    # Allow HTTPS to anthropic.com/api.anthropic.com
 
 # 2.5. proxy.golang.org (Go module proxy)
 #
@@ -121,12 +334,16 @@ iptables -A OUTPUT -p tcp -d 160.79.104.0/23 --dport 443 -j ACCEPT    # Allow HT
 # failure here must not abort container startup -- it just means finding 4's
 # original warn-and-continue caveat (the `web-search` capability opt-in)
 # still applies for that boot.
+#
+# This block is the template for a new allow-list entry (see the header's
+# "ADDING A FUTURE ALLOW-LIST ENTRY"): rules go to "${STAGE_OUTPUT}", never
+# straight to OUTPUT.
 _proxy_golang_org_resolved="$(getent ahostsv4 proxy.golang.org 2>/dev/null | awk '{print $1}' | sort -u || true)"
 if [ -z "${_proxy_golang_org_resolved}" ]; then
     echo "init-firewall.sh: proxy.golang.org did not resolve; skipping"
 else
     while IFS= read -r _proxy_golang_org_ip; do
-        iptables -A OUTPUT -p tcp -d "${_proxy_golang_org_ip}" --dport 443 -j ACCEPT || true   # Allow HTTPS to proxy.golang.org
+        iptables -A "${STAGE_OUTPUT}" -p tcp -d "${_proxy_golang_org_ip}" --dport 443 -j ACCEPT || true   # Allow HTTPS to proxy.golang.org
     done <<< "${_proxy_golang_org_resolved}"
 fi
 
@@ -136,14 +353,17 @@ fi
 # that single destination; it was a strict subset of this one, so it has been
 # folded in here) as well as any other localhost-bound tooling. Docker's
 # embedded-DNS redirect (127.0.0.11) also rides loopback and is permitted here.
-iptables -A OUTPUT -o lo -j ACCEPT             # Allow all outbound loopback traffic
+iptables -A "${STAGE_OUTPUT}" -o lo -j ACCEPT             # Allow all outbound loopback traffic
 
 # 4. DNS resolution -- allow UDP/TCP 53 to the resolvers docker-compose.yaml's
-# `dns:` block configures. Coupled to that config: if those resolvers ever
-# change, these rules need updating too.
-for resolver in 8.8.8.8 8.8.4.4; do
-    iptables -A OUTPUT -p udp -d "${resolver}" --dport 53 -j ACCEPT   # Allow DNS (UDP) to ${resolver}
-    iptables -A OUTPUT -p tcp -d "${resolver}" --dport 53 -j ACCEPT   # Allow DNS (TCP, for large responses) to ${resolver}
+# `dns:` block configures (DNS_RESOLVERS, near the top of this file, which the
+# baseline uses too -- one list for both). Loopback (section 3) and these DNS
+# rules are also the whole IPv4 baseline (see the header, part 1): the minimum
+# that keeps this script's own `getent`/`-d <hostname>` lookups working, since
+# Docker's embedded resolver forwards upstream from inside this namespace.
+for resolver in "${DNS_RESOLVERS[@]}"; do
+    iptables -A "${STAGE_OUTPUT}" -p udp -d "${resolver}" --dport 53 -j ACCEPT   # Allow DNS (UDP) to ${resolver}
+    iptables -A "${STAGE_OUTPUT}" -p tcp -d "${resolver}" --dport 53 -j ACCEPT   # Allow DNS (TCP, for large responses) to ${resolver}
 done
 
 # 5. docker capability (docker-compose.proxy.yaml, enabled via --profile
@@ -160,7 +380,7 @@ done
 if [ -n "${DOCKER_HOST:-}" ]; then
     docker_proxy_host="${DOCKER_HOST#tcp://}"
     docker_proxy_host="${docker_proxy_host%%:*}"
-    iptables -A OUTPUT -p tcp -d "${docker_proxy_host}" --dport 2375 -j ACCEPT   # Allow HTTP to the docker-socket-proxy sidecar
+    iptables -A "${STAGE_OUTPUT}" -p tcp -d "${docker_proxy_host}" --dport 2375 -j ACCEPT   # Allow HTTP to the docker-socket-proxy sidecar
 fi
 
 # 6. Marketplace hosts and profile `network.allow` entries -- both are
@@ -189,7 +409,7 @@ if [ -n "${AI_SANDBOX_MARKETPLACES:-}" ]; then
                 _mp_host="${_mp_entry#https://}"
                 _mp_host="${_mp_host%%/*}"
                 if [ -n "${_mp_host}" ]; then
-                    iptables -A OUTPUT -p tcp -d "${_mp_host}" --dport 443 -j ACCEPT || true   # Allow HTTPS to marketplace host
+                    iptables -A "${STAGE_OUTPUT}" -p tcp -d "${_mp_host}" --dport 443 -j ACCEPT || true   # Allow HTTPS to marketplace host
                 fi
                 ;;
             *)
@@ -208,7 +428,7 @@ if [ -n "${AI_SANDBOX_NETWORK_ALLOW:-}" ]; then
         # parsing/branching needed to distinguish the profiles-spec's
         # `10.0.0.0/8`-style CIDR example from a plain hostname like
         # `api.example.com`; both get the same port-443-only rule.
-        iptables -A OUTPUT -p tcp -d "${_na_entry}" --dport 443 -j ACCEPT || true   # Allow HTTPS to network.allow entry
+        iptables -A "${STAGE_OUTPUT}" -p tcp -d "${_na_entry}" --dport 443 -j ACCEPT || true   # Allow HTTPS to network.allow entry
     done
 fi
 
@@ -275,25 +495,28 @@ for _cap in "${_capability_entries[@]}"; do
             # special-purpose range, then ACCEPT tcp/443 for everything
             # else. The jump rule below is
             # the actual gate -- it only exists when web-search is active --
-            # so the chain's own internal logic stays unconditional.
-            iptables -N AI_SANDBOX_WEB_SEARCH
-            iptables -A AI_SANDBOX_WEB_SEARCH -d 10.0.0.0/8 -j RETURN        # RFC 1918
-            iptables -A AI_SANDBOX_WEB_SEARCH -d 172.16.0.0/12 -j RETURN     # RFC 1918
-            iptables -A AI_SANDBOX_WEB_SEARCH -d 192.168.0.0/16 -j RETURN    # RFC 1918
-            iptables -A AI_SANDBOX_WEB_SEARCH -d 127.0.0.0/8 -j RETURN       # loopback (already allowed via -o lo above; excluded here too for this chain's own correctness)
-            iptables -A AI_SANDBOX_WEB_SEARCH -d 169.254.0.0/16 -j RETURN    # link-local
-            iptables -A AI_SANDBOX_WEB_SEARCH -d 100.64.0.0/10 -j RETURN     # CGNAT
-            iptables -A AI_SANDBOX_WEB_SEARCH -d 224.0.0.0/4 -j RETURN       # multicast
-            iptables -A AI_SANDBOX_WEB_SEARCH -d 240.0.0.0/4 -j RETURN       # reserved
-            iptables -A AI_SANDBOX_WEB_SEARCH -d 0.0.0.0/8 -j RETURN         # "this network"
-            iptables -A AI_SANDBOX_WEB_SEARCH -d 192.0.0.0/24 -j RETURN     # IETF protocol assignments
-            iptables -A AI_SANDBOX_WEB_SEARCH -d 192.0.2.0/24 -j RETURN     # TEST-NET-1
-            iptables -A AI_SANDBOX_WEB_SEARCH -d 198.51.100.0/24 -j RETURN  # TEST-NET-2
-            iptables -A AI_SANDBOX_WEB_SEARCH -d 203.0.113.0/24 -j RETURN   # TEST-NET-3
-            iptables -A AI_SANDBOX_WEB_SEARCH -d 198.18.0.0/15 -j RETURN    # benchmarking
-            iptables -A AI_SANDBOX_WEB_SEARCH -d 192.88.99.0/24 -j RETURN   # deprecated 6to4 relay anycast
-            iptables -A AI_SANDBOX_WEB_SEARCH -p tcp --dport 443 -j ACCEPT   # Everything else: public IPv4 HTTPS
-            iptables -A OUTPUT -p tcp --dport 443 -j AI_SANDBOX_WEB_SEARCH   # Gate: only wired in when web-search is active
+            # so the chain's own internal logic stays unconditional. Built
+            # as the staging chain ${STAGE_WEB_SEARCH}; the promote step
+            # (section 7) renames it, and the jump to it, to
+            # AI_SANDBOX_WEB_SEARCH. host-access below works the same way.
+            iptables -N "${STAGE_WEB_SEARCH}"
+            iptables -A "${STAGE_WEB_SEARCH}" -d 10.0.0.0/8 -j RETURN        # RFC 1918
+            iptables -A "${STAGE_WEB_SEARCH}" -d 172.16.0.0/12 -j RETURN     # RFC 1918
+            iptables -A "${STAGE_WEB_SEARCH}" -d 192.168.0.0/16 -j RETURN    # RFC 1918
+            iptables -A "${STAGE_WEB_SEARCH}" -d 127.0.0.0/8 -j RETURN       # loopback (already allowed via -o lo above; excluded here too for this chain's own correctness)
+            iptables -A "${STAGE_WEB_SEARCH}" -d 169.254.0.0/16 -j RETURN    # link-local
+            iptables -A "${STAGE_WEB_SEARCH}" -d 100.64.0.0/10 -j RETURN     # CGNAT
+            iptables -A "${STAGE_WEB_SEARCH}" -d 224.0.0.0/4 -j RETURN       # multicast
+            iptables -A "${STAGE_WEB_SEARCH}" -d 240.0.0.0/4 -j RETURN       # reserved
+            iptables -A "${STAGE_WEB_SEARCH}" -d 0.0.0.0/8 -j RETURN         # "this network"
+            iptables -A "${STAGE_WEB_SEARCH}" -d 192.0.0.0/24 -j RETURN     # IETF protocol assignments
+            iptables -A "${STAGE_WEB_SEARCH}" -d 192.0.2.0/24 -j RETURN     # TEST-NET-1
+            iptables -A "${STAGE_WEB_SEARCH}" -d 198.51.100.0/24 -j RETURN  # TEST-NET-2
+            iptables -A "${STAGE_WEB_SEARCH}" -d 203.0.113.0/24 -j RETURN   # TEST-NET-3
+            iptables -A "${STAGE_WEB_SEARCH}" -d 198.18.0.0/15 -j RETURN    # benchmarking
+            iptables -A "${STAGE_WEB_SEARCH}" -d 192.88.99.0/24 -j RETURN   # deprecated 6to4 relay anycast
+            iptables -A "${STAGE_WEB_SEARCH}" -p tcp --dport 443 -j ACCEPT   # Everything else: public IPv4 HTTPS
+            iptables -A "${STAGE_OUTPUT}" -p tcp --dport 443 -j "${STAGE_WEB_SEARCH}"   # Gate: only wired in when web-search is active
             ;;
         host-access)
             # Allow egress to any TCP endpoint currently bound/listening on
@@ -369,7 +592,7 @@ for _cap in "${_capability_entries[@]}"; do
                 # to -d "${_host_access_ip}" keeps this capability from
                 # granting anything beyond the host gateway, regardless of
                 # what other capabilities/rules are active.
-                iptables -N AI_SANDBOX_HOST_ACCESS
+                iptables -N "${STAGE_HOST_ACCESS}"
                 # Same file-wide-IFS hazard as the capability-dispatch loop
                 # above: a real host almost always has 2+ listening ports, so
                 # a multi-token AI_SANDBOX_HOST_LISTEN_PORTS is the common
@@ -383,9 +606,9 @@ for _cap in "${_capability_entries[@]}"; do
                 # `IFS=' ' read -ra` idiom used above.
                 IFS=' ' read -ra _host_listen_ports <<< "${AI_SANDBOX_HOST_LISTEN_PORTS:-}"
                 for _port in "${_host_listen_ports[@]}"; do
-                    iptables -A AI_SANDBOX_HOST_ACCESS -p tcp -d "${_host_access_ip}" --dport "${_port}" -j ACCEPT
+                    iptables -A "${STAGE_HOST_ACCESS}" -p tcp -d "${_host_access_ip}" --dport "${_port}" -j ACCEPT
                 done
-                iptables -A OUTPUT -p tcp -d "${_host_access_ip}" -j AI_SANDBOX_HOST_ACCESS   # Gate: only wired in when host-access is active
+                iptables -A "${STAGE_OUTPUT}" -p tcp -d "${_host_access_ip}" -j "${STAGE_HOST_ACCESS}"   # Gate: only wired in when host-access is active
             else
                 # host.docker.internal failed to resolve to an IPv4 address --
                 # nothing to allow-list. Best-effort, matching this script's
@@ -433,7 +656,7 @@ for _cap in "${_capability_entries[@]}"; do
             # UDP-based LAN use cases (e.g. mDNS/local discovery) are
             # explicitly out of scope for V1.
             if [ -n "${AI_SANDBOX_LAN_CIDR:-}" ]; then
-                iptables -A OUTPUT -p tcp -d "${AI_SANDBOX_LAN_CIDR}" -j ACCEPT   # Allow all TCP to the host's LAN CIDR
+                iptables -A "${STAGE_OUTPUT}" -p tcp -d "${AI_SANDBOX_LAN_CIDR}" -j ACCEPT   # Allow all TCP to the host's LAN CIDR
             fi
             ;;
         *)
@@ -495,7 +718,7 @@ if [ -n "${AI_SANDBOX_ALLOW_EGRESS:-}" ]; then
         # hostname reaching this script never collides with this check).
         if [[ "${_ae_host}" == */* ]] || [[ "${_ae_host}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
             # IPv4 literal or CIDR -- no resolution needed.
-            iptables -A OUTPUT -p tcp -d "${_ae_host}" --dport "${_ae_port}" -j ACCEPT || true   # Allow --allow-egress IP/CIDR entry
+            iptables -A "${STAGE_OUTPUT}" -p tcp -d "${_ae_host}" --dport "${_ae_port}" -j ACCEPT || true   # Allow --allow-egress IP/CIDR entry
         else
             # Hostname -- resolve via getent ahostsv4 (see rationale above).
             # ahostsv4 repeats each IP once per socket type (STREAM/DGRAM/
@@ -537,32 +760,33 @@ if [ -n "${AI_SANDBOX_ALLOW_EGRESS:-}" ]; then
                 continue
             fi
             while IFS= read -r _ae_ip; do
-                iptables -A OUTPUT -p tcp -d "${_ae_ip}" --dport "${_ae_port}" -j ACCEPT || true   # Allow --allow-egress resolved IP
+                iptables -A "${STAGE_OUTPUT}" -p tcp -d "${_ae_ip}" --dport "${_ae_port}" -j ACCEPT || true   # Allow --allow-egress resolved IP
             done <<< "${_ae_resolved}"
         fi
     done
 fi
 
 # 7. Default-deny: log then drop everything else that didn't match an ACCEPT
-# rule above. Deliberately left as explicit rules (not `iptables -P OUTPUT
-# DROP`) so that if this script is ever re-run, it stays idempotent: if the
-# chain *policy* were left DROP from a prior run, the `-F` flush above would not
-# reset it, and the DNS lookups this script's own `-d <hostname>` rules
-# perform while rebuilding the allow-list would themselves be blocked before
-# any ACCEPT rule existed to permit them. Explicit rules avoid that trap
-# because `-F` clears them along with everything else, so each run starts
-# from a clean, fully-open rule list before this final block re-establishes
-# default-deny. This also keeps the extension point above simple: later
-# phases just need their `-A OUTPUT ... -j ACCEPT` calls to run earlier in
-# this script than the two lines below, which is naturally true since they
-# are inserted at the marked extension point.
-# The --log-prefix string is asserted on by
-# test/integration/container_spec.sh's "runs init-firewall.sh during
-# container init" check (greps `iptables -S OUTPUT` for it) as proof this
-# script ran to completion with the correct rules applied, not just that it
-# started.
-iptables -A OUTPUT -j LOG --log-prefix "ai-sandbox-egress-DROP: " --log-level 4   # Log every otherwise-unmatched OUTPUT packet
-iptables -A OUTPUT -j DROP                                                       # Deny everything not explicitly allowed above
+# rule above, then promote the staged chains into the live table in one
+# atomic commit (see the header, part 3).
+#
+# The catch-all is kept as explicit LOG + DROP rules rather than an
+# `iptables -P OUTPUT DROP` policy: a policy cannot log, and the explicit
+# `ai-sandbox-egress-DROP: ` LOG rule is what init-firewall-sidecar.sh (and,
+# through its completion marker, test/integration/container_spec.sh) checks as
+# proof that the full ruleset landed. Idempotency no longer depends on that
+# choice (an earlier revision flushed OUTPUT with `-F` and relied on the
+# catch-all being ordinary rules so the flush reopened the chain for the
+# re-run's own DNS lookups): nothing in this script flushes the live OUTPUT
+# chain any more. A re-run builds under the still-live previous ruleset, and a
+# first boot builds under the baseline, and both allow DNS to the resolvers.
+#
+# These two rules must stay the LAST appends to ${STAGE_OUTPUT}: every ACCEPT
+# above has to precede them. New allow-list entries therefore go anywhere
+# above this section (see the header's "ADDING A FUTURE ALLOW-LIST ENTRY").
+iptables -A "${STAGE_OUTPUT}" -j LOG --log-prefix "${FINAL_LOG_PREFIX_V4}" --log-level 4   # Log every otherwise-unmatched OUTPUT packet
+iptables -A "${STAGE_OUTPUT}" -j DROP                                                     # Deny everything not explicitly allowed above
+_promote_staged_chains
 
 # Only OUTPUT is restricted here -- INPUT/FORWARD are left at their default
 # ACCEPT policy. Return traffic on already-established outbound connections
@@ -574,8 +798,8 @@ iptables -A OUTPUT -j DROP                                                      
 # `iptables` apt package (docker/Dockerfile.base) installs `ip6tables`
 # alongside it, left at its default ACCEPT policy with no rules of its own --
 # so any IPv6 route to the internet would bypass every rule above entirely.
-# This block mirrors the IPv4 policy's *shape* (flush, loopback, final
-# LOG+DROP catch-all) but deliberately does NOT mirror its ACCEPT rules:
+# This block mirrors the IPv4 policy's *shape* (loopback, final LOG+DROP
+# catch-all) but deliberately does NOT mirror its ACCEPT rules:
 #   - No IPv6 DNS resolver ACCEPT: docker-compose.yaml's `dns:` block
 #     configures only IPv4 resolvers (8.8.8.8/8.8.4.4), so DNS already works
 #     end-to-end over IPv4 and nothing in this container needs to resolve
@@ -600,21 +824,28 @@ iptables -A OUTPUT -j DROP                                                      
 # the whole script -- matching Task 002's fail-loud posture for the IPv4
 # path (a present-but-broken ip6tables must surface loudly, not be silently
 # swallowed).
+#
+# Like IPv4, the IPv6 table is never flushed in place: it has no allow-list to
+# build, so the whole final table is committed in one atomic
+# `ip6tables-restore` call. Before that commit the table holds the sidecar's
+# IPv6 baseline (identical in effect: loopback plus a catch-all DROP) on a
+# first boot, or the previous full ruleset on a re-run.
 if command -v ip6tables >/dev/null 2>&1; then
-    ip6tables -F                    # Flush all rules in the filter table (IPv6)
-    ip6tables -X                    # Delete all user-defined chains in filter table (IPv6)
     ip6tables -t mangle -F          # Flush all rules in the mangle table (IPv6)
     ip6tables -t mangle -X          # Delete all user-defined chains in mangle table (IPv6)
-
-    ip6tables -A OUTPUT -o lo -j ACCEPT   # Allow all outbound loopback traffic (IPv6)
 
     # The --log-prefix string is asserted on by the firewall-init sidecar
     # (docker/init-firewall-sidecar.sh) before it will signal completion, and
     # transitively by test/integration/container_spec.sh's IPv6 assertion via
     # the sidecar's completion marker -- see init-firewall-sidecar.sh for why
     # the check has to live there rather than in-container.
-    ip6tables -A OUTPUT -j LOG --log-prefix "ai-sandbox-egress-ipv6-DROP: " --log-level 4   # Log every otherwise-unmatched IPv6 OUTPUT packet
-    ip6tables -A OUTPUT -j DROP                                                              # Deny everything not explicitly allowed above (IPv6)
+    {
+        printf '%s\n' '*filter' ':INPUT ACCEPT [0:0]' ':FORWARD ACCEPT [0:0]' ':OUTPUT ACCEPT [0:0]'
+        printf '%s\n' '-A OUTPUT -o lo -j ACCEPT'                                              # Allow all outbound loopback traffic (IPv6)
+        printf -- '-A OUTPUT -j LOG --log-prefix "%s" --log-level 4\n' "${FINAL_LOG_PREFIX_V6}"  # Log every otherwise-unmatched IPv6 OUTPUT packet
+        printf '%s\n' '-A OUTPUT -j DROP'                                                      # Deny everything not explicitly allowed above (IPv6)
+        printf '%s\n' 'COMMIT'
+    } | ip6tables-restore
 else
     echo "init-firewall.sh: ip6tables not found; skipping IPv6 default-deny (IPv6 egress is moot without it)"
 fi
