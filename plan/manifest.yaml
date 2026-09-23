@@ -1,4 +1,2 @@
 version: 1
-plans:
-    - slug: decided-followups
-      status: working
+plans: []
