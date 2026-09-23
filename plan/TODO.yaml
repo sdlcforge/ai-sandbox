@@ -50,3 +50,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 3
+          slug: block-start-until-cont-init-completes
+          title: Block Start Until Cont-Init Completes
+          path: phase-02-decided-followup-fixes/003-block-start-until-cont-init-completes.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
