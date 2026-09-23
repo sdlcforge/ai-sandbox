@@ -944,3 +944,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: test/integration/container_spec.sh's pre-existing SSH agent forwarding to github.com example failed (port 22 timeout) during validation, unrelated to this diff (section 2 GitHub CIDR untouched) and task 001's own run had 0 failures on this file - looks like an environmental flake (outbound TCP 22 reachability from this host), not a regression.
+    - title: Out of scope per task boundary but worth a fo
+      id: EDgU
+      date: "2026-09-23"
+      tags:
+        - type:ambiguity
+        - plan/phase:decided-followup-fixes
+        - plan/slug:decided-followups
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Out of scope per task boundary but worth a follow-up: proxy.golang.org (docker/init-firewall.sh section 2.5) shares a similar shared-front-end/anycast property per the security review''s notes - its consumer (11-flow-tools-provision) was not investigated for an equivalent gating condition.'
