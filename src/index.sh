@@ -798,6 +798,17 @@ if [ "${CMD}" == "start" ] || [ "${CMD}" == "enter" ]; then
     # so the dropped capability's sidecar is torn down along with the
     # composition change instead of leaking (followup iLwl).
     docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} up -d --remove-orphans
+    # wait_for_container_ready() (followup fFSX): block here until this
+    # boot's cont-init.d chain (firewall handshake, ~/.config overlay,
+    # credentials, plugin setup) has actually finished, before warning about
+    # a stale SSH mount or attaching a shell -- rather than returning, or
+    # entering, the instant `up -d` does. Returns almost immediately for the
+    # common idempotent case (already running, already complete); surfaces a
+    # firewall-halt or a timeout as a loud, nonzero exit instead of letting
+    # `start`/`enter` report success while the boot is still initializing or
+    # has already halted (see src/utils.sh's header comment on the
+    # function).
+    wait_for_container_ready || exit 1
     warn_if_ssh_mount_stale
 
     run_enter_shell_if_requested

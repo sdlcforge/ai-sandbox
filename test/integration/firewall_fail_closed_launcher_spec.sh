@@ -33,6 +33,15 @@
 #
 # Timing: the launcher does not pass AI_SANDBOX_FIREWALL_WAIT_TIMEOUT into the
 # container, so each failing boot waits out 03's default 60s before it halts.
+#
+# Phase 2 task 003 (followup fFSX) landed wait_for_container_ready()
+# (src/utils.sh): `start`/`fix-ssh` now block until this halt actually
+# happens and then exit nonzero, rather than returning immediately the way
+# they did when this spec was first written. stop_sabotage_start() and
+# fix_ssh_with_sabotage() below measure elapsed time around the (now
+# blocking) launcher call itself, and their Describe blocks assert the
+# nonzero exit and the firewall diagnostic alongside the existing
+# container-state assertions.
 Describe 'launcher-path fail-closed halt when the firewall-init sidecar fails (FCGy)' integration
   instance_name="$(unique_instance_name fw-failclosed-launch)"
   container_name="ai-sandbox-${instance_name}"
@@ -161,11 +170,16 @@ Describe 'launcher-path fail-closed halt when the firewall-init sidecar fails (F
     stop_sabotage_start() {
       launcher "${instance_name}" stop --quiet >/dev/null || return 1
       sabotage_sidecar || return 1
-      # start's own exit status is not under test here: today it returns
-      # before the boot finishes (Phase 2 task 003, followup fFSX, owns
-      # making it wait and report the halt). The container's state is.
-      launcher "${instance_name}" start --quiet >/dev/null || true
-      wait_until_stopped "${state_dir}/start.elapsed"
+      # start now blocks on wait_for_container_ready() (fFSX) until the
+      # container actually stops, so the elapsed time around THIS call is
+      # the real halt-bound measurement -- there is no separate race to
+      # poll for afterward the way there was before fFSX landed.
+      local start_ts end_ts rc=0
+      start_ts=$(date +%s)
+      launcher "${instance_name}" start --quiet >/dev/null || rc=$?
+      end_ts=$(date +%s)
+      printf '%s\n' "${rc}" > "${state_dir}/start.exit"
+      printf '%s\n' "$((end_ts - start_ts))" > "${state_dir}/start.elapsed"
     }
     BeforeAll 'stop_sabotage_start'
 
@@ -189,6 +203,20 @@ Describe 'launcher-path fail-closed halt when the firewall-init sidecar fails (F
       The status should be success
     End
 
+    It 'start itself exits nonzero instead of reporting success on a boot that then halts (fFSX)'
+      # Phase 1 task 002's adversarial verification (scenario L1) found that
+      # `start` used to exit 0 here. wait_for_container_ready() closes that.
+      When call cat "${state_dir}/start.exit"
+      The output should not equal '0'
+    End
+
+    It "start's own diagnostic names the firewall as the likely cause"
+      When call cat "${launcher_log}"
+      The output should include "stopped while it was still initializing"
+      The output should include 'egress firewall could not be confirmed'
+      The output should include "docker logs ${container_name}"
+    End
+
     It 'the previous boot confirmation did not open the gate: no stage after 03 ran, no service started'
       When call logs_this_boot
       The output should include 'refusing to start the sandbox without a confirmed egress firewall'
@@ -209,9 +237,16 @@ Describe 'launcher-path fail-closed halt when the firewall-init sidecar fails (F
     fix_ssh_with_sabotage() {
       no_ssh_agent && return 0
       docker inspect -f '{{.Id}}' "${container_name}" > "${state_dir}/pre-fixssh.id"
-      # As with start above, fix-ssh's exit status is not under test.
-      launcher "${instance_name}" fix-ssh --quiet >/dev/null || true
-      wait_until_stopped "${state_dir}/fixssh.elapsed"
+      # As with start above (fFSX), fix-ssh now blocks on
+      # wait_for_container_ready() until the recreated container actually
+      # stops, so the elapsed time around THIS call is the real halt-bound
+      # measurement.
+      local start_ts end_ts rc=0
+      start_ts=$(date +%s)
+      launcher "${instance_name}" fix-ssh --quiet >/dev/null || rc=$?
+      end_ts=$(date +%s)
+      printf '%s\n' "${rc}" > "${state_dir}/fixssh.exit"
+      printf '%s\n' "$((end_ts - start_ts))" > "${state_dir}/fixssh.elapsed"
     }
     BeforeAll 'fix_ssh_with_sabotage'
 
@@ -240,6 +275,14 @@ Describe 'launcher-path fail-closed halt when the firewall-init sidecar fails (F
       When call halted_within_bound "${state_dir}/fixssh.elapsed"
       The output should include 'stopped after'
       The status should be success
+    End
+
+    It 'fix-ssh itself exits nonzero instead of reporting success on a boot that then halts (fFSX)'
+      # Phase 1 task 002's adversarial verification (scenario L2) found that
+      # `fix-ssh` used to exit 0 here. wait_for_container_ready() closes that.
+      Skip if 'no reachable host SSH agent (fix-ssh refuses to run)' no_ssh_agent
+      When call cat "${state_dir}/fixssh.exit"
+      The output should not equal '0'
     End
 
     It 'no stage after 03 ran and no service started'

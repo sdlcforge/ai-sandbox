@@ -41,65 +41,6 @@ container is still running. On host-side `claude` startup:
 This makes exclusion symmetric without requiring port coordination or IPC.
 Defer until the documented invariant proves insufficient in practice.
 
-## Boot-window race between `enter` and the firewall handshake
-
-### Problem
-
-`03-init-firewall` (a `cont-init.d` stage) blocks the rest of the
-[cont-init.d sequence](architecture.md#egress-firewall-default-deny-enforced-by-a-privilege-isolated-sidecar)
-on the `firewall-init` sidecar's completion marker, but s6-svscan makes the
-container `docker exec`-able the moment PID 1 starts — before and during
-that wait. `start_shell()` in `src/utils.sh` (used by both `ai-sandbox
-enter` and `create --enter`) execs into the container immediately after `up
--d`, with no wait on the firewall marker or on the rest of the cont-init.d
-chain. A launcher-attached session can therefore land in a container whose
-firewall is not yet confirmed applied and whose later init stages
-(credentials, plugin setup) have not run yet — or, if the firewall fails,
-in a container that is about to halt.
-
-What such a session can *reach* is no longer the problem **once the
-sidecar reaches its baseline commit**: from that point on, egress is
-default-deny (loopback and DNS only until the full allow-list lands, with
-no open state in between — see the "Rule shape" paragraph in
-[architecture.md](architecture.md#egress-firewall-default-deny-enforced-by-a-privilege-isolated-sidecar)).
-That also closed the raw-`docker exec` sub-case this entry used to cover,
-for a boot where the sidecar reaches that commit. If the sidecar never
-starts, or dies before its baseline commit, the namespace has no filter
-rules at all — full, unrestricted egress — for the whole of
-`03-init-firewall`'s wait (see Current mitigation below); this is a known,
-measured gap, not a hypothetical (Phase 1 task 002's adversarial
-verification reproduced it as scenario B2). The one remaining bounded-size
-open-egress interval, between the container's start and a *successful*
-sidecar's start, is recorded separately below as the [pre-sidecar egress
-window](#pre-sidecar-egress-window-w1).
-
-### Current mitigation
-
-No launcher-side gate. On a normal boot the window is small: a sidecar that
-reaches its baseline commit closes the namespace in a median of 296 ms and
-a maximum of 394 ms from container start (measured 2026-09-23, superseding
-the earlier ~1-2 s estimate). If the sidecar instead never starts, or dies
-before that commit, the window is **not** bounded by that figure — it is
-bounded by `AI_SANDBOX_FIREWALL_WAIT_TIMEOUT` (default 60s) plus the
-container's kill-grace period (~3s), during which the namespace is fully
-open to both a raw `docker exec` and a racing `enter`. `03-init-firewall`
-halts the container before any later `cont-init.d` stage does any work
-once the wait itself times out; see "Halting on firewall failure" in
-[the egress firewall section](architecture.md#egress-firewall-default-deny-enforced-by-a-privilege-isolated-sidecar).
-Neither case is currently closed for a launcher-attached or raw-exec'd
-session during the wait itself. First flagged as a residual finding in
-`plan/phase-02-network-capabilities/008-set-s6-stage2-fail-behavior.md`'s
-Status section, out of scope for that task; the sidecar-failure sub-case
-was further characterized by Phase 1 task 002's adversarial verification.
-
-### Proposed solution
-
-Gate `start_shell`/`enter`'s `docker exec` on cont-init completion (poll
-a per-boot completion signal on the same `firewall-handshake` volume
-`03-init-firewall` uses, or tie a container healthcheck to the end of the
-cont-init.d chain and have the launcher wait on that) before attaching,
-mirroring the wait the cont-init.d chain already performs.
-
 ## Pre-sidecar egress window (W1)
 
 ### Problem
@@ -118,20 +59,29 @@ wait, the allow-list build, and the sidecar re-run on every idempotent
 `start`/`enter` — is closed **once the sidecar's baseline commit
 succeeds**. If the sidecar never starts, or dies before that commit, the
 namespace has no filter rules at all for the entire wait; that failure
-case is not this W1 window and is not bounded by these measurements — see
-the "Boot-window race" entry above, Current mitigation, for its actual
-bound (`AI_SANDBOX_FIREWALL_WAIT_TIMEOUT` plus kill grace).
+case is not this W1 window and is not bounded by these measurements. It is
+bounded instead by `AI_SANDBOX_FIREWALL_WAIT_TIMEOUT` (default 60s) plus
+the container's kill-grace period (~3s) — see "Halting on firewall
+failure" in
+[the egress firewall section](architecture.md#egress-firewall-default-deny-enforced-by-a-privilege-isolated-sidecar)
+for the halt timing.
 
 ### Current mitigation
 
 None beyond the interval's size, **for the successful-sidecar case**: it
 is a fraction of a second, only at container start, and only reachable by
-a raw `docker exec` issued in that fraction of a second (the launcher's
-own `enter` path is covered by the entry above). This does not cover a
-sidecar that never starts or dies before its baseline commit — that case
-is the "Boot-window race" entry's sidecar-failure sub-case, not this
-window. Recorded as a residual rather than fixed by a decision made on
-2026-09-23 while planning
+a raw `docker exec` issued in that fraction of a second — the launcher
+itself no longer attaches or reports success this early: `start`/`enter`/
+`instances create`/`fix-ssh` block on `wait_for_container_ready()`
+(`src/utils.sh`) until this boot's whole `cont-init.d` chain has finished,
+the container stops, or the wait times out (followup fFSX, closed
+2026-09-23). This does not cover a sidecar that never starts or dies
+before its baseline commit: that case is unbounded by this ~0.2 s
+measurement (see the Problem section above for its actual bound), and —
+like the successful-sidecar case — is now reachable only via a raw `docker
+exec` issued outside the launcher, never through `ai-sandbox` itself.
+Recorded as a residual rather than fixed by a decision made on 2026-09-23
+while planning
 `plan/phase-01-fail-closed-boot-ordering/003-close-raw-exec-boot-window.md`.
 
 ### Proposed solution

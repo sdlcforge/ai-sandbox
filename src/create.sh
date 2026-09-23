@@ -75,6 +75,17 @@ function do_create() {
         return "${rc}"
     }
 
+    # --- 4b. Wait for this boot's cont-init.d chain to finish ---
+    # wait_for_container_ready() (followup fFSX, src/utils.sh): a fresh
+    # `create` always starts a brand-new container, so this never returns
+    # "almost immediately" the way an idempotent start/enter can -- it
+    # blocks for the real firewall handshake plus init chain. Must run
+    # before both start_shell() (step 6) and the "created and started"
+    # success message (step 7), so neither happens while the container is
+    # still initializing or after it has already halted on a firewall
+    # failure.
+    wait_for_container_ready || return 1
+
     # --- 5. Warn if SSH mount is stale ---
     warn_if_ssh_mount_stale
 
