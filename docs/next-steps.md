@@ -57,27 +57,40 @@ firewall is not yet confirmed applied and whose later init stages
 (credentials, plugin setup) have not run yet — or, if the firewall fails,
 in a container that is about to halt.
 
-What such a session can *reach* is no longer the problem: egress is
-default-deny from the moment the sidecar starts (loopback and DNS only
-until the full allow-list lands, with no open state in between — see the
-"Rule shape" paragraph in
+What such a session can *reach* is no longer the problem **once the
+sidecar reaches its baseline commit**: from that point on, egress is
+default-deny (loopback and DNS only until the full allow-list lands, with
+no open state in between — see the "Rule shape" paragraph in
 [architecture.md](architecture.md#egress-firewall-default-deny-enforced-by-a-privilege-isolated-sidecar)).
-That also closed the raw-`docker exec` sub-case this entry used to cover.
-The one remaining open-egress interval, between the container's start and
-the sidecar's start, is recorded separately below as the [pre-sidecar
-egress window](#pre-sidecar-egress-window-w1).
+That also closed the raw-`docker exec` sub-case this entry used to cover,
+for a boot where the sidecar reaches that commit. If the sidecar never
+starts, or dies before its baseline commit, the namespace has no filter
+rules at all — full, unrestricted egress — for the whole of
+`03-init-firewall`'s wait (see Current mitigation below); this is a known,
+measured gap, not a hypothetical (Phase 1 task 002's adversarial
+verification reproduced it as scenario B2). The one remaining bounded-size
+open-egress interval, between the container's start and a *successful*
+sidecar's start, is recorded separately below as the [pre-sidecar egress
+window](#pre-sidecar-egress-window-w1).
 
 ### Current mitigation
 
-No launcher-side gate. The window is bounded (a normal start applies the firewall in ~1-2s;
-a failing start is bounded by `AI_SANDBOX_FIREWALL_WAIT_TIMEOUT`, default
-60s, after which `03-init-firewall` halts the container before any later
-`cont-init.d` stage does any work, and the container exits within a few
-seconds; see "Halting on firewall failure" in
-[the egress firewall section](architecture.md#egress-firewall-default-deny-enforced-by-a-privilege-isolated-sidecar))
-but it is not currently closed. First flagged as a residual finding in
+No launcher-side gate. On a normal boot the window is small: a sidecar that
+reaches its baseline commit closes the namespace in a median of 296 ms and
+a maximum of 394 ms from container start (measured 2026-09-23, superseding
+the earlier ~1-2 s estimate). If the sidecar instead never starts, or dies
+before that commit, the window is **not** bounded by that figure — it is
+bounded by `AI_SANDBOX_FIREWALL_WAIT_TIMEOUT` (default 60s) plus the
+container's kill-grace period (~3s), during which the namespace is fully
+open to both a raw `docker exec` and a racing `enter`. `03-init-firewall`
+halts the container before any later `cont-init.d` stage does any work
+once the wait itself times out; see "Halting on firewall failure" in
+[the egress firewall section](architecture.md#egress-firewall-default-deny-enforced-by-a-privilege-isolated-sidecar).
+Neither case is currently closed for a launcher-attached or raw-exec'd
+session during the wait itself. First flagged as a residual finding in
 `plan/phase-02-network-capabilities/008-set-s6-stage2-fail-behavior.md`'s
-Status section, out of scope for that task.
+Status section, out of scope for that task; the sidecar-failure sub-case
+was further characterized by Phase 1 task 002's adversarial verification.
 
 ### Proposed solution
 
@@ -102,15 +115,23 @@ own start. Measured on Docker Desktop 29.6.1 (2026-09-23, 12 compose
 "default-deny in place" log line, which is written just after the commit):
 median 182 ms, maximum 212 ms. Every later interval — the sidecar's token
 wait, the allow-list build, and the sidecar re-run on every idempotent
-`start`/`enter` — is closed.
+`start`/`enter` — is closed **once the sidecar's baseline commit
+succeeds**. If the sidecar never starts, or dies before that commit, the
+namespace has no filter rules at all for the entire wait; that failure
+case is not this W1 window and is not bounded by these measurements — see
+the "Boot-window race" entry above, Current mitigation, for its actual
+bound (`AI_SANDBOX_FIREWALL_WAIT_TIMEOUT` plus kill grace).
 
 ### Current mitigation
 
-None beyond the interval's size: it is a fraction of a second, only at
-container start, and only reachable by a raw `docker exec` issued in that
-fraction of a second (the launcher's own `enter` path is covered by the
-entry above). Recorded as a residual rather than fixed by a decision made
-on 2026-09-23 while planning
+None beyond the interval's size, **for the successful-sidecar case**: it
+is a fraction of a second, only at container start, and only reachable by
+a raw `docker exec` issued in that fraction of a second (the launcher's
+own `enter` path is covered by the entry above). This does not cover a
+sidecar that never starts or dies before its baseline commit — that case
+is the "Boot-window race" entry's sidecar-failure sub-case, not this
+window. Recorded as a residual rather than fixed by a decision made on
+2026-09-23 while planning
 `plan/phase-01-fail-closed-boot-ordering/003-close-raw-exec-boot-window.md`.
 
 ### Proposed solution

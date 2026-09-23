@@ -341,17 +341,26 @@ confirmed applied and before the later init stages have run — a [known
 boot-window
 race](next-steps.md#boot-window-race-between-enter-and-the-firewall-handshake)
 with a proposed fix. Egress, however, is default-deny from the moment the
-sidecar starts, not from the moment the handshake completes: the sidecar's
-first action, before it waits for the token, is to commit a minimal
-baseline (see "Rule shape" below), and from then on the namespace only ever
-moves between closed rulesets. A session that attaches early — through the
-launcher or through a raw `docker exec`, which no launcher-side gate can
-see — is therefore blocked rather than open. The one open interval left is
-the time between the `ai-sandbox` container's start and the sidecar's start
-(Compose starts the sidecar only once `ai-sandbox`'s namespace exists):
-about 0.2 s, measured at a median of 182 ms and a maximum of 212 ms over 12
-boots, and recorded as the [pre-sidecar egress
-window](next-steps.md#pre-sidecar-egress-window-w1).
+sidecar *reaches its baseline commit*, not from the moment the handshake
+completes: the sidecar's first action, before it waits for the token, is
+to commit a minimal baseline (see "Rule shape" below), and from then on
+the namespace only ever moves between closed rulesets. A session that
+attaches early — through the launcher or through a raw `docker exec`,
+which no launcher-side gate can see — is therefore blocked rather than
+open, **provided the sidecar reaches that baseline commit**. If the
+sidecar never starts, or dies before committing the baseline, the
+namespace has no filter rules at all for the whole of `03-init-firewall`'s
+wait (`AI_SANDBOX_FIREWALL_WAIT_TIMEOUT`, default 60s) plus the kill-grace
+period that follows a subsequent halt — a measured, known gap (see
+next-steps.md's "Boot-window race" entry, Current mitigation), not merely
+theoretical. Two open intervals remain, both bounded: the time between the
+`ai-sandbox` container's start and a *successful* sidecar's start (Compose
+starts the sidecar only once `ai-sandbox`'s namespace exists) — about
+0.2 s, measured at a median of 182 ms and a maximum of 212 ms over 12
+boots, recorded as the [pre-sidecar egress
+window](next-steps.md#pre-sidecar-egress-window-w1) — and the
+sidecar-failure case described above, bounded by the wait timeout plus
+kill grace rather than by this 0.2 s figure.
 
 **Halting on firewall failure.** When `03-init-firewall` cannot confirm the
 firewall (its wait times out), the boot stops right there. No later
@@ -363,9 +372,17 @@ happen:
   start the sandbox without a confirmed egress firewall`, followed by
   `halting the container boot`, writes exit code 1 to
   `/run/s6-linux-init-container-results/exitcode`, and calls
-  `/run/s6/basedir/bin/halt`. Both are documented s6-overlay v3 interfaces.
-  This halt does not depend on `S6_BEHAVIOUR_IF_STAGE2_FAILS`, so a runtime
-  override of that variable cannot reopen the boot.
+  `/run/s6/basedir/bin/halt`. This halt does not depend on
+  `S6_BEHAVIOUR_IF_STAGE2_FAILS`, so a runtime override of that variable
+  cannot reopen the boot. The exitcode file and `halt` binary are
+  documented s6-overlay v3 interfaces, but calling `halt` and then exiting
+  from *within a `cont-init.d` script* — rather than from a service finish
+  script, the case the s6-overlay README documents — is verified
+  empirically against s6-overlay v3.2.3.2 rather than guaranteed by that
+  documented interface (blocking instead of exiting was tried and
+  deadlocks: stage-3's `rc.shutdown` waits on the s6-rc lock the blocked
+  runner itself holds). Re-verify this sequencing against any future
+  s6-overlay base-image bump.
 - s6-overlay cannot act on the halt until its `cont-init.d` runner finishes,
   and the runner still steps through every later script first. So every
   stage ordered after `03-init-firewall` starts by calling
