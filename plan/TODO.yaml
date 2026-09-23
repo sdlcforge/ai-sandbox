@@ -96,6 +96,16 @@ phases:
             commit:
                 - 0ea73f0
             merge: f3e2770714b9148e51dbc9a777dddb490ef6519f
+        - number: 5
+          slug: bind-readiness-marker-to-boot
+          title: Bind Readiness Marker To Boot Start
+          path: phase-02-decided-followup-fixes/005-bind-readiness-marker-to-boot.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 3
       slug: doc-updates
       title: Documentation Updates
