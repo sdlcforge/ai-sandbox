@@ -986,13 +986,3 @@ items:
       text: |-
         Phase-boundary link-chain check for plan `restart-firewall-handshake` (unrelated to that plan's own diff) found CLAUDE.md is not reachable from README.md's link chain. CLAUDE.md is this project's de facto agent-instructions doc (no AGENTS.md exists), so it should be treated like AGENTS.md's by-convention direct-link requirement per README Document Standards. Not a regression from this plan; pre-existing gap discovered incidentally. Two related pre-existing orphans (next-steps.md, profiles/README.md) are already tracked under followup TfdZ.
         Recommendation: add a direct link to CLAUDE.md from README.md.
-    - title: 'Process note: agent left a Status-section edi'
-      id: 6icu
-      date: "2026-09-23"
-      tags:
-        - type:ambiguity
-        - plan/phase:doc-drift-fixes
-        - plan/slug:doc-drift-fixes
-        - priority:unspecified
-        - effort:unspecified
-      text: 'Process note: agent left a Status-section edit uncommitted in the shared plan worktree rather than committing it directly, to avoid interfering with a concurrent sibling task''s in-flight edit in the same shared directory; asked manager to advise on convention for future dispatches.'
