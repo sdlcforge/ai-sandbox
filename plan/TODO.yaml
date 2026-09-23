@@ -11,59 +11,71 @@ phases:
           slug: profiles-readme-table
           title: Profiles Readme Table
           path: phase-01-doc-drift-fixes/001-profiles-readme-table.md
-          done: false
+          done: true
           tier: haiku-med
+          digest: Added three new rows to the profiles/README.md 'Available profiles' table documenting the web-search, host-access, and lan-access capability profiles. Descriptions were composed in the existing table's short, present-tense style and placed adjacent to other capability-granting profiles for consistent organization. All four validation checks passed without issues.
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/doc-drift-fixes-01-001
+            commit:
+                - "1756e73"
+            merge: e8e9634995eb8a63a8454495343d2bf8b198c0a6
         - number: 2
           slug: readme-link-chain-network
           title: Readme Link Chain Network
           path: phase-01-doc-drift-fixes/002-readme-link-chain-network.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: Removed the root-level next-steps.md (content fully subsumed by docs/next-steps.md), linked CLAUDE.md and profiles/README.md into README's link chain, and added an --add-host bullet plus example to the Network access section. Re-verified four previously-documented groups (n7tg, Inni, V8Za, nOYH) and found no gaps requiring edits.
           git:
-            branch: null
-            commit: []
+            branch: plan/doc-drift-fixes-01-002
+            commit:
+                - d4664bb
             merge: null
         - number: 3
           slug: help-text-updates
           title: Help Text Updates
           path: phase-01-doc-drift-fixes/003-help-text-updates.md
-          done: false
+          done: true
           tier: haiku-med
+          digest: 'Added two one-line documentation entries to src/help.sh''s help heredoc: the ''up'' per-instance command in the Per-instance commands section (line 55) and the AI_SANDBOX_CLAUDE_TOKEN_FILE environment variable in the Environment section (line 72). Both entries follow existing sibling documentation style and format. All validation checks pass; the help output renders correctly after make build.'
           git:
-            branch: null
-            commit: []
+            branch: plan/doc-drift-fixes-01-003
+            commit:
+                - "229e032"
             merge: null
         - number: 4
           slug: architecture-doc-updates
           title: Architecture Doc Updates
           path: phase-01-doc-drift-fixes/004-architecture-doc-updates.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: Added a short, explicit upgrade-consequence note to docs/architecture.md's Host-side exec signal forwarding section (followup 3Q5E / group 12). Also re-verified groups 5, 6, 7-architecture-side, and 11 against source; all four confirmed accurate as-is, no edits made.
           git:
-            branch: null
-            commit: []
+            branch: plan/doc-drift-fixes-01-004
+            commit:
+                - dc46fee
             merge: null
         - number: 5
           slug: docker-compose-firewall-comment
           title: Docker Compose Firewall Comment
           path: phase-01-doc-drift-fixes/005-docker-compose-firewall-comment.md
-          done: false
+          done: true
           tier: sonnet-low
+          digest: Verified all four firewall-handshake-related comment blocks in docker/docker-compose.yaml (lines ~154-158, 236-239, 251-254, 308-328) against the current docker/init-firewall-sidecar.sh (producer) and docker/rootfs/etc/cont-init.d/03-init-firewall (consumer). Confirmed directly from the scripts that the consumer writes a fresh per-lifecycle token first and only ever compares marker content (never clears), and the producer waits for that token then echoes it back as the marker's content (never clears independently of writing). All existing comments already describe this content-comparison mechanism accurately, with no remnant of the older (006) 'wait stage clears stale marker' language. This is a confirmed no-op — no functional or comment edit was made to docker-compose.yaml; the only file changed is the task document's own Status update.
           git:
-            branch: null
-            commit: []
+            branch: plan/doc-drift-fixes-01-005
+            commit:
+                - 19dcd11
             merge: null
         - number: 6
           slug: integration-spec-stale-comments
           title: Integration Spec Stale Comments
           path: phase-01-doc-drift-fixes/006-integration-spec-stale-comments.md
-          done: false
+          done: true
           tier: haiku-med
+          digest: Removed stale comments and unnecessary workaround Include directives from 11 integration spec files that falsely claimed .shellspec lacked --helperdir/--require configuration. Verified current .shellspec has both directives, auto-loading spec_helper.sh for every spec run. Secondary unrelated Include lines preserved. Addresses followups 1ej4, Tpp0, ykz5.
           git:
-            branch: null
-            commit: []
+            branch: plan/doc-drift-fixes-01-006
+            commit:
+                - 9d537ee
             merge: null
