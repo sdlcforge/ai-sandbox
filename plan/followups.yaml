@@ -932,3 +932,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: '[pre-existing, outside this plan] src/tool-versions.sh''s curl | jq pipeline never falls back (pipeline exit status is jq''s) - when GitHub API is rate-limited, versions resolve empty and make build 404s. Worked around locally (not committed); likely needs its own followup.'
+    - title: '[pre-existing, minor] firewall_fail_closed_sp'
+      id: yQdC
+      date: "2026-09-23"
+      tags:
+        - type:ambiguity
+        - plan/phase:fail-closed-boot-ordering
+        - plan/slug:decided-followups
+        - priority:unspecified
+        - effort:unspecified
+      text: '[pre-existing, minor] firewall_fail_closed_spec.sh''s resolve_ai_sandbox_image takes head -n1 of any ai-sandbox:* image - on a host with stale variants it can pick a pre-gate image, causing a false spec failure (never a false pass).'
