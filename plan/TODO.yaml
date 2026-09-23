@@ -85,7 +85,7 @@ phases:
           done: false
           tier: haiku-med
           git:
-            branch: null
+            branch: plan/decided-followups-02-004
             commit: []
             merge: null
     - number: 3
