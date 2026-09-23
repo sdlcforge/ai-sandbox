@@ -29,9 +29,11 @@ When `03-init-firewall` exits 1, s6-overlay (legacy cont-init runner, `S6_BEHAVI
 
 A `docker exec` into the container also succeeds throughout this period, because the container is exec-able as soon as s6-svscan starts.
 
-## Related pre-existing boot-window race (overlaps fFSX)
+## Related pre-existing boot-window race (overlaps fFSX; raw-exec part now owned by Phase 1 task 003)
 
-`docs/next-steps.md` ("Boot-window race between `enter`/`docker exec` and the firewall handshake") and `docs/architecture.md` both record that `start`/`enter`/`create --enter` return, or attach, right after `up -d`. That happens before `03-init-firewall` has confirmed the firewall. fFSX (make `start` block until cont-init completes) closes this race for every launcher code path. A raw `docker exec` issued outside the launcher is not affected by fFSX and stays out of scope.
+`docs/next-steps.md` ("Boot-window race between `enter`/`docker exec` and the firewall handshake") and `docs/architecture.md` both record that `start`/`enter`/`create --enter` return, or attach, right after `up -d`. That happens before `03-init-firewall` has confirmed the firewall. fFSX (make `start` block until cont-init completes) closes this race for every launcher code path.
+
+A raw `docker exec` issued outside the launcher is not affected by fFSX, but is **not** out of scope for this plan: it is owned by Phase 1 task 003 (`003-close-raw-exec-boot-window.md`, added after plan review at the user's request). That task closes the network-namespace-open window itself (from the firewall-init sidecar's start onward, and across idempotent re-runs), independent of which command attached to the container. It measures, and may not fully close, the earlier window between the ai-sandbox container's own start and the sidecar's start (its "W1") — see that task document for the current status and any recorded residual.
 
 ## s6-overlay version is not pinned
 

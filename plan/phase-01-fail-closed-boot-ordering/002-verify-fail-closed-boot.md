@@ -31,7 +31,8 @@ Out of scope: redesigning 001's mechanism. If you find a design-level gap, repor
 4. **Report.** For each scenario, give the scenario, the result, and the evidence (log excerpts and timings). Then list every residual window or gap you found. Classify each one as:
    - fixed here (trivial);
    - flagged (design-level);
-   - pre-existing and out of scope (for example, `docker exec` during a *successful* boot's firewall wait, which Phase 2 task 003 addresses for launcher paths).
+   - owned by a sibling task in this plan (for example, `docker exec` — launcher or raw — during a *successful* boot's firewall wait is not this task's to fix: the launcher-path case is Phase 2 task 003, followup fFSX; the raw-`docker exec` case, including whether the network namespace itself stays open during that wait, is Phase 1 task 003, `003-close-raw-exec-boot-window.md`, which runs independently of this task and may not have landed yet when this task runs — do not report it as merely "pre-existing and out of scope" with no owner);
+   - pre-existing and genuinely out of scope for this plan (none currently known; use this only for something no task above covers).
 
 ## Validation
 
