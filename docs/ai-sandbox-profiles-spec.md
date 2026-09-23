@@ -102,8 +102,9 @@ optional_env:
 
 network:
   # Hostnames or CIDRs to add to the iptables allow-list.
-  # Extends the default allow-list (GitHub, Anthropic, proxy.golang.org,
-  # registry.npmjs.org). V1 is additive only.
+  # Extends the default allow-list (GitHub, Anthropic, proxy.golang.org, and
+  # registry.npmjs.org when the image's pre-baked claude binary is absent).
+  # V1 is additive only.
   allow:
     - api.example.com
     - 10.0.0.0/8
@@ -290,7 +291,7 @@ Environment variable names the profile may use. Their absence is not an error. D
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `allow` | list of strings | Hostnames or CIDRs to add to the iptables allow-list. Extends the default (GitHub, Anthropic, `proxy.golang.org`, `registry.npmjs.org`). V1 is additive only — there is no mechanism to remove defaults. Every entry — hostname or CIDR — is allow-listed on **port 443 only**; there is no per-entry port override and no all-ports carve-out for CIDR entries. `docker/init-firewall.sh` applies `iptables -d <entry> --dport 443 -j ACCEPT` verbatim for each entry, which accepts both hostnames and CIDRs natively. Marketplace hosts (from `marketplaces:` / `--add-marketplace`) get the same port-443-only treatment. |
+| `allow` | list of strings | Hostnames or CIDRs to add to the iptables allow-list. Extends the default (GitHub, Anthropic, `proxy.golang.org`, and `registry.npmjs.org` when the image's pre-baked `claude` binary is absent — see [`docs/architecture.md`'s "Rule shape" paragraph](architecture.md#egress-firewall-default-deny-enforced-by-a-privilege-isolated-sidecar)). V1 is additive only — there is no mechanism to remove defaults. Every entry — hostname or CIDR — is allow-listed on **port 443 only**; there is no per-entry port override and no all-ports carve-out for CIDR entries. `docker/init-firewall.sh` applies `iptables -d <entry> --dport 443 -j ACCEPT` verbatim for each entry, which accepts both hostnames and CIDRs natively. Marketplace hosts (from `marketplaces:` / `--add-marketplace`) get the same port-443-only treatment. |
 | `preset` | string | Reserved for a future "default no network" direction (`default` or `none`). Field is parsed and stored but has no effect in V1. Do not set this field in V1 profiles. |
 
 `allow` CIDR entries have no minimum-prefix validation. A broad CIDR (up to `0.0.0.0/0`) allow-lists every matching destination on port 443. Breadth is the profile author's and operator's responsibility, which matches the [README's Network access security caveat](../README.md#security-caveat-2).
@@ -331,7 +332,7 @@ Capabilities are named features that extend the base image. They are declared in
 
 **What it enables:** Egress to any public (non-private) IPv4 destination on port 443. RFC 1918 private ranges, loopback, link-local, CGNAT, multicast, and other reserved ranges are excluded via dedicated `iptables` `RETURN` rules ahead of the `ACCEPT`, so this capability does not also grant LAN or host access.
 
-**Absence:** When `web-search` is not in `capabilities`, egress remains restricted to the default allow-list (GitHub, Anthropic, `proxy.golang.org`, `registry.npmjs.org`, plus any other active capability/`network.allow`/`--allow-egress` entries). This is also the general-purpose fallback for any Go-toolchain host the always-on `proxy.golang.org` firewall entry doesn't cover (e.g. `sum.golang.org`) or for a boot where `proxy.golang.org` itself fails to resolve — see [`docs/architecture.md`'s "Flow-tools provisioning" section](architecture.md#flow-tools-provisioning-the-11-flow-tools-provision-stage-and-its-firewall-entry).
+**Absence:** When `web-search` is not in `capabilities`, egress remains restricted to the default allow-list (GitHub, Anthropic, `proxy.golang.org`, and `registry.npmjs.org` when the image's pre-baked `claude` binary is absent, plus any other active capability/`network.allow`/`--allow-egress` entries). This is also the general-purpose fallback for any Go-toolchain host the always-on `proxy.golang.org` firewall entry doesn't cover (e.g. `sum.golang.org`) or for a boot where `proxy.golang.org` itself fails to resolve — see [`docs/architecture.md`'s "Flow-tools provisioning" section](architecture.md#flow-tools-provisioning-the-11-flow-tools-provision-stage-and-its-firewall-entry).
 
 **Dockerfile fragment:** `docker/capabilities/web-search.dockerfile` (no-op)
 
