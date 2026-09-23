@@ -75,5 +75,6 @@ phases:
           tier: haiku-med
           git:
             branch: plan/doc-drift-fixes-01-006
-            commit: []
+            commit:
+                - 9d537ee
             merge: null
