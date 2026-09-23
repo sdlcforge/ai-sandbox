@@ -5,6 +5,10 @@
 # claude at build time (layer 10), and a bootstrap step for images that don't.
 # Runs before 10-plugin-setup so the binary is available for plugin commands.
 set -u
+# Fail-closed firewall gate (FCGy): do nothing unless 03-init-firewall
+# confirmed the egress firewall for this boot. Must stay the first command;
+# test/unit/cont_init_firewall_gate_spec.sh enforces it.
+/usr/local/libexec/ai-sandbox/require-egress-firewall 05-install-claude || exit 1
 
 CLAUDE_BIN="${HOST_HOME}/.bun/bin/claude"
 BUN_BIN="${HOST_HOME}/.bun/bin/bun"

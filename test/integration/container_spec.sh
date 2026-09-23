@@ -332,6 +332,38 @@ Describe 'Container internals' integration
       The status should be success
     End
 
+    It 'blocks egress to registry.npmjs.org when the claude binary is pre-baked (security-002)'
+      # Regression test for security-002: task 001 (followup AK1Z) originally
+      # allow-listed registry.npmjs.org unconditionally, following the
+      # proxy.golang.org precedent (see the now-superseded assertion this
+      # replaced, which checked for '200'/success here). A boundary-gate
+      # security review found that precedent doesn't transfer:
+      # registry.npmjs.org resolves to shared Cloudflare anycast addresses
+      # routed by SNI/Host header, not destination IP, so an unconditional
+      # per-IP ACCEPT there is effectively an ACCEPT for any hostname an
+      # attacker can get Cloudflare to front from the same edge -- a residual
+      # only worth accepting when 05-install-claude's `bun install` fallback
+      # (the entry's only consumer) can actually run. docker/init-firewall.sh
+      # now gates the entry on the pre-baked claude binary's absence
+      # (`_claude_binary_prebaked()`, section 2.6). Every image built from
+      # the project's current docker/Dockerfile.base pre-bakes claude at
+      # build time (layer 10), so this container -- built the normal way, the
+      # same as every other example in this file -- is exactly the
+      # present-binary case: the gate should have skipped the entry, and
+      # registry.npmjs.org should be unreachable, the mirror image of task
+      # 001's own original assertion here. A non-zero curl exit (e.g. 7
+      # connection-refused, 28 timeout) both count as "unreachable" here,
+      # matching the "blocks egress to a disallowed host" example above --
+      # only "did not succeed" is asserted, not a specific failure mode.
+      # (The absent-binary/rule-present half of this gate is covered at the
+      # unit level, by test/unit/init_firewall_npm_registry_gate_spec.sh,
+      # which stubs the detection signal directly -- see this task's doc,
+      # Requirement 4, for why a second built image variant isn't used here.)
+      Skip if 'network probe opted out via AI_SANDBOX_SKIP_EGRESS_NET' [ -n "${AI_SANDBOX_SKIP_EGRESS_NET:-}" ]
+      When call user_exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://registry.npmjs.org/"
+      The status should not be success
+    End
+
     It 'applies an IPv6 default-deny policy (security-003)'
       # Regression test for security-003: the IPv4 default-deny above says
       # nothing about ip6tables, which ships alongside iptables

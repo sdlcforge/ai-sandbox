@@ -1503,9 +1503,20 @@ function do_clean_images() {
 }
 
 # Clears the previous lifecycle's handshake-protocol files
-# (expected-token/applied/applied-ipv6) from the firewall-handshake named
-# volume before either container of the ai-sandbox/firewall-init pair
-# starts. Fixes followup 2ST6 (see plan/notes/root-cause-analysis.md): the
+# (expected-token/applied/applied-ipv6) -- and, since followup fFSX, the
+# launcher's cont-init-chain completion marker (boot-complete, written by
+# docker/rootfs/etc/cont-init.d/12-mark-boot-complete) -- from the
+# firewall-handshake named volume before either container of the
+# ai-sandbox/firewall-init pair starts. Clearing boot-complete here, on the
+# same schedule and by the same mechanism as the firewall-handshake files,
+# is what keeps wait_for_container_ready() (below) from ever observing a
+# stale "complete" left over from a previous lifecycle: by the time this
+# boot's containers exist, a genuine restart/recreate has already had its
+# previous marker removed host-side, and the idempotent no-restart case
+# (should_reset_firewall_handshake() below returns false) correctly skips
+# the clear, leaving a still-valid marker in place for
+# wait_for_container_ready() to see immediately.
+# Fixes followup 2ST6 (see plan/notes/root-cause-analysis.md): the
 # volume persists across stop/start (only delete/clean remove it -- see
 # src/index.sh's delete/clean arms), so a leftover expected-token from the
 # previous lifecycle is still present the instant firewall-init's
@@ -1564,11 +1575,156 @@ function reset_firewall_handshake() {
     # throwaway container's own shell, never by this one.
     # shellcheck disable=SC2016 # $1 is expanded by the throwaway container's sh, not here
     if ! docker run --rm -u root --entrypoint sh -v "${vol}:${marker_dir}" "${AI_SANDBOX_IMAGE_TAG:-}" \
-        -c 'rm -f "$1/expected-token" "$1/applied" "$1/applied-ipv6"' sh "${marker_dir}" \
+        -c 'rm -f "$1/expected-token" "$1/applied" "$1/applied-ipv6" "$1/boot-complete"' sh "${marker_dir}" \
         >/dev/null 2>&1; then
         echo "warn: failed to clear stale firewall-handshake state on volume '${vol}'; this boot may spuriously fail the firewall handshake. Run 'ai-sandbox ${SANDBOX_NAME:-<name>} delete' and recreate the instance if it does." >&2
     fi
     return 0
+}
+
+# Default timeout (seconds) for wait_for_container_ready() below,
+# overridable via AI_SANDBOX_START_READY_TIMEOUT. Must comfortably exceed
+# AI_SANDBOX_FIREWALL_WAIT_TIMEOUT (default 60s, docker/rootfs/etc/
+# cont-init.d/03-init-firewall) plus the slower network-bound cont-init.d
+# stages that can still run after a confirmed firewall
+# (05-install-claude, 10-plugin-setup, 11-flow-tools-provision: apt/npm/
+# marketplace-registration/flow-tools-provisioning work). 300s (5 minutes)
+# budgets the 60s firewall wait plus 4 minutes of headroom for those
+# installs on a slow or congested network -- generous relative to their
+# typical sub-minute completion time, without being so large that a
+# genuinely wedged boot leaves the caller waiting indefinitely.
+AI_SANDBOX_START_READY_TIMEOUT_DEFAULT=300
+
+# Return 0 if the boot-complete marker at path $2, inside container $1, was
+# written at or after that container's own current-boot StartedAt ($3,
+# already read by the caller via `docker inspect -f '{{.State.StartedAt}}'`
+# so this function needs no docker-inspect round trip of its own), 1
+# otherwise -- including when $3 is empty or either timestamp cannot be
+# read. See wait_for_container_ready() below (security-001, followup task
+# 005) for why this check exists: a bare `test -f` success on the marker
+# only proves SOME boot-complete marker exists on the persistent
+# firewall-handshake volume, not that THIS boot wrote it --
+# should_reset_firewall_handshake()'s running_config_matches() check does
+# not see every trigger Docker Compose can use to recreate a container -- a
+# volume-maps edit, a new ~/.<plugin> dot-dir, a changed file:// marketplace
+# path, or a same-tag image rebuild can all change Compose's own
+# service-config hash without changing anything running_config_matches()
+# compares (docs/ai-sandbox-profiles-spec.md, "Why a file, not a label",
+# documents the same class of gap for a different label). On that path the
+# recreated container mounts the same volume, which can still carry the
+# PREVIOUS boot's marker.
+#
+# Both timestamps are compared entirely on the SAME Docker VM kernel clock:
+# StartedAt is parsed and the marker's own mtime is read inside container
+# $1's own userland, in one `docker exec`, via a GNU `date -d`/`stat -c %Y`
+# pair -- rather than parsing the RFC3339Nano StartedAt string on the host,
+# where a portable ISO-8601-with-fractional-seconds parse would need
+# separate BSD (macOS)/GNU (Linux) codepaths. Ubuntu's base image ships GNU
+# coreutils (date, stat) by default, so this adds no new binary to the image
+# (verified directly against a locally built ai-sandbox image: both
+# `date -d '<StartedAt>' +%s` and `stat -c %Y <file>` succeed). This keeps
+# the added round trips to exactly one: the docker inspect the caller
+# already made, plus this function's own single exec.
+#
+# started_at/marker are passed as $1/$2 to the container's own `sh -c`
+# script, not interpolated into the script string, so they are expanded by
+# the container's shell, never by this one (same pattern
+# reset_firewall_handshake() above uses for marker_dir).
+function _boot_complete_marker_is_current() {
+    local container="$1" marker="$2" started_at="$3"
+    [ -n "${started_at}" ] || return 1
+    # shellcheck disable=SC2016 # $1/$2 are expanded by the container's sh, not here
+    docker exec -u root "${container}" sh -c \
+        'started_epoch=$(date -d "$1" +%s 2>/dev/null) && marker_epoch=$(stat -c %Y "$2" 2>/dev/null) && [ "${marker_epoch}" -ge "${started_epoch}" ]' \
+        sh "${started_at}" "${marker}" >/dev/null 2>&1
+}
+
+# Block until THIS boot's cont-init.d chain has finished for the ai-sandbox
+# container, or report why it cannot. Followup fFSX: `start`/`enter`
+# previously returned, or attached, as soon as `docker compose up -d`
+# returned -- before 03-init-firewall confirmed the firewall and before the
+# later cont-init.d stages (credential write, ~/.config overlay, plugin
+# setup) had run, so a caller that execs in immediately could race that
+# chain (e.g. a probe right after `start` could get EACCES on a file the
+# same probe could read moments later). Every launcher path that runs
+# `docker compose ... up -d` against the ai-sandbox/firewall-init pair now
+# calls this helper before reporting success or attaching.
+#
+# Polls docker/rootfs/etc/cont-init.d/12-mark-boot-complete's completion
+# marker on the shared firewall-handshake volume (the same volume
+# reset_firewall_handshake() above clears before a genuine restart/
+# recreate, and deliberately leaves alone for the idempotent no-restart
+# case -- see that function's header comment), via a root `docker exec`
+# against the running container: the marker directory is chmod 700,
+# root-owned (docker/rootfs/etc/cont-init.d/03-init-firewall), and the
+# non-root exec user (${HOST_USER}) cannot traverse it.
+#
+# Returns 0 as soon as the marker is present AND bound to this container's
+# own current boot (_boot_complete_marker_is_current() above) --
+# immediately, with no added sleep, on the idempotent
+# already-running/already-complete case, since the first check runs before
+# the loop's only sleep. Returns 1 immediately (no waiting out the rest of
+# the timeout) if the ai-sandbox container stops running during the wait --
+# the most common cause is 03-init-firewall halting the boot because it
+# could not confirm the egress firewall (see docs/architecture.md "Halting
+# on firewall failure"); Phase 1 task 002's adversarial verification found
+# that `start`/`fix-ssh` used to exit 0 even on a boot that then halted,
+# which this closes. Returns 1 after AI_SANDBOX_START_READY_TIMEOUT (default
+# AI_SANDBOX_START_READY_TIMEOUT_DEFAULT above) seconds otherwise. Emits one
+# qecho progress line (silent under QUIET) once the wait has run for about a
+# second, so a slow-but-healthy boot does not look hung.
+#
+# Binding the marker to this boot (security-001, followup task 005): the
+# first `test -f` below only proves the marker's presence, not its
+# freshness -- see _boot_complete_marker_is_current()'s header comment above
+# for the full attack this closes. A marker that is present but older than
+# this boot's StartedAt is treated exactly like "not yet present" here (kept
+# polling), never as an immediate failure -- this boot's own
+# 12-mark-boot-complete may still legitimately write a fresh one before the
+# timeout.
+function wait_for_container_ready() {
+    local marker_dir="${AI_SANDBOX_FIREWALL_MARKER_DIR:-/var/lib/ai-sandbox-firewall}"
+    local marker="${marker_dir}/boot-complete"
+    local timeout="${AI_SANDBOX_START_READY_TIMEOUT:-${AI_SANDBOX_START_READY_TIMEOUT_DEFAULT}}"
+    local container
+    container="$(sandbox_container_name)"
+    local waited=0 printed_progress=0
+    # Cached once per wait rather than re-fetched on every poll: a given
+    # container's own StartedAt cannot change mid-wait, so re-inspecting it
+    # every iteration would add a docker round trip to every poll instead of
+    # only the (common) case where the marker is actually present.
+    # Re-attempted whenever still empty, so a transient docker-inspect
+    # failure on an earlier iteration does not permanently wedge the
+    # freshness check for the rest of this wait.
+    local started_at=""
+
+    while true; do
+        if docker exec -u root "${container}" test -f "${marker}" >/dev/null 2>&1; then
+            [ -n "${started_at}" ] || started_at="$(docker inspect -f '{{.State.StartedAt}}' "${container}" 2>/dev/null)"
+            if _boot_complete_marker_is_current "${container}" "${marker}" "${started_at}"; then
+                return 0
+            fi
+            # Marker exists but predates this boot (or its freshness could
+            # not be confirmed) -- fall through and keep polling exactly as
+            # if it were absent, per this function's header comment above.
+        fi
+        if ! is_container_running; then
+            echo "Error: sandbox '${SANDBOX_NAME:-<name>}' stopped while it was still initializing." >&2
+            echo "       This usually means the egress firewall could not be confirmed for this boot. Check 'docker logs ${container}' (or its last lines) for the reason." >&2
+            return 1
+        fi
+        if [ "${waited}" -ge "${timeout}" ]; then
+            echo "Error: timed out after ${timeout}s waiting for sandbox '${SANDBOX_NAME:-<name>}' to finish initializing." >&2
+            echo "       Override with AI_SANDBOX_START_READY_TIMEOUT=<seconds> if this instance legitimately needs more time (e.g. slow network installs), or check 'docker logs ${container}'." >&2
+            return 1
+        fi
+        if [ "${printed_progress}" -eq 0 ] && [ "${waited}" -ge 1 ]; then
+            qecho "Waiting for '${SANDBOX_NAME:-<name>}' to finish initializing (firewall handshake + cont-init chain)..."
+            printed_progress=1
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
 }
 
 function cleanup_stale_container() {
@@ -1672,6 +1828,24 @@ function fix_ssh() {
     # remove the window the sidecar's existence-only wait loop can observe.
     reset_firewall_handshake
     docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} up -d --force-recreate --no-deps ai-sandbox firewall-init
+    # Persist the mount state THIS `up -d` just applied (followup fism) --
+    # reached only on success (set -euo pipefail). See
+    # _vo_write_mounts_state()'s own comment (src/volume-override.sh) for why
+    # this is not folded into generate_volume_override() itself. Recorded
+    # before the readiness wait below: the mounts are already bound the
+    # moment `up -d` returns, independent of whether the container's own
+    # cont-init.d chain goes on to succeed or halt.
+    # `${MOUNTS_STATE_FILE:-}`-gated (nounset-safe): a unit test calling
+    # fix_ssh() directly, bypassing src/index.sh's own assembly of that path,
+    # leaves this as a harmless no-op rather than an unbound-variable abort.
+    [ -n "${MOUNTS_STATE_FILE:-}" ] && _vo_write_mounts_state "${MOUNTS_STATE_FILE}"
+    # wait_for_container_ready() (followup fFSX): the force-recreate above
+    # re-runs the whole cont-init.d chain (fresh network namespace, fresh
+    # firewall handshake), same as a genuine start. Block here, before
+    # reporting success, rather than declaring the fix done while the
+    # recreated container is still initializing or -- per Phase 1 task 002's
+    # adversarial verification -- about to halt on a firewall failure.
+    wait_for_container_ready || return 1
     qecho "Container recreated with SSH_AUTH_SOCK=${SSH_AUTH_SOCK}"
 }
 

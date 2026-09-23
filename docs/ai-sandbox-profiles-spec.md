@@ -102,13 +102,15 @@ optional_env:
 
 network:
   # Hostnames or CIDRs to add to the iptables allow-list.
-  # Extends the default allow-list (GitHub + Anthropic). V1 is additive only.
+  # Extends the default allow-list (GitHub, Anthropic, proxy.golang.org, and
+  # registry.npmjs.org when the image's pre-baked claude binary is absent).
+  # V1 is additive only.
   allow:
     - api.example.com
     - 10.0.0.0/8
   # preset: reserved for a future "default no network" direction.
   # Not yet implemented; document the field for forward-compatibility.
-  # preset: default   # "default" = GitHub + Anthropic (current behavior)
+  # preset: default   # "default" = the default allow-list above (current behavior)
   #                   # "none"    = outbound blocked; explicit allow only
 ```
 
@@ -289,8 +291,10 @@ Environment variable names the profile may use. Their absence is not an error. D
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `allow` | list of strings | Hostnames or CIDRs to add to the iptables allow-list. Extends the default (GitHub + Anthropic). V1 is additive only — there is no mechanism to remove defaults. Every entry — hostname or CIDR — is allow-listed on **port 443 only**; there is no per-entry port override and no all-ports carve-out for CIDR entries. `docker/init-firewall.sh` applies `iptables -d <entry> --dport 443 -j ACCEPT` verbatim for each entry, which accepts both hostnames and CIDRs natively. Marketplace hosts (from `marketplaces:` / `--add-marketplace`) get the same port-443-only treatment. |
+| `allow` | list of strings | Hostnames or CIDRs to add to the iptables allow-list. Extends the default (GitHub, Anthropic, `proxy.golang.org`, and `registry.npmjs.org` when the image's pre-baked `claude` binary is absent — see [`docs/architecture.md`'s "Rule shape" paragraph](architecture.md#egress-firewall-default-deny-enforced-by-a-privilege-isolated-sidecar)). V1 is additive only — there is no mechanism to remove defaults. Every entry — hostname or CIDR — is allow-listed on **port 443 only**; there is no per-entry port override and no all-ports carve-out for CIDR entries. `docker/init-firewall.sh` applies `iptables -d <entry> --dport 443 -j ACCEPT` verbatim for each entry, which accepts both hostnames and CIDRs natively. Marketplace hosts (from `marketplaces:` / `--add-marketplace`) get the same port-443-only treatment. |
 | `preset` | string | Reserved for a future "default no network" direction (`default` or `none`). Field is parsed and stored but has no effect in V1. Do not set this field in V1 profiles. |
+
+`allow` CIDR entries have no minimum-prefix validation. A broad CIDR (up to `0.0.0.0/0`) allow-lists every matching destination on port 443. Breadth is the profile author's and operator's responsibility, which matches the [README's Network access security caveat](../README.md#security-caveat-2).
 
 ## Capabilities reference
 
@@ -328,7 +332,7 @@ Capabilities are named features that extend the base image. They are declared in
 
 **What it enables:** Egress to any public (non-private) IPv4 destination on port 443. RFC 1918 private ranges, loopback, link-local, CGNAT, multicast, and other reserved ranges are excluded via dedicated `iptables` `RETURN` rules ahead of the `ACCEPT`, so this capability does not also grant LAN or host access.
 
-**Absence:** When `web-search` is not in `capabilities`, egress remains restricted to the default allow-list (GitHub, Anthropic, plus any other active capability/`network.allow`/`--allow-egress` entries). This is also the general-purpose fallback for any Go-toolchain host the always-on `proxy.golang.org` firewall entry doesn't cover (e.g. `sum.golang.org`) or for a boot where `proxy.golang.org` itself fails to resolve — see [`docs/architecture.md`'s "Flow-tools provisioning" section](architecture.md#flow-tools-provisioning-the-11-flow-tools-provision-stage-and-its-firewall-entry).
+**Absence:** When `web-search` is not in `capabilities`, egress remains restricted to the default allow-list (GitHub, Anthropic, `proxy.golang.org`, and `registry.npmjs.org` when the image's pre-baked `claude` binary is absent, plus any other active capability/`network.allow`/`--allow-egress` entries). This is also the general-purpose fallback for any Go-toolchain host the always-on `proxy.golang.org` firewall entry doesn't cover (e.g. `sum.golang.org`) or for a boot where `proxy.golang.org` itself fails to resolve — see [`docs/architecture.md`'s "Flow-tools provisioning" section](architecture.md#flow-tools-provisioning-the-11-flow-tools-provision-stage-and-its-firewall-entry).
 
 **Dockerfile fragment:** `docker/capabilities/web-search.dockerfile` (no-op)
 
@@ -363,7 +367,7 @@ Multiple profiles are composed when `ai-sandbox start --profile a --profile b` i
 | Category | Fields | Rule |
 |----------|--------|------|
 | Lists | `packages`, `plugins`, `marketplaces`, `capabilities`, `skills`, `hooks`, `agents`, `mounts`, `network.allow`, `required_env`, `optional_env` | Union. Items from each profile are concatenated in first-occurrence order. Simple string lists are deduplicated by exact equality. Object lists (`skills`, `hooks`, `agents`) are deduplicated on the resolved `{src, dst}` pair — an identical pair declared by two profiles is kept once. `mounts` is deduplicated on the normalized `dst` alone, per the next row. |
-| Destination-keyed list | `mounts` | Union, deduplicated on the normalized `dst`. The leftmost profile that claims a destination wins. A later entry claiming the same `dst` with an identical `src`, `read_only`, and `optional` is dropped silently; one that differs in any of them is dropped with a warning naming both profiles and which entry won. Composition happens after `src`/`dst` expansion and resolution, so `~/x` and `${HOME}/x` collapse to one entry. |
+| Destination-keyed list | `mounts` | Union, deduplicated on the normalized `dst`. The leftmost profile that claims a destination wins. A later entry claiming the same `dst` with an identical `src`, `read_only`, and `optional` is dropped silently; one that differs in any of them is dropped with a warning naming both profiles and which entry won. Composition happens after `src`/`dst` expansion and resolution, so `~/x` and `${HOME}/x` collapse to one entry. If the winning entry is later dropped because it is `optional: true` and its `src` is missing, the destination is absent from the composed output, and it is never re-opened to a lower-precedence profile's competing entry for that destination. |
 | Scalars | `mode`, `setup_script` | Error on conflict. If two composed profiles both set the same scalar to different values, `profile-installer` exits nonzero with a message naming the conflicting profiles and the field. If only one profile sets a scalar, that value is used. If no profile sets a scalar, the field is absent in the merged result and the launcher applies its built-in default. |
 | Boolean OR | `enable_all_plugins` | `true` if any composed profile sets it to `true`; `false` otherwise. |
 | `metadata` | entire block | Ignored. The merged result has no `metadata` block. |
@@ -580,6 +584,47 @@ The label name is `ai.sandbox.mounts`, matching the `ai.sandbox.<field>` shape e
 
 `mounts` is deliberately **absent** from the `ai.sandbox.config` record. That label is the canonical *CLI-input* record `restore_saved_config()` decodes to rehydrate a bare `start`/`enter`, and it stores CLI deltas only: profile-contributed values are excluded by design because re-running `profile-installer.js` against the persisted `ai.sandbox.profiles` list reproduces them for free. `mounts:` is profile-only, with no CLI equivalent to persist, so it needs no entry and gets none. `restore_saved_config()` therefore needs no change: a bare `start` restores the profile *names*, re-resolves them, and re-derives the identical mount set.
 
+This label's meaning is unchanged by the persisted mounts state below: it still carries the declared, composed set only, and `running_config_matches()` still compares only this label for the mounts dimension. `ai-sandbox detail`'s Mounts display, however, no longer reads this label as its primary source — see the next section for what it reads instead and why.
+
+### Persisted mounts state for `detail`
+
+`ai-sandbox detail`'s "Mounts:" section used to decode the `ai.sandbox.mounts` label directly, which meant it showed the *declared, composed* set — the previous section's definition — rather than what was actually bound. That let it disagree with the container's real mounts in both directions: a declared mount that lost a destination collision, or that was skipped under `${HOME}/playground`, still showed as mounted; an `optional: true` entry whose `src` went missing never appeared at all (followup fism).
+
+**What is persisted.** `generate_volume_override()` (`src/volume-override.sh`) already computes, every time it runs, both the winning entry per destination (`_VO_WIN_*`, across all four sources) and — as of this fix — every entry it drops, with a reason:
+
+| Layer | Drop | Reason |
+|---|---|---|
+| Profile (`bin/profile-installer.js` `compose()`) | a later profile's `mounts:` entry, differing from an earlier profile's entry at the same `dst` | `destination-collision` |
+| Profile (`bin/profile-installer.js` `validateMounts()`) | an `optional: true` entry whose `src` is missing | `optional-src-missing` |
+| Emission (`src/volume-override.sh` `_vo_claim_mount()`) | any of the four sources, differing from a higher-precedence source at the same `dst` | `destination-collision` |
+| Emission (`src/volume-override.sh`, profile `mounts:` source only) | a declared mount skipped because its destination is under `${HOME}/playground` | `playground-reserved` |
+
+An identical-duplicate drop (same `src` and mode as the winner) is not recorded at either layer — the mount is in effect via its winner, so there is nothing to report as dropped. A collision's record names the winner (`{source, src}`, plus `profile` for a profile-layer collision); a `playground-reserved`/`optional-src-missing` record does not.
+
+`bin/profile-installer.js` carries its own drops in the JSON blob as `dropped_mounts: [{src, dst, read_only, profile, reason, winner?}]`, alongside the unchanged `mounts` array — this is purely additive: `mounts`, `AI_SANDBOX_MOUNTS`, and the composition hash are byte-for-byte unaffected, so it cannot itself be a source of a spurious recreate.
+
+`_vo_write_mounts_state()` (`src/volume-override.sh`) merges both layers — the emission-layer winners/drops it just computed, plus the profile-layer drops read from `PROFILE_JSON.dropped_mounts` — into one JSON document:
+
+```json
+{
+  "effective": [{"src": "...", "dst": "...", "read_only": false, "source": "volume-maps"}],
+  "dropped": [
+    {"src": "...", "dst": "...", "read_only": true, "source": "marketplace", "profile": null,
+     "reason": "destination-collision", "winner": {"source": "volume-maps", "src": "...", "profile": null}}
+  ]
+}
+```
+
+`source` is one of `volume-maps`, `profile-mounts`, `dot-dir`, or `marketplace` (the same four sources [Declared mounts and mount-source precedence](#declared-mounts-and-mount-source-precedence) lists, above). `profile` is non-null only for a profile-layer drop, whose declaring profile is known; an emission-layer drop's origin has already lost that attribution by the time it reaches bash (see [Transport from the installer to bash](#transport-from-the-installer-to-bash)).
+
+**Where it is written.** `${XDG_CACHE_HOME:-$HOME/.cache}/ai-sandbox/${SANDBOX_NAME}/mounts-state.json` — the same per-instance cache directory as `${GENERATED_COMPOSE}`. `src/index.sh`'s `create`/`start`/`enter` arms, `src/utils.sh`'s `fix_ssh()`, and the generic-forwarding `up` arm each call `_vo_write_mounts_state()` immediately after their own `docker compose ... up -d` call **succeeds** — never before, and never from `generate_volume_override()` itself, which runs on every invocation including `detail`, `stop`, and `delete`.
+
+**Why a file, not a label.** Requirement 1 fixes `ai.sandbox.mounts`'s meaning in place; a *new* label carrying effective/dropped detail would need to never change value except when the emitted `volumes:` list or an existing identity label also changes — otherwise Compose's own config-hash comparison could recreate a container `running_config_matches()` says still matches. Proving that independence for every source of drift (host-side `volume-maps` edits, a `~/.<plugin>` dot-dir appearing, a `file://` marketplace path changing) is exactly the class of bug this task exists to fix, not reproduce under a new name. A plain host-side JSON file sidesteps the question entirely: it participates in no `docker compose config` comparison, so nothing it contains can trigger a recreate no matter when it changes.
+
+**Why write-after-success, not write-unconditionally.** `generate_volume_override()`'s own computation reflects *this invocation's* host state, which can differ from what the running container actually has bound (`volume-maps` and the other host-derived sources are deliberately outside container identity, so they can drift without recreating — see the previous section). Writing on every invocation, including `detail` itself, would silently overwrite an accurate creation-time record with a fresh, potentially-stale recomputation presented as if it were authoritative. Writing only immediately after a *successful* `up -d` ties the record to a real container mutation, and skipping the write on failure means a failed `create`/`start` never leaves a state file describing binds that were never actually applied.
+
+**Compatibility.** A container created before this fix has no `mounts-state.json`. `detail` falls back to decoding `ai.sandbox.mounts` as before (declared set only, no drop/source information), with a one-line note that the effective/dropped breakdown is unavailable for that container — it never errors, and it never fabricates a source or a drop reason it cannot know.
+
 ### Decision index
 
 Every design decision the `mounts` field required, and where it is stated:
@@ -601,6 +646,7 @@ Every design decision the `mounts` field required, and where it is stated:
 | `${HOME}/playground` handling | skip, with a warning for the declared source | [Reserved and skipped destinations](#reserved-and-skipped-destinations) |
 | Container-identity label | `ai.sandbox.mounts`, carrying the declared composed set | [Container identity: the `ai.sandbox.mounts` label](#container-identity-the-aisandboxmounts-label) |
 | `ai.sandbox.config` participation | none | [Container identity: the `ai.sandbox.mounts` label](#container-identity-the-aisandboxmounts-label) |
+| `detail`'s effective/dropped mount reporting | per-instance `mounts-state.json` file, written after a successful `up -d`, not a label | [Persisted mounts state for `detail`](#persisted-mounts-state-for-detail) |
 
 ## The `profile-installer.js` Node script
 

@@ -124,7 +124,12 @@ a clearly commented block in `src/index.sh` and only runs when it applies:
     word list (`PER_INSTANCE_COMMANDS` in `src/options.sh`):
     `start`/`enter`/`attach`/`fix-ssh`/`build`/`user-exec`/`root-exec`/
     `detail`/`stop`/`delete`/`clean`/`up`; any other word is forwarded to
-    `docker compose <word>`.
+    `docker compose <word>`. `start`/`enter`, `instances create`, and
+    `fix-ssh` each call `docker compose ... up -d` and then block in
+    `wait_for_container_ready()` (`src/utils.sh`) before attaching or
+    reporting success — see the egress-firewall section's "gates the
+    `cont-init.d` chain, not attachment" paragraph below for what that wait
+    covers.
 
 Keeping each concern in its own phase is what makes the otherwise large script
 tractable: you can reason about each phase without tracing control flow across
@@ -333,28 +338,141 @@ one-shot `firewall-init` service on every invocation regardless of whether
 `ai-sandbox` itself changes) with no token to find, turning a routine
 `enter` into a spurious `firewall-init` failure.
 
-This handshake gates the `cont-init.d` chain, not attachment: the container
-is `docker exec`-able the moment s6-svscan starts, and `ai-sandbox enter`
-attaches immediately after `up -d` without waiting on the firewall marker,
-so a racing `enter` can briefly land in the container before the firewall
-is confirmed applied — a [known boot-window
-race](next-steps.md#boot-window-race-between-enterdocker-exec-and-the-firewall-handshake)
-with a proposed fix.
+This handshake gates the `cont-init.d` chain, not attachment by itself: the
+container is `docker exec`-able the moment s6-svscan starts. `ai-sandbox
+start`/`enter`/`instances create`/`fix-ssh` no longer attach, or report
+success, right after `up -d` the way they once did: `wait_for_container_ready()`
+(`src/utils.sh`) polls a per-boot completion marker — written by a final,
+gated `cont-init.d` stage, `12-mark-boot-complete`, once every earlier stage
+has run — after every `up -d` that (re)starts the `ai-sandbox`/`firewall-init`
+pair, and blocks until this boot's whole chain has finished, the container
+stops (the firewall-failure halt then surfaces as a clear error instead of a
+silent early attach), or the wait times out (`AI_SANDBOX_START_READY_TIMEOUT`,
+default 300s; see "Command flow" above and the launcher code paths listed
+there). This closes the race a racing `enter` used to be exposed to
+(followup fFSX). A *raw* `docker exec`, issued outside the launcher, is
+unaffected — no launcher-side gate can see it, and it can still land before
+the firewall is confirmed. Egress, however, is default-deny from the moment
+the sidecar *reaches its baseline commit*, not from the moment the handshake
+completes: the sidecar's first action, before it waits for the token, is
+to commit a minimal baseline (see "Rule shape" below), and from then on
+the namespace only ever moves between closed rulesets. A raw `docker exec`
+session that attaches early is therefore blocked rather than open,
+**provided the sidecar reaches that baseline commit**. If the
+sidecar never starts, or dies before committing the baseline, the
+namespace has no filter rules at all for the whole of `03-init-firewall`'s
+wait (`AI_SANDBOX_FIREWALL_WAIT_TIMEOUT`, default 60s) plus the kill-grace
+period that follows a subsequent halt — a measured, known gap for a raw
+`docker exec` during that window (see "Halting on firewall failure" below
+for the halt timing), not merely theoretical; the launcher itself no longer
+attaches during this window either, since it waits on the same completion
+signal. Two open intervals remain for a raw `docker exec` specifically,
+both bounded: the time between the
+`ai-sandbox` container's start and a *successful* sidecar's start (Compose
+starts the sidecar only once `ai-sandbox`'s namespace exists) — about
+0.2 s, measured at a median of 182 ms and a maximum of 212 ms over 12
+boots, recorded as the [pre-sidecar egress
+window](next-steps.md#pre-sidecar-egress-window-w1) — and the
+sidecar-failure case described above, bounded by the wait timeout plus
+kill grace rather than by this 0.2 s figure.
 
-**Halting on firewall failure.** A `03-init-firewall` timeout or failure
-exits nonzero, but s6-overlay's default (unset) behavior for a failed
-`cont-init.d` script is to run every remaining stage anyway and still report
-the container as started — it does *not* halt boot. `docker/Dockerfile.base`
-sets `ENV S6_BEHAVIOUR_IF_STAGE2_FAILS=2`, the minimum value that actually
-makes a `cont-init.d` failure halt the container, so a firewall-init failure
-now stops the container from starting unprotected instead of silently
-booting with no egress restriction. The setting is baked into the image
-layer (not the Compose `environment:` block) so it can't be silently dropped
-by a compose-file edit, and it's inert on the `firewall-init` sidecar itself,
-which sets `entrypoint: []` and never runs `/init`.
+**Binding the marker to this boot (security-001, followup task 005).** A
+bare marker-existence check is not, by itself, proof that *this* boot wrote
+it: `should_reset_firewall_handshake()`'s `running_config_matches()` check
+does not see every trigger Docker Compose can use to recreate the
+`ai-sandbox` container — a `volume-maps` edit, a new `~/.<plugin>` dot-dir,
+a changed `file://` marketplace path, or a same-tag image rebuild can all
+change Compose's own service-config hash without changing anything
+`running_config_matches()` compares (see "Why a file, not a label" in
+[`docs/ai-sandbox-profiles-spec.md`](ai-sandbox-profiles-spec.md), which
+documents the same class of gap for a different label). On that path the
+recreated container mounts the same, persistent `firewall-handshake`
+volume, which can still carry the *previous* boot's `boot-complete` marker.
+`wait_for_container_ready()` closes this by also comparing the marker's own
+mtime against the container's current `.State.StartedAt` — both read from
+the same Docker VM kernel clock, so no clock-skew handling is needed — and
+treating a marker older than the current boot exactly like "not yet
+present" (kept polling) rather than as an immediate success. The guarantee
+above is therefore "never stale across a boot this code path observes",
+not an unconditional "never stale": see `src/utils.sh`'s
+`_boot_complete_marker_is_current()` for the mechanism. The comparison is
+by mtime, which a session with root inside the container — `${HOST_USER}`
+has passwordless sudo there — can forge without needing this boot's own
+firewall confirmation: a future-dated `touch`, or a symlink to a path
+whose mtime always reads as current (e.g. a procfs entry), both pass the
+freshness check on every later boot, since `12-mark-boot-complete`'s
+plain `: >` write follows a planted symlink rather than replacing it, and
+`reset_firewall_handshake()` only clears the marker on the restarts
+`should_reset_firewall_handshake()` itself detects — not on the
+undetected-recreate cases this mechanism exists to cover. A single
+in-container-root forgery can therefore persist across multiple later
+lifecycles, not just the one that planted it, until a detected restart
+clears it. This is unchanged from the pre-signal state for anyone who
+already has root in the container (no new capability is granted, and
+egress is still default-deny once the sidecar's baseline commits — see
+above), and the signal was never meant to defend against a hostile
+in-container root, only benign boot-timing races; out of scope for this
+task, recorded here rather than left undocumented. Also cached, once per
+`wait_for_container_ready()` call: `started_at` is read at the top of the
+wait and reused for every poll, so a second silent recreate racing a
+single in-flight wait is compared against the first recreate's boot, not
+the newest one — a narrower, lower-likelihood variant of the same
+once-per-call caching pattern `sandbox_container_name()` already uses
+elsewhere in this codebase.
 
-**Rule shape.** `docker/init-firewall.sh` flushes existing rules, adds
-explicit `ACCEPT` entries — loopback, the configured DNS resolvers, GitHub
+**Halting on firewall failure.** When `03-init-firewall` cannot confirm the
+firewall (its wait times out), the boot stops right there. No later
+`cont-init.d` stage does any work, no s6 service starts, and the container
+exits nonzero within a few seconds of the failure. Three pieces make that
+happen:
+
+- `03-init-firewall` halts the container itself. It prints `refusing to
+  start the sandbox without a confirmed egress firewall`, followed by
+  `halting the container boot`, writes exit code 1 to
+  `/run/s6-linux-init-container-results/exitcode`, and calls
+  `/run/s6/basedir/bin/halt`. This halt does not depend on
+  `S6_BEHAVIOUR_IF_STAGE2_FAILS`, so a runtime override of that variable
+  cannot reopen the boot. The exitcode file and `halt` binary are
+  documented s6-overlay v3 interfaces, but calling `halt` and then exiting
+  from *within a `cont-init.d` script* — rather than from a service finish
+  script, the case the s6-overlay README documents — is verified
+  empirically against s6-overlay v3.2.3.2 rather than guaranteed by that
+  documented interface (blocking instead of exiting was tried and
+  deadlocks: stage-3's `rc.shutdown` waits on the s6-rc lock the blocked
+  runner itself holds). Re-verify this sequencing against any future
+  s6-overlay base-image bump.
+- s6-overlay cannot act on the halt until its `cont-init.d` runner finishes,
+  and the runner still steps through every later script first. So every
+  stage ordered after `03-init-firewall` starts by calling
+  `/usr/local/libexec/ai-sandbox/require-egress-firewall`. That gate exits
+  nonzero, and logs `[<stage>] not running: …`, unless `03-init-firewall`
+  wrote this boot's confirmation file (`/run/ai-sandbox/egress-firewall-confirmed`).
+  `03-init-firewall` deletes that file before it starts waiting and recreates
+  it only after the handshake succeeds. `test/unit/cont_init_firewall_gate_spec.sh`
+  fails if a new stage omits the gate, so new stages are covered too.
+- `docker/Dockerfile.base` sets `ENV S6_BEHAVIOUR_IF_STAGE2_FAILS=2`.
+  s6-overlay's default (unset) behavior for a failed `cont-init.d` script is
+  to run every remaining stage and still report the container as started. At
+  `=2` the failed stages fail the `legacy-cont-init` oneshot, so s6 starts no
+  services and halts the container. This is the backstop if
+  `03-init-firewall` dies before it can request the halt, and it is what
+  makes a failure in any other stage fatal. The setting is baked into the
+  image layer (not the Compose `environment:` block) so a compose-file edit
+  can't silently drop it. It's inert on the `firewall-init` sidecar itself,
+  which sets `entrypoint: []` and never runs `/init`.
+
+Before this change (FCGy), `=2` was the only mechanism. The halt came only
+after every later stage had run with an unrestricted default-ACCEPT `OUTPUT`
+policy: `04-write-credentials`, `05-install-claude`, `06-overlay-playground`,
+`10-plugin-setup`, and `11-flow-tools-provision`.
+`test/integration/firewall_fail_closed_spec.sh` guards the current behavior.
+If `S6_BEHAVIOUR_IF_STAGE2_FAILS` is overridden to `0` at run time, the
+gated stages still do nothing and the container still halts, but s6-overlay
+then counts `legacy-cont-init` as successful and may start s6 services for a
+moment before the pending halt stops them. The image defines none today.
+
+**Rule shape.** The final ruleset is a list of explicit `ACCEPT` entries —
+loopback, the configured DNS resolvers, GitHub
 (matched by its stable, long-published CIDR rather than a single resolved IP,
 since GitHub sits behind heavily weighted DNS round-robin and a one-shot
 hostname resolution would allow-list only whichever backend happened to
@@ -370,9 +488,23 @@ scoped to one specific optional consumer rather than the tool's own baseline
 operation — a deliberately distinct third posture, see [Flow-tools
 provisioning: the `11-flow-tools-provision` stage and its firewall
 entry](#flow-tools-provisioning-the-11-flow-tools-provision-stage-and-its-firewall-entry)
-below), the `docker`
+below), a per-boot `getent`-resolved `registry.npmjs.org` entry serving
+`05-install-claude`'s runtime `bun install` fallback for images where the
+`claude` binary is missing (followup AK1Z) — unlike the entries above, this
+one is added only when that pre-baked binary is actually absent
+(security-002), because every address `registry.npmjs.org` resolves to sits
+behind Cloudflare's shared anycast edge, routed by SNI/Host header rather
+than destination IP: an unconditional per-IP `ACCEPT` there would function as
+an `ACCEPT` for any hostname an attacker can get Cloudflare to front from
+that same edge, not only `registry.npmjs.org`, for the whole container
+lifetime, so the rule is added only when `05-install-claude`'s fallback can
+actually run — which, on every image built from the project's current
+`docker/Dockerfile.base`, is never, since that image always pre-bakes
+`claude` at build time (resolved per-boot rather than pinned to a CIDR for
+the same reason as `proxy.golang.org` above: Cloudflare gives this host no
+narrow, dedicated range of its own), the `docker`
 capability's socket-proxy sidecar when active, and `network.allow`/marketplace
-hosts — then ends with a logged catch-all `DROP` on `OUTPUT`. A mirrored `ip6tables` policy (loopback plus a
+hosts — ending with a logged catch-all `DROP` on `OUTPUT`. A mirrored `ip6tables` policy (loopback plus a
 logged catch-all `DROP`, deliberately with no other `ACCEPT` entries — no
 currently allow-listed host is confirmed IPv6-reachable, and this project is
 Docker-Desktop/macOS-focused where IPv6 egress isn't part of the supported
@@ -381,6 +513,44 @@ surface) closes the equivalent IPv6 gap, guarded so a host without
 restricted; `INPUT`/`FORWARD` keep their default `ACCEPT` policy, since
 return traffic on already-established outbound connections isn't gated by
 the `OUTPUT` restriction either way.
+
+*When* that ruleset takes effect matters as much as what it contains,
+because a raw `docker exec` into `ai-sandbox` never passes through the
+launcher. `docker/init-firewall.sh` never flushes the live `OUTPUT` chain
+and rebuilds it in place (which used to leave it open for the length of the
+rebuild, on every boot and on every sidecar re-run). Instead:
+
+- **Baseline first.** The sidecar's first action, before its token wait, is
+  `init-firewall.sh --baseline`: one atomic `iptables-restore` commit of
+  loopback, UDP/TCP 53 to the configured resolvers, and a catch-all `DROP`
+  logged with its own `ai-sandbox-baseline-DROP: ` prefix (IPv6: loopback
+  plus a catch-all). It needs no DNS lookup, and it is skipped when the full
+  ruleset is already live. Docker's embedded resolver forwards upstream
+  queries from inside this namespace, so the DNS rules are what keep the
+  script's own hostname lookups working under the baseline.
+- **Build in staging chains.** Every allow-list rule is appended with an
+  ordinary `iptables -A` — so hostname resolution and the per-rule
+  best-effort `|| true` behave exactly as before — but to unreferenced
+  staging chains (`AIS_STAGE_OUTPUT`, `AIS_STAGE_WEB_SEARCH`, …), while the
+  baseline (first boot) or the previous full ruleset (re-run) keeps
+  governing traffic.
+- **Promote atomically.** The staged chains are read back, renamed to
+  `OUTPUT` / `AI_SANDBOX_*`, and committed as the whole filter table in one
+  `iptables-restore` call. The image's iptables uses the `nf_tables`
+  backend, where that commit is a single transaction; a failed commit, or
+  an abort anywhere earlier, leaves the previous closed ruleset in place.
+  The IPv6 table, which has no allow-list to build, is committed the same
+  way.
+
+This matters beyond boot: `docker compose up -d` restarts the one-shot
+sidecar on every idempotent `start`/`enter` (see "Closing the restart gap"
+above), so the sidecar re-runs against a live session routinely. Because
+the baseline is skipped when the full ruleset is live and the swap is
+atomic, such a re-run neither opens the namespace nor interrupts the live
+session's allow-listed traffic. The baseline's distinct LOG prefix keeps the
+sidecar's verification meaningful: it signals completion only when
+`ai-sandbox-egress-DROP: ` (and, for IPv6, `ai-sandbox-egress-ipv6-DROP: `)
+is present, which the baseline alone never satisfies.
 
 ### Capability-driven dynamic firewall rules
 
@@ -518,8 +688,8 @@ stage resolves `<marketplace>`'s `installLocation` — preferring
 provisioning script needs).
 
 **Non-fatal by hard constraint, not convention.** `docker/Dockerfile.base`
-bakes in `ENV S6_BEHAVIOUR_IF_STAGE2_FAILS=2` — the same setting that makes
-the egress-firewall handshake fail closed (see [Egress
+bakes in `ENV S6_BEHAVIOUR_IF_STAGE2_FAILS=2` — the same setting that backs
+the egress-firewall handshake's fail-closed halt (see [Egress
 firewall](#egress-firewall-default-deny-enforced-by-a-privilege-isolated-sidecar)
 above) — which also means *any* `cont-init.d` script exiting non-zero halts
 the entire container boot, for every user, not just one hitting a flow-tools
@@ -1595,6 +1765,30 @@ Python `yq` wrapper, falling back to `jq .` when `yq` is unavailable or the
 wrong variant) and a `config` JSON key in `--json` output. See
 [Config persistence and restore](#config-persistence-and-restore) above for
 what that label contains and how it is produced.
+
+**Effective and dropped mounts (followup fism).** Both modes also surface the
+*effective* (post-precedence, post-skip) mount set actually bound into the
+container, and every mount that was *dropped* along the way, with a reason
+and — for a destination collision — the winner. `--json` carries these as two
+top-level keys, always present: `mounts` (`{src, dst, read_only, source}[]`,
+the effective set — an existing consumer reading only `mounts[].src/dst/
+read_only` is unaffected by the added `source` field) and `dropped_mounts`
+(`{src, dst, read_only, source, profile, reason, winner}[]`, `winner` only
+non-null for a `destination-collision`). `source` is one of `volume-maps`,
+`profile-mounts`, `dot-dir`, or `marketplace`; `reason` is one of
+`destination-collision`, `optional-src-missing`, or `playground-reserved`.
+The default mode renders the same data as a `Mounts:` section (the effective
+set) plus a `Dropped mounts:` section (only when non-empty). Both are backed
+by a per-instance state file `src/volume-override.sh`'s
+`_vo_write_mounts_state()` persists at container-create time, not a fresh
+recomputation against the host's current state — see
+[Declared mounts and mount-source precedence](ai-sandbox-profiles-spec.md#declared-mounts-and-mount-source-precedence)'s
+"Persisted mounts state for `detail`" subsection for the full mechanism and
+why it is not a Docker label. A container created before this feature has no
+such file; both modes fall back to decoding the pre-existing
+`ai.sandbox.mounts` identity label (declared-only, no dropped/source
+information) with a one-line note that the effective/dropped breakdown is
+unavailable.
 
 ### Profile system
 

@@ -6,6 +6,10 @@
 # AI_SANDBOX_ENABLE_ALL_PLUGINS (true/false).
 # Idempotent and non-fatal — warns on errors but never blocks container startup.
 set -u
+# Fail-closed firewall gate (FCGy): do nothing unless 03-init-firewall
+# confirmed the egress firewall for this boot. Must stay the first command;
+# test/unit/cont_init_firewall_gate_spec.sh enforces it.
+/usr/local/libexec/ai-sandbox/require-egress-firewall 10-plugin-setup || exit 1
 
 if [ -z "${AI_SANDBOX_MARKETPLACES:-}" ] && [ -z "${AI_SANDBOX_PLUGINS:-}" ]; then
     exit 0

@@ -36,23 +36,25 @@ ai-sandbox mybox logs -f
 
 | Command | Description |
 |---------|-------------|
-| *(no args)* | Build if needed, start if stopped, then connect to the default (unnamed) instance. Use `ls` to list instances and profiles instead. |
+| *(no args)* | Build if needed, start if stopped, then connect to the default (unnamed) instance. Waits for the container to finish initializing before connecting — see note below. Use `ls` to list instances and profiles instead. |
 | `ls` | List all instances and profiles, grouped as `Instances:` / `Profiles:` |
 | `instances ls` | List instances only |
-| `instances create <name> [options]` | Create and start a new instance named `<name>` |
+| `instances create <name> [options]` | Create and start a new instance named `<name>`. Waits for the container to finish initializing before returning — see note below. |
 | `profiles ls` | List profiles only |
 | `profiles create <name> [options]` | Scaffold a new profile YAML file named `<name>` by auto-discovering skills, hooks, and agents |
 | `build` | Build the Docker image |
-| `start` | Start the container and open a shell |
+| `start` | Start the container and open a shell. Waits for the container to finish initializing before connecting — see note below. |
 | `attach` | Connect to an already-running container |
 | `<name> delete` | Delete `<name>` — works for both instances (removes the container) and profiles (removes the profile file). There is no separate `profiles delete <name>` form; deletion is always addressed by name. |
-| `fix-ssh` | Recreate the container with the host's current `SSH_AUTH_SOCK` bind-mounted. Run this after a host logout / ssh-agent restart if `git push` inside the container fails — see [SSH agent forwarding](#ssh-agent-forwarding). |
+| `fix-ssh` | Recreate the container with the host's current `SSH_AUTH_SOCK` bind-mounted. Run this after a host logout / ssh-agent restart if `git push` inside the container fails — see [SSH agent forwarding](#ssh-agent-forwarding). Waits for the recreated container to finish initializing before returning — see note below. |
 | `detail` | Show container/image state, blocking-process conflicts, and (when present) the persisted configuration. |
 | `<name> user-exec <cmd> [args...]` | Exec `<cmd>` inside the running container as the mirrored host user. A **forwarding verb**: every token after `user-exec` is opaque passthrough to `<cmd>`, never interpreted as an `ai-sandbox` flag — see [Passthrough boundary and the end-of-options marker](#passthrough-boundary-and-the-end-of-options-marker) below. |
 | `<name> root-exec <cmd> [args...]` | Same as `user-exec`, but execs as `root`. Also a forwarding verb. |
 | *(any other word)* | An unrecognized verb, forwarded unconditionally to `docker compose <word>` — the third forwarding path, with the same opaque-passthrough rule for everything after it. A misspelled verb (e.g. `stpo` for `stop`) now fails inside `docker compose`, not at the `ai-sandbox` boundary. |
 
 The image is rebuilt automatically when any file under `docker/` (Dockerfile, compose configs, entrypoint scripts, etc.) or any active profile YAML is newer than the image's build timestamp — you do not need to run `ai-sandbox build` or delete the image manually after pulling changes.
+
+**Startup readiness.** `start`, `enter` (including the bare, no-args form), `instances create`, and `fix-ssh` do not return — or connect a shell — until the container has actually finished initializing: the egress firewall confirmed and every remaining container-setup step (the `~/.config` overlay, credential write, plugin setup) completed for that boot. An already-running, unchanged instance (a plain `enter` with no config-changing flags) returns immediately, since there is nothing left to wait for. Override the wait with `AI_SANDBOX_START_READY_TIMEOUT=<seconds>` (default 300) if an instance legitimately needs longer, for example a slow first-time plugin install over a slow network. A nonzero exit from one of these commands means the container either failed to finish initializing in time or stopped during the wait — most commonly because the egress firewall could not be confirmed; check `docker logs <container>` for the reason.
 
 ### Flags
 
@@ -122,7 +124,7 @@ The `base` standard profile (and the default pre-profile image) includes:
 - **Shell**: Zsh with Oh My Zsh
 - **Tools**: git, git-delta, jq, curl, build-essential
 - **Init system**: s6-overlay for process supervision
-- **Firewall**: default-deny outbound, explicit allow-list for GitHub + Anthropic (enforced by a privilege-isolated firewall-init sidecar — see [Network access](#network-access))
+- **Firewall**: default-deny outbound, explicit allow-list for GitHub, Anthropic, and a small set of other platform-tooling hosts (enforced by a privilege-isolated firewall-init sidecar — see [Network access](#network-access))
 - **Optional**: Chromium browser with X11 forwarding (via `--profile chromium`)
 
 ## Plugin support
@@ -590,8 +592,14 @@ actually need Docker access and trust the workload.
 
 ## Network access
 
-By default the sandbox can only reach GitHub and the Anthropic API — every
-other destination is dropped. Three capabilities extend that allow-list for
+By default the sandbox can only reach GitHub, the Anthropic API, and the Go
+module proxy (`proxy.golang.org`) — every other destination is dropped. The
+npm registry (`registry.npmjs.org`) is additionally allow-listed, but only on
+a boot where the image's pre-baked `claude` binary is absent (see
+[`docs/architecture.md`'s "Rule shape"
+paragraph](docs/architecture.md#egress-firewall-default-deny-enforced-by-a-privilege-isolated-sidecar)
+for why it isn't unconditional like the other three). Three
+capabilities extend that allow-list for
 specific use cases, and a CLI flag extends it for anything else. All of these
 are runtime-only: they change which egress rules the firewall applies at
 container start, not what's baked into the image.
@@ -662,6 +670,8 @@ doesn't exclude private/reserved ranges. A CIDR that broad allow-lists
 every IPv4 destination on that port. Prefer a single host/IP or the
 narrowest CIDR that covers your actual destination; the flag will not
 narrow it for you.
+
+The same breadth responsibility applies to profile `network.allow` entries: they are applied verbatim on port 443 with no validation floor, so a profile entry like `0.0.0.0/0` defeats the default-deny scoping for that port. The profile validator and the firewall will not narrow or reject a CIDR regardless of width — choosing the right breadth is the operator's responsibility for both `network.allow` and `--allow-egress`.
 
 ## Current limitations and goals
 

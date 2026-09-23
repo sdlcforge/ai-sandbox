@@ -503,6 +503,18 @@ function compose(profiles) {
     hooks: [],
     agents: [],
     mounts: [],
+    // Profile-layer mounts drops (followup fism): entries dropped here never
+    // reach AI_SANDBOX_MOUNTS/ai.sandbox.mounts at all, which is exactly the
+    // "silently hidden" direction docs/ai-sandbox-profiles-spec.md's
+    // "Declared mounts and mount-source precedence" section and the fism
+    // task doc call out. Populated below (cross-profile collision) and in
+    // validateMounts() (optional entry, missing src). Each entry mirrors the
+    // survivor shape plus `profile` (the declaring profile), `reason`, and
+    // -- for a collision -- `winner` ({profile, src} of the entry that was
+    // kept). Never influences `mounts`, `AI_SANDBOX_MOUNTS`, or the
+    // composition hash -- see renderJsonBlob()'s comment for the identity
+    // boundary this must not cross.
+    dropped_mounts: [],
     local: false,
   };
 
@@ -582,6 +594,14 @@ function compose(profiles) {
               `entry (src="${existing.src}", read_only=${existing.read_only}) and dropping ` +
               `"${resolved.profile}"'s (src="${resolved.src}", read_only=${resolved.read_only}).`
           );
+          merged.dropped_mounts.push({
+            src: resolved.src,
+            dst: resolved.dst,
+            read_only: resolved.read_only,
+            profile: resolved.profile,
+            reason: 'destination-collision',
+            winner: { profile: existing.profile, src: existing.src },
+          });
         }
         // Leftmost profile's entry always wins (dropped silently above when identical).
       }
@@ -674,6 +694,13 @@ function validateMounts(merged) {
     if (!fs.existsSync(entry.src)) {
       if (entry.optional) {
         warn(`profile "${entry.profile}": mounts src not found (optional, skipping): ${entry.src}`);
+        merged.dropped_mounts.push({
+          src: entry.src,
+          dst: entry.dst,
+          read_only: entry.read_only,
+          profile: entry.profile,
+          reason: 'optional-src-missing',
+        });
         continue;
       }
       die(`profile "${entry.profile}": mounts src not found: ${entry.src}`);
@@ -778,6 +805,13 @@ function renderJsonBlob(merged) {
     // has already been dropped by validateMounts, so a surviving entry is
     // indistinguishable from a required one here).
     mounts: merged.mounts.map((m) => ({ src: m.src, dst: m.dst, read_only: m.read_only })),
+    // Profile-layer drops (followup fism) -- see `dropped_mounts`'s
+    // definition on `merged` above. Purely additive/informational: consumed
+    // host-side by src/volume-override.sh's _vo_write_mounts_state() for
+    // `detail`'s "Dropped mounts:" section, never by AI_SANDBOX_MOUNTS, the
+    // ai.sandbox.mounts label, or the composition hash, so its presence
+    // cannot affect container identity or trigger a recreate.
+    dropped_mounts: merged.dropped_mounts,
   });
 }
 

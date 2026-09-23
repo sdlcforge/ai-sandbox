@@ -11,6 +11,10 @@
 # was not passed, so docker-compose.static-playground.yaml is not in effect
 # and the base compose file's read-write bind of ~/playground stands).
 set -u
+# Fail-closed firewall gate (FCGy): do nothing unless 03-init-firewall
+# confirmed the egress firewall for this boot. Must stay the first command;
+# test/unit/cont_init_firewall_gate_spec.sh enforces it.
+/usr/local/libexec/ai-sandbox/require-egress-firewall 06-overlay-playground || exit 1
 
 if [ "${AI_SANDBOX_STATIC_PLAYGROUND:-}" != "1" ]; then
   exit 0

@@ -4044,6 +4044,119 @@ Describe 'ai-sandbox.sh'
     End
   End
 
+  Describe 'do_status() — Mounts: / Dropped mounts: display (persisted mounts-state.json, followup fism)'
+    # Distinct from the label-decode Describe above: this exercises the
+    # *primary* mechanism -- the per-instance mounts-state.json
+    # _vo_write_mounts_state() (src/volume-override.sh) persists at
+    # container-create time -- which the label-decode block's four examples
+    # never touch (their filesystem has no such file, so those examples
+    # continue to exercise the fallback branch below, unaffected by this
+    # feature).
+    setup() {
+      SANDBOX_NAME="test"
+      STATUS_JSON=false
+      STATUS_TEST_CHECK=false
+      AI_SANDBOX_SKIP_PLUGIN_CHECK=1
+      MSTATE_WORK_DIR="$(mktemp -d)"
+      export XDG_CACHE_HOME="${MSTATE_WORK_DIR}/cache"
+      MSTATE_DIR="${XDG_CACHE_HOME}/ai-sandbox/${SANDBOX_NAME}"
+      mkdir -p "${MSTATE_DIR}"
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *"State.Status"* ]]; then
+            echo "running"
+          elif [[ "$*" == *"ai.sandbox.mounts"* ]]; then
+            echo ""
+          fi
+          return 0
+        fi
+        return 0
+      }
+    }
+    cleanup() {
+      rm -rf "${MSTATE_WORK_DIR}"
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'renders the effective set as "Mounts:" annotated with source, and drops as "Dropped mounts:" with reason and winner (human output)'
+      cat > "${MSTATE_DIR}/mounts-state.json" <<'EOF'
+{
+  "effective": [
+    {"src": "/host/winner", "dst": "/opt/shared", "read_only": false, "source": "volume-maps"}
+  ],
+  "dropped": [
+    {"src": "/host/loser", "dst": "/opt/shared", "read_only": true, "source": "marketplace", "profile": null, "reason": "destination-collision", "winner": {"source": "volume-maps", "src": "/host/winner", "profile": null}},
+    {"src": "/x", "dst": "/opt/y", "read_only": false, "source": "profile-mounts", "profile": "p1", "reason": "optional-src-missing", "winner": null}
+  ]
+}
+EOF
+      When call do_status
+      The output should include 'Mounts:'
+      The output should include '/host/winner -> /opt/shared (rw) [volume-maps]'
+      The output should include 'Dropped mounts:'
+      The output should include '/host/loser -> /opt/shared (ro) [marketplace]: destination-collision'
+      The output should include "kept volume-maps '/host/winner'"
+      The output should include '/x -> /opt/y (rw) [profile-mounts]: optional-src-missing'
+      The output should not include 'unavailable for this container'
+    End
+
+    It 'omits both sections when the persisted effective and dropped sets are both empty (human output)'
+      printf '{"effective":[],"dropped":[]}' > "${MSTATE_DIR}/mounts-state.json"
+      When call do_status
+      The output should not include 'Mounts:'
+      The output should not include 'Dropped mounts:'
+    End
+
+    It 'omits "Dropped mounts:" but still renders "Mounts:" when only the dropped set is empty (human output)'
+      printf '{"effective":[{"src":"/a","dst":"/b","read_only":false,"source":"dot-dir"}],"dropped":[]}' \
+        > "${MSTATE_DIR}/mounts-state.json"
+      When call do_status
+      The output should include 'Mounts:'
+      The output should include '/a -> /b (rw) [dot-dir]'
+      The output should not include 'Dropped mounts:'
+    End
+
+    It 'carries the effective and dropped sets through to --json output as "mounts"/"dropped_mounts"'
+      STATUS_JSON=true
+      cat > "${MSTATE_DIR}/mounts-state.json" <<'EOF'
+{
+  "effective": [
+    {"src": "/host/winner", "dst": "/opt/shared", "read_only": false, "source": "volume-maps"}
+  ],
+  "dropped": [
+    {"src": "/host/loser", "dst": "/opt/shared", "read_only": true, "source": "marketplace", "profile": null, "reason": "destination-collision", "winner": {"source": "volume-maps", "src": "/host/winner", "profile": null}}
+  ]
+}
+EOF
+      When call do_status
+      The output should include '"src": "/host/winner"'
+      The output should include '"source": "volume-maps"'
+      The output should include '"dropped_mounts"'
+      The output should include '"reason": "destination-collision"'
+      The output should include '"winner"'
+    End
+
+    It 'falls back to the declared-label listing with an unavailable-details note when no mounts-state.json exists for this container (human output, pre-existing-container compatibility)'
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *"ai.sandbox.mounts"* ]]; then
+            echo "/host/src:/container/dst:rw"
+          elif [[ "$*" == *"State.Status"* ]]; then
+            echo "running"
+          fi
+          return 0
+        fi
+        return 0
+      }
+      When call do_status
+      The output should include 'Mounts:'
+      The output should include 'unavailable for this container'
+      The output should include '/host/src -> /container/dst (rw)'
+      The output should not include 'Dropped mounts:'
+    End
+  End
+
   Describe 'do_status() — host-access resolution-failure marker (phase-01/004)'
     # Helper: the marker content docker/init-firewall.sh's host-access `else`
     # branch writes (timestamp + reason), mirroring the real script's format.
@@ -4670,6 +4783,91 @@ Describe 'ai-sandbox.sh'
     End
   End
 
+  Describe '_vo_write_mounts_state() (followup fism)'
+    # Exercises the persistence mechanism generate_volume_override() feeds
+    # (via the _VO_WIN_*/_VO_DROP_* globals it populates) independent of
+    # src/status.sh's rendering, which has its own Describe block above.
+    setup() {
+      export TMPDIR_MS="$(mktemp -d)"
+      export HOME="${TMPDIR_MS}"
+      export OUT="${TMPDIR_MS}/compose-override.yaml"
+      export STATE_OUT="${TMPDIR_MS}/mounts-state.json"
+      mkdir -p "${HOME}/.config/ai-sandbox"
+      unset AI_SANDBOX_MARKETPLACES
+      unset AI_SANDBOX_CLEAN_SLATE
+      unset AI_SANDBOX_MOUNTS
+      unset PROFILE_JSON
+      unset EFFECTIVE_MODE
+      unset NO_ISOLATE_CONFIG
+    }
+    cleanup() {
+      rm -rf "${TMPDIR_MS}"
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'records the winner in "effective" with its source token, for a plain (uncontested) volume-maps entry'
+      printf '%s\n' '/host/data:/opt/data' > "${HOME}/.config/ai-sandbox/volume-maps"
+      generate_volume_override "${OUT}" 2>/dev/null
+      When call _vo_write_mounts_state "${STATE_OUT}"
+      The status should be success
+      The contents of file "${STATE_OUT}" should include '"src": "/host/data"'
+      The contents of file "${STATE_OUT}" should include '"source": "volume-maps"'
+      The contents of file "${STATE_OUT}" should include '"dropped": []'
+    End
+
+    It 'records a differing cross-source collision under "dropped" with reason destination-collision and the winner'
+      printf '%s\n' '/host/rw-data:/opt/shared' > "${HOME}/.config/ai-sandbox/volume-maps"
+      export AI_SANDBOX_MARKETPLACES="file:///opt/shared"
+      generate_volume_override "${OUT}" 2>/dev/null
+      When call _vo_write_mounts_state "${STATE_OUT}"
+      The status should be success
+      The contents of file "${STATE_OUT}" should include '"src": "/opt/shared"'
+      The contents of file "${STATE_OUT}" should include '"reason": "destination-collision"'
+      The contents of file "${STATE_OUT}" should include '"source": "marketplace"'
+      The contents of file "${STATE_OUT}" should include '"winner": {'
+      The contents of file "${STATE_OUT}" should include '"src": "/host/rw-data"'
+    End
+
+    It 'does not record an identical duplicate under "dropped" (no information lost)'
+      printf '%s\n' '/host/data:/opt/data' > "${HOME}/.config/ai-sandbox/volume-maps"
+      export AI_SANDBOX_MOUNTS="/host/data:/opt/data:rw"
+      generate_volume_override "${OUT}" 2>/dev/null
+      When call _vo_write_mounts_state "${STATE_OUT}"
+      The status should be success
+      The contents of file "${STATE_OUT}" should include '"dropped": []'
+    End
+
+    It 'records a profile mounts: entry skipped under HOME/playground with reason playground-reserved (no winner)'
+      mkdir -p "${HOME}/playground"
+      export AI_SANDBOX_MOUNTS="/host/data:${HOME}/playground/sub:rw"
+      generate_volume_override "${OUT}" 2>/dev/null
+      When call _vo_write_mounts_state "${STATE_OUT}"
+      The status should be success
+      The contents of file "${STATE_OUT}" should include '"reason": "playground-reserved"'
+      The contents of file "${STATE_OUT}" should include '"source": "profile-mounts"'
+      The contents of file "${STATE_OUT}" should include '"winner": null'
+    End
+
+    It 'merges profile-layer drops from PROFILE_JSON.dropped_mounts, normalized to source "profile-mounts"'
+      export PROFILE_JSON='{"dropped_mounts":[{"src":"/x","dst":"/opt/y","read_only":false,"profile":"p1","reason":"optional-src-missing"}]}'
+      generate_volume_override "${OUT}" 2>/dev/null
+      When call _vo_write_mounts_state "${STATE_OUT}"
+      The status should be success
+      The contents of file "${STATE_OUT}" should include '"reason": "optional-src-missing"'
+      The contents of file "${STATE_OUT}" should include '"profile": "p1"'
+      The contents of file "${STATE_OUT}" should include '"source": "profile-mounts"'
+    End
+
+    It 'produces an empty "effective" array and an empty "dropped" array when nothing was mounted or dropped'
+      generate_volume_override "${OUT}" 2>/dev/null
+      When call _vo_write_mounts_state "${STATE_OUT}"
+      The status should be success
+      The contents of file "${STATE_OUT}" should include '"effective": []'
+      The contents of file "${STATE_OUT}" should include '"dropped": []'
+    End
+  End
+
   Describe 'is_build_stale()'
     setup() {
       export PROJECT_ROOT="$(mktemp -d)"
@@ -4936,6 +5134,13 @@ Describe 'ai-sandbox.sh'
           compose) printf '%s\n' "$*" ;;
         esac
       }
+      # This test is about the compose invocation's -p scoping, not about
+      # wait_for_container_ready() (followup task 005 hardens the latter to
+      # need a real docker inspect/exec round trip this minimal docker()
+      # stub doesn't model) -- stubbed out exactly like ssh_preflight()
+      # above, consistent with this file's own convention for keeping a
+      # test's docker()/other stubs scoped to what it actually exercises.
+      wait_for_container_ready() { return 0; }
       When call fix_ssh
       The output should include 'compose -p ai-sandbox-flow-rook -f docker-compose.yaml up -d --force-recreate --no-deps ai-sandbox'
     End
@@ -4970,6 +5175,10 @@ Describe 'ai-sandbox.sh'
           compose) return 0 ;;
         esac
       }
+      # This test is about relative call ORDER (reset before up -d), not
+      # about wait_for_container_ready() (followup task 005) -- stubbed out
+      # for the same reason as the sibling example above.
+      wait_for_container_ready() { return 0; }
       When call fix_ssh
       The variable CALL_LOG should match pattern "*run --rm -u root*firewall-handshake*compose -p ai-sandbox-flow-rook -f docker-compose.yaml up -d --force-recreate*"
     End
@@ -5129,6 +5338,11 @@ Describe 'ai-sandbox.sh'
       profile_exists() { return 1; }
       ensure_image() { CALL_LOG="${CALL_LOG}ensure_image "; return 0; }
       reset_firewall_handshake() { CALL_LOG="${CALL_LOG}reset "; return 0; }
+      # This test is about call ORDER (ensure_image, then reset, then
+      # compose up), not about wait_for_container_ready() (followup task
+      # 005) -- stubbed out for the same reason as the fix_ssh() examples
+      # above.
+      wait_for_container_ready() { return 0; }
       When call do_create
       The variable CALL_LOG should eq 'ensure_image reset compose '
     End
@@ -5311,7 +5525,7 @@ Describe 'ai-sandbox.sh'
       The variable CALL_LOG should eq 'volume inspect ai-sandbox-test_firewall-handshake ## '
     End
 
-    It 'issues the clearing docker run with -u root, the volume mount, and the three target files when the volume exists'
+    It 'issues the clearing docker run with -u root, the volume mount, and the four target files when the volume exists'
       COMPOSE_PROJECT="ai-sandbox-test"
       AI_SANDBOX_IMAGE_TAG="ai-sandbox:abc123"
       CALL_LOG=""
@@ -5332,6 +5546,8 @@ Describe 'ai-sandbox.sh'
       The variable CALL_LOG should include '"$1/applied"'
       # shellcheck disable=SC2016
       The variable CALL_LOG should include '"$1/applied-ipv6"'
+      # shellcheck disable=SC2016 # the cont-init-chain completion marker (followup fFSX, docker/rootfs/etc/cont-init.d/12-mark-boot-complete)
+      The variable CALL_LOG should include '"$1/boot-complete"'
     End
 
     It 'derives the mounted marker directory from AI_SANDBOX_FIREWALL_MARKER_DIR when set'
@@ -5362,6 +5578,248 @@ Describe 'ai-sandbox.sh'
       When call reset_firewall_handshake
       The status should be success
       The stderr should include 'warn:'
+    End
+  End
+
+  Describe 'wait_for_container_ready() (followup fFSX)'
+    # Blocks every up-d launcher path (start/enter, create, fix-ssh) until
+    # THIS boot's cont-init.d chain has finished, by polling
+    # docker/rootfs/etc/cont-init.d/12-mark-boot-complete's marker on the
+    # firewall-handshake volume via a root `docker exec`. sleep() is stubbed
+    # to a no-op in every example below so the (fast, deterministic) polling
+    # loop runs to completion without actually waiting in real time; a
+    # side-channel counter/CALL_LOG variable (same technique
+    # reset_firewall_handshake()'s own tests above use) proves how many
+    # times the loop actually iterated.
+    #
+    # As of followup task 005 (security-001 hardening), every example whose
+    # `docker()` mock lets the marker's `test -f` succeed must also stub
+    # `docker inspect -f '{{.State.StartedAt}}'` and the `_boot_complete_
+    # marker_is_current()` freshness exec (`docker exec ... sh -c ...`,
+    # distinguishable from the marker's own `test -f` exec by its $5 being
+    # `sh` rather than `test`) or the wait will never see a "fresh" marker
+    # and will poll out the full timeout instead of returning success.
+    It 'returns success immediately when the marker is already present and fresh (idempotent start/enter)'
+      SANDBOX_NAME="test"
+      CALL_LOG=""
+      docker() {
+        CALL_LOG="${CALL_LOG}$* ## "
+        case "$1" in
+          inspect) printf '2024-01-15T10:30:00.000000000Z\n' ;;
+          exec)
+            case "$5" in
+              test) return 0 ;;
+              sh) return 0 ;;  # marker mtime at/after StartedAt: fresh
+            esac
+            ;;
+        esac
+      }
+      sleep() { CALL_LOG="${CALL_LOG}SLEEP ## "; }
+      When call wait_for_container_ready
+      The status should be success
+      The variable CALL_LOG should include 'exec -u root ai-sandbox-test test -f /var/lib/ai-sandbox-firewall/boot-complete'
+      # The `docker inspect` StartedAt call itself is invoked via `$(...)`
+      # command substitution (wait_for_container_ready()'s own `started_at=
+      # "$(docker inspect ...)"`), which forks a subshell -- this mock's
+      # CALL_LOG append is therefore invisible back in the parent shell for
+      # that one call (a bash subshell-visibility artifact of this mocking
+      # technique, not a production behavior difference: a real `docker`
+      # subprocess's stdout is captured by `$(...)` exactly the same either
+      # way). Asserting the StartedAt value shows up as an argument to the
+      # freshness exec below is the observable proxy for "inspect ran and
+      # its output was plumbed through".
+      The variable CALL_LOG should include '2024-01-15T10:30:00.000000000Z'
+      The variable CALL_LOG should include 'stat -c %Y'
+      The variable CALL_LOG should not include 'SLEEP'
+    End
+
+    It 'derives the polled marker path from AI_SANDBOX_FIREWALL_MARKER_DIR when set'
+      SANDBOX_NAME="test"
+      AI_SANDBOX_FIREWALL_MARKER_DIR="/custom/marker/dir"
+      CALL_LOG=""
+      docker() {
+        CALL_LOG="${CALL_LOG}$* ## "
+        case "$1" in
+          inspect) printf '2024-01-15T10:30:00.000000000Z\n' ;;
+          exec)
+            case "$5" in
+              test) return 0 ;;
+              sh) return 0 ;;
+            esac
+            ;;
+        esac
+      }
+      When call wait_for_container_ready
+      The status should be success
+      The variable CALL_LOG should include 'ai-sandbox-test test -f /custom/marker/dir/boot-complete'
+      The variable CALL_LOG should include 'stat -c %Y'
+    End
+
+    It 'treats a marker mtime before this boot'"'"'s StartedAt as not-yet-present and keeps polling instead of returning success (security-001, followup task 005)'
+      SANDBOX_NAME="test"
+      AI_SANDBOX_START_READY_TIMEOUT=2
+      sleep_calls=0
+      sleep() { sleep_calls=$((sleep_calls + 1)); }
+      docker() {
+        case "$1" in
+          inspect)
+            case "$3" in
+              *StartedAt*) printf '2024-01-15T10:30:00.000000000Z\n' ;;
+              *Status*) printf 'running\n' ;;
+            esac
+            ;;
+          exec)
+            case "$5" in
+              test) return 0 ;;  # a marker is present throughout the wait...
+              sh) return 1 ;;    # ...but its mtime is always before StartedAt
+            esac
+            ;;
+        esac
+      }
+      When call wait_for_container_ready
+      The status should be failure
+      The stderr should include 'timed out after 2s'
+      The stderr should not include 'stopped while it was still initializing'
+      The variable sleep_calls should eq 2
+    End
+
+    It 'accepts the marker only once a fresh one appears, after previously-stale polls (unit substitute for the security-001 Compose-recreate reproduction: red-then-green against the pre-fix code, which would instead return success on the very first, still-stale check)'
+      SANDBOX_NAME="test"
+      AI_SANDBOX_START_READY_TIMEOUT=10
+      sleep_calls=0
+      sleep() { sleep_calls=$((sleep_calls + 1)); }
+      attempt=0
+      docker() {
+        case "$1" in
+          inspect)
+            case "$3" in
+              *StartedAt*) printf '2024-01-15T10:30:00.000000000Z\n' ;;
+              *Status*) printf 'running\n' ;;
+            esac
+            ;;
+          exec)
+            case "$5" in
+              # Simulates the security-001 scenario: a Compose recreate
+              # running_config_matches() does not detect leaves the
+              # PREVIOUS boot's marker on the volume (test -f succeeds
+              # immediately and throughout), but its mtime only catches up
+              # to this (new) boot's StartedAt on the third freshness
+              # check -- once this boot's own 12-mark-boot-complete has
+              # actually run.
+              test) return 0 ;;
+              sh)
+                attempt=$((attempt + 1))
+                [ "${attempt}" -ge 3 ]
+                ;;
+            esac
+            ;;
+        esac
+      }
+      When call wait_for_container_ready
+      The status should be success
+      The variable sleep_calls should eq 2
+      The variable attempt should eq 3
+    End
+
+    It 'returns failure immediately, naming the likely cause, when the container stops mid-wait'
+      SANDBOX_NAME="test"
+      docker() {
+        case "$1" in
+          exec) return 1 ;;
+          inspect) return 1 ;;
+        esac
+      }
+      sleep() { :; }
+      When call wait_for_container_ready
+      The status should be failure
+      The stderr should include "sandbox 'test' stopped while it was still initializing"
+      The stderr should include 'egress firewall could not be confirmed'
+      The stderr should include 'docker logs ai-sandbox-test'
+    End
+
+    It 'keeps polling (does not report "stopped") while the container is still running'
+      SANDBOX_NAME="test"
+      AI_SANDBOX_START_READY_TIMEOUT=2
+      sleep_calls=0
+      sleep() { sleep_calls=$((sleep_calls + 1)); }
+      docker() {
+        case "$1" in
+          exec) return 1 ;;
+          inspect) printf 'running\n' ;;
+        esac
+      }
+      When call wait_for_container_ready
+      The status should be failure
+      The stderr should not include 'stopped while it was still initializing'
+      The stderr should include 'timed out after 2s'
+      The variable sleep_calls should eq 2
+    End
+
+    It 'is overridable via AI_SANDBOX_START_READY_TIMEOUT and names the override in the timeout error'
+      SANDBOX_NAME="test"
+      AI_SANDBOX_START_READY_TIMEOUT=1
+      sleep() { :; }
+      docker() {
+        case "$1" in
+          exec) return 1 ;;
+          inspect) printf 'running\n' ;;
+        esac
+      }
+      When call wait_for_container_ready
+      The status should be failure
+      The stderr should include 'timed out after 1s'
+      The stderr should include 'AI_SANDBOX_START_READY_TIMEOUT=<seconds>'
+    End
+
+    It 'defaults the timeout to 300s when AI_SANDBOX_START_READY_TIMEOUT is unset'
+      SANDBOX_NAME="test"
+      unset AI_SANDBOX_START_READY_TIMEOUT
+      sleep_calls=0
+      sleep() { sleep_calls=$((sleep_calls + 1)); }
+      docker() {
+        case "$1" in
+          exec) return 1 ;;
+          inspect) printf 'running\n' ;;
+        esac
+      }
+      When call wait_for_container_ready
+      The status should be failure
+      The stderr should include 'timed out after 300s'
+      The variable sleep_calls should eq 300
+    End
+
+    It 'emits a progress line once the wait has run for about a second, when not QUIET'
+      SANDBOX_NAME="test"
+      AI_SANDBOX_START_READY_TIMEOUT=2
+      QUIET=0
+      sleep() { :; }
+      docker() {
+        case "$1" in
+          exec) return 1 ;;
+          inspect) printf 'running\n' ;;
+        esac
+      }
+      When call wait_for_container_ready
+      The status should be failure
+      The output should include "Waiting for 'test' to finish initializing"
+      The stderr should include 'timed out after 2s'
+    End
+
+    It 'stays silent (no progress line) under QUIET=1 while waiting'
+      SANDBOX_NAME="test"
+      AI_SANDBOX_START_READY_TIMEOUT=2
+      QUIET=1
+      sleep() { :; }
+      docker() {
+        case "$1" in
+          exec) return 1 ;;
+          inspect) printf 'running\n' ;;
+        esac
+      }
+      When call wait_for_container_ready
+      The status should be failure
+      The output should not include 'Waiting for'
+      The stderr should include 'timed out after 2s'
     End
   End
 
@@ -5961,6 +6419,13 @@ case "$1" in
   inspect)
     if [[ "$*" == *"ai.sandbox.config"* ]]; then
       echo "${DISPATCH_CONFIG_B64}"
+    elif [[ "$*" == *"StartedAt"* ]]; then
+      # wait_for_container_ready()'s freshness check (followup task 005,
+      # security-001) needs a non-empty StartedAt to pass its
+      # `[ -n "${started_at}" ]` guard; the paired freshness `docker exec
+      # ... sh -c ...` call falls through to this mock's catch-all
+      # (`*) exit 0` below), so any non-empty value here reads as "fresh".
+      echo "2024-01-01T00:00:00.000000000Z"
     fi
     exit 0
     ;;
@@ -6509,6 +6974,12 @@ case "$1" in
   inspect)
     if [[ "$*" == *"ai.sandbox.config"* ]]; then
       echo "${DISPATCH_CONFIG_B64}"
+    elif [[ "$*" == *"StartedAt"* ]]; then
+      # See DISPATCH mock's identical branch above (followup task 005,
+      # security-001): wait_for_container_ready()'s freshness check needs a
+      # non-empty StartedAt, and the paired freshness exec falls through to
+      # this mock's `*) exit 0` catch-all, so any non-empty value works.
+      echo "2024-01-01T00:00:00.000000000Z"
     fi
     exit 0
     ;;
@@ -7368,6 +7839,12 @@ case "$1" in
   inspect)
     if [[ "$*" == *"ai.sandbox.config"* ]]; then
       echo "${DISPATCH_CONFIG_B64}"
+    elif [[ "$*" == *"StartedAt"* ]]; then
+      # See DISPATCH mock's identical branch above (followup task 005,
+      # security-001): wait_for_container_ready()'s freshness check needs a
+      # non-empty StartedAt, and the paired freshness exec falls through to
+      # this mock's `*) exit 0` catch-all, so any non-empty value works.
+      echo "2024-01-01T00:00:00.000000000Z"
     fi
     exit 0
     ;;
@@ -7534,6 +8011,13 @@ case "$1" in
     elif [[ "$*" == *"State.Status"* ]]; then
       # Reported as exited so delete/stop/clean skip confirm_stop_running().
       echo "exited"
+    elif [[ "$*" == *"StartedAt"* ]]; then
+      # See DISPATCH mock's identical branch (test/unit/ai_sandbox_spec.sh,
+      # `fix-ssh` end-to-end dispatch block above, followup task 005,
+      # security-001): wait_for_container_ready()'s freshness check needs a
+      # non-empty StartedAt, and the paired freshness exec falls through to
+      # this mock's `*) exit 0` catch-all, so any non-empty value works.
+      echo "2024-01-01T00:00:00.000000000Z"
     fi
     exit 0
     ;;

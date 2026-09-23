@@ -178,6 +178,8 @@ function _vo_claim_mount() {
                     [ "${_VO_WIN_RO[i]}" = "true" ] && winner_mode=' read-only'
                     [ "${ro}" = "true" ] && losing_mode=' read-only'
                     echo "Warning: mount destination '${dst}' is already claimed by ${_VO_WIN_LABEL[i]} ('${_VO_WIN_SRC[i]}'${winner_mode}); dropping ${label} ('${src}'${losing_mode}) for the same destination." 1>&2
+                    _vo_record_dropped_mount "${src}" "${dst}" "${ro}" "${label}" \
+                        'destination-collision' "${_VO_WIN_LABEL[i]}" "${_VO_WIN_SRC[i]}"
                 fi
                 return 0
             fi
@@ -189,6 +191,60 @@ function _vo_claim_mount() {
     _VO_WIN_DST+=("${dst}")
     _VO_WIN_RO+=("${ro}")
     _VO_WIN_LABEL+=("${label}")
+}
+
+# --- Emission-layer drop tracking (followup fism) --------------------------
+#
+# _vo_claim_mount()'s differing-collision branch and generate_volume_
+# override()'s profile-mounts ${HOME}/playground skip (Source 2 only -- see
+# that block's own comment for why sources 1/3/4 are not recorded here) both
+# push a record onto these parallel arrays instead of only warning, so
+# _vo_write_mounts_state() below can persist *why* a configured mount never
+# reached the container -- the "falsely shown as mounted" defect
+# plan/notes/investigation-findings.md's "fism: where mounts are dropped
+# today" describes. An identical-duplicate drop (see _vo_claim_mount()'s
+# `identical` branch) is NOT recorded here: the mount is in effect via its
+# winner, so there's nothing to report as dropped
+# (docs/ai-sandbox-profiles-spec.md's "Deduplication" section: "no
+# information is lost").
+#
+# Reset by generate_volume_override() at the top of every call, exactly like
+# _VO_WIN_* above, and for the same bash-3.2-no-nameref reason.
+#
+# $1 src (the entry that was dropped)
+# $2 dst
+# $3 read-only flag, exactly "true" or "false"
+# $4 a human-readable label naming the dropped entry's own source (same
+#    vocabulary _vo_claim_mount()'s $4 uses)
+# $5 reason: "destination-collision" or "playground-reserved"
+# $6 winner's label (only for a collision; empty otherwise)
+# $7 winner's src (only for a collision; empty otherwise)
+function _vo_record_dropped_mount() {
+    _VO_DROP_SRC+=("$1")
+    _VO_DROP_DST+=("$2")
+    _VO_DROP_RO+=("$3")
+    _VO_DROP_LABEL+=("$4")
+    _VO_DROP_REASON+=("$5")
+    _VO_DROP_WINNER_LABEL+=("${6:-}")
+    _VO_DROP_WINNER_SRC+=("${7:-}")
+}
+
+# Maps one of the human-readable source labels _vo_claim_mount() callers pass
+# (and _vo_record_dropped_mount() above forwards) to the short, stable token
+# used in the persisted mounts-state JSON and in docs/ai-sandbox-profiles-
+# spec.md's "Persisted mounts state for `detail`" section. Kept as its own
+# function (string-matched against the exact label text, rather than
+# refactoring the existing warning-message labels to be short tokens
+# themselves) so the human-readable collision/skip warnings above are
+# unaffected.
+function _vo_source_token() {
+    case "$1" in
+        'a volume-maps entry') echo 'volume-maps' ;;
+        'a profile mounts: entry') echo 'profile-mounts' ;;
+        'a ~/.<plugin> dot-dir auto-mount') echo 'dot-dir' ;;
+        'a file:// marketplace auto-mount') echo 'marketplace' ;;
+        *) echo 'unknown' ;;
+    esac
 }
 
 function generate_volume_override() {
@@ -217,6 +273,16 @@ function generate_volume_override() {
     _VO_WIN_DST=()
     _VO_WIN_RO=()
     _VO_WIN_LABEL=()
+
+    # Emission-layer drops (followup fism). See _vo_record_dropped_mount()'s
+    # own comment above for why these are globals.
+    _VO_DROP_SRC=()
+    _VO_DROP_DST=()
+    _VO_DROP_RO=()
+    _VO_DROP_LABEL=()
+    _VO_DROP_REASON=()
+    _VO_DROP_WINNER_LABEL=()
+    _VO_DROP_WINNER_SRC=()
 
     # --- Source 1 (highest precedence): ~/.config/ai-sandbox/volume-maps ---
     if [ -f "${user_maps}" ]; then
@@ -281,6 +347,8 @@ function generate_volume_override() {
             case "${dst}" in
                 "${HOME}/playground"/*|"${HOME}/playground")
                     echo "Warning: skipping declared mount '${src}:${dst}' -- the destination is under \${HOME}/playground, which docker-compose.yaml already bind-mounts read-write unconditionally (and --static-playground overlays); a redundant mount here would be a no-op at best and a silent downgrade or write-isolation bypass at worst." 1>&2
+                    _vo_record_dropped_mount "${src}" "${dst}" "${_ro}" "a profile mounts: entry" \
+                        'playground-reserved'
                     ;;
                 *)
                     _vo_claim_mount "${src}" "${dst}" "${_ro}" "a profile mounts: entry"
@@ -414,4 +482,108 @@ function generate_volume_override() {
             done
         fi
     } > "${out}"
+}
+
+# Persists the effective + dropped mount sets THIS invocation's
+# generate_volume_override() call just computed, plus the profile-layer
+# drops profile-installer.js already carries in PROFILE_JSON, to a
+# per-instance JSON state file `detail` reads back later
+# (docs/ai-sandbox-profiles-spec.md, "Persisted mounts state for `detail`";
+# followup fism).
+#
+# Deliberately NOT a Docker label: `ai.sandbox.mounts` must keep comparing
+# only the declared, composed set (task doc Requirement 1), and any *new*
+# label whose value could drift independently of the emitted `volumes:`
+# list would risk a silent `docker compose up -d` recreate. A plain
+# host-side file sidesteps that risk entirely -- it participates in no
+# `docker compose config` comparison at all, so it cannot itself trigger a
+# recreate no matter what it contains.
+#
+# Correctness therefore rests entirely on WHEN this is called, not on what
+# it writes: callers MUST invoke this only immediately after the `up -d`
+# that actually applied ${_VO_WIN_*}/${_VO_DROP_*} has *succeeded*.
+# src/index.sh's create/start/enter arms and src/utils.sh's fix_ssh() do so
+# right after their own `up -d` call, under `set -e`, so a failed `up -d`
+# never reaches this function and never overwrites a previously-accurate
+# file with data describing binds that were never actually applied. This is
+# also why the write is NOT folded into generate_volume_override() itself:
+# that function runs on every invocation (including `detail`, `stop`,
+# `delete`), and writing here on every call would silently overwrite the
+# creation-time record with a fresh recomputation against the host's
+# *current* state -- exactly what the persistence mechanism exists to avoid
+# (a container's actual binds do not change between `up -d`s, but the host
+# state generate_volume_override() reads -- volume-maps, installed plugin
+# dot-dirs, marketplace paths -- can, without forcing a recreate; see
+# running_config_matches()'s own comment, src/utils.sh, on why that drift is
+# intentionally outside container identity).
+#
+# $1 -- output path (same per-instance cache directory as
+#       ${GENERATED_COMPOSE}; the caller creates the directory).
+function _vo_write_mounts_state() {
+    local out="$1"
+    local i token winner_token
+
+    local effective_json='[]'
+    if [ "${#_VO_WIN_SRC[@]}" -gt 0 ]; then
+        effective_json=$(for ((i = 0; i < ${#_VO_WIN_SRC[@]}; i++)); do
+            token="$(_vo_source_token "${_VO_WIN_LABEL[i]}")"
+            jq -n --arg src "${_VO_WIN_SRC[i]}" --arg dst "${_VO_WIN_DST[i]}" \
+                --argjson read_only "${_VO_WIN_RO[i]}" --arg source "${token}" \
+                '{src:$src, dst:$dst, read_only:$read_only, source:$source}'
+        done | jq -s '.')
+    fi
+
+    # Emission-layer drops (_vo_record_dropped_mount() above), normalized
+    # into the same {src,dst,read_only,source,profile,reason,winner} shape
+    # the profile-layer drops below use -- `profile` is always null here:
+    # by the time a mount reaches this layer, profile-installer.js's own
+    # attribution has already been flattened out of AI_SANDBOX_MOUNTS (see
+    # docs/ai-sandbox-profiles-spec.md, "Transport from the installer to
+    # bash").
+    local emission_dropped_json='[]'
+    if [ "${#_VO_DROP_SRC[@]}" -gt 0 ]; then
+        emission_dropped_json=$(for ((i = 0; i < ${#_VO_DROP_SRC[@]}; i++)); do
+            token="$(_vo_source_token "${_VO_DROP_LABEL[i]}")"
+            if [ -n "${_VO_DROP_WINNER_LABEL[i]}" ]; then
+                winner_token="$(_vo_source_token "${_VO_DROP_WINNER_LABEL[i]}")"
+                jq -n --arg src "${_VO_DROP_SRC[i]}" --arg dst "${_VO_DROP_DST[i]}" \
+                    --argjson read_only "${_VO_DROP_RO[i]}" --arg source "${token}" \
+                    --arg reason "${_VO_DROP_REASON[i]}" \
+                    --arg wsrc "${_VO_DROP_WINNER_SRC[i]}" --arg wsource "${winner_token}" \
+                    '{src:$src, dst:$dst, read_only:$read_only, source:$source, profile:null,
+                      reason:$reason, winner:{source:$wsource, src:$wsrc, profile:null}}'
+            else
+                jq -n --arg src "${_VO_DROP_SRC[i]}" --arg dst "${_VO_DROP_DST[i]}" \
+                    --argjson read_only "${_VO_DROP_RO[i]}" --arg source "${token}" \
+                    --arg reason "${_VO_DROP_REASON[i]}" \
+                    '{src:$src, dst:$dst, read_only:$read_only, source:$source, profile:null,
+                      reason:$reason, winner:null}'
+            fi
+        done | jq -s '.')
+    fi
+
+    # Profile-layer drops (bin/profile-installer.js compose()/
+    # validateMounts()): cross-profile collisions and optional-missing-src
+    # entries, already tagged with the declaring profile and a matching
+    # reason. Normalized into the same shape the emission-layer drops above
+    # use, so src/status.sh's renderers need only handle one shape. Read
+    # straight from PROFILE_JSON -- nounset-safe (`${PROFILE_JSON:-}`),
+    # since a unit test can call this function directly without
+    # src/index.sh's profile-resolution phase having run.
+    local profile_dropped_json='[]'
+    if [ -n "${PROFILE_JSON:-}" ]; then
+        profile_dropped_json="$(printf '%s\n' "${PROFILE_JSON}" | jq -c '
+            [(.dropped_mounts // [])[] | {
+                src: .src, dst: .dst, read_only: .read_only,
+                source: "profile-mounts", profile: .profile, reason: .reason,
+                winner: (if .winner then
+                    {source: "profile-mounts", src: .winner.src, profile: .winner.profile}
+                  else null end)
+            }]')"
+    fi
+
+    jq -n --argjson effective "${effective_json}" \
+        --argjson dropped "${emission_dropped_json}" \
+        --argjson profile_dropped "${profile_dropped_json}" \
+        '{effective: $effective, dropped: ($dropped + $profile_dropped)}' > "${out}"
 }

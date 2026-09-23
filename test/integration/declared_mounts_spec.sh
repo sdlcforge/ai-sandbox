@@ -53,6 +53,20 @@ Describe 'profile mounts:' integration
 
   rw_dst='/opt/mounts-test-rw'
   ro_dst='/opt/mounts-test-ro'
+  # Followup fism: two more declared entries, exercising the "dropped, not
+  # silently hidden" fix under `detail`/`detail --json`. Both are dropped at
+  # a different layer than the other (task doc Requirement 2):
+  #   - collision_dst is claimed twice by THIS SAME profile's own `mounts:`
+  #     list (compose()'s destination-keyed dedup applies within a single
+  #     profile's list exactly as it does across composed profiles -- no
+  #     second profile is needed to exercise it), so the second entry is
+  #     dropped at the profile layer (bin/profile-installer.js) with reason
+  #     destination-collision, before AI_SANDBOX_MOUNTS is even built.
+  #   - optional_missing_dst declares `optional: true` against a src that
+  #     never exists, so it is dropped at the profile layer with reason
+  #     optional-src-missing (also before AI_SANDBOX_MOUNTS is built).
+  collision_dst='/opt/mounts-test-collision'
+  optional_missing_dst='/opt/mounts-test-optional-missing'
   mounts_profile='mounts-integration-test'
   # Content seeded on the host side of the read-only mount before the
   # container boots, PID-suffixed like staged_home_named_instance_boot_spec.sh's
@@ -69,8 +83,11 @@ Describe 'profile mounts:' integration
   # on the same container/compose-project.
   instance_name="$(unique_instance_name declared-mounts)"
 
+  collision_winner_host_dir="${mounts_fixture_dir}/collision-winner"
+  collision_loser_host_dir="${mounts_fixture_dir}/collision-loser"
+
   setup_mounts_fixtures() {
-    mkdir -p "${rw_host_dir}" "${ro_host_dir}"
+    mkdir -p "${rw_host_dir}" "${ro_host_dir}" "${collision_winner_host_dir}" "${collision_loser_host_dir}"
     printf '%s' "${ro_seed_content}" >"${ro_host_dir}/seed.txt"
   }
 
@@ -87,6 +104,14 @@ mounts:
   - src: ${ro_host_dir}
     dst: ${ro_dst}
     read_only: true
+  - src: ${collision_winner_host_dir}
+    dst: ${collision_dst}
+  - src: ${collision_loser_host_dir}
+    dst: ${collision_dst}
+    read_only: true
+  - src: ${mounts_fixture_dir}/does-not-exist-optional
+    dst: ${optional_missing_dst}
+    optional: true
 EOF
   }
 
@@ -112,15 +137,26 @@ EOF
   AfterAll 'delete_mounts_instance'
   AfterAll 'cleanup_mounts_fixtures'
 
+  # Every invocation below against ${instance_name} re-runs profile
+  # resolution (src/index.sh's compose-file-assembly phase runs on every
+  # command, not just `create`), so bin/profile-installer.js's
+  # collision/optional-missing warnings from the fixture profile above
+  # (collision_dst, optional_missing_dst) are re-emitted on stderr every
+  # time -- expected, not a regression -- hence the `The stderr should
+  # include ...` assertion on each example below (mirrors the read-only
+  # mode example's own existing rationale: asserted rather than left
+  # unasserted, which ShellSpec would only WARN about).
   It 'has the read-write declared mount present at its expected destination'
     When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec test -d "${rw_dst}"
     The status should be success
+    The stderr should include 'optional, skipping'
   End
 
   It 'has the read-only declared mount present at its expected destination, with host-seeded content visible'
     When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec cat "${ro_dst}/seed.txt"
     The status should be success
     The output should eq "${ro_seed_content}"
+    The stderr should include 'optional, skipping'
   End
 
   # Sequential-dependency note: like flow_tools_provision_spec.sh's
@@ -138,6 +174,7 @@ EOF
     It 'accepts a write from inside the container'
       When call write_from_container
       The status should be success
+      The stderr should include 'optional, skipping'
     End
 
     It 'makes the container-written file visible on the host side of the bind mount (genuine shared bind, not a container-local write)'
@@ -163,6 +200,109 @@ EOF
     It 'leaves the read-only mount unaffected by the failed write attempt (host-side file was never created)'
       When call test -e "${ro_host_dir}/should-fail.txt"
       The status should not be success
+    End
+  End
+
+  # Followup fism: `detail`/`detail --json` must show the real, effective
+  # mount set (post-precedence, post-skip) as the primary listing, and list
+  # every dropped mount separately with its reason -- never silently hiding
+  # a configured mount in either direction (task doc Purpose and scope).
+  # Both dropped entries here (collision_dst, optional_missing_dst) are
+  # dropped at the profile layer, before AI_SANDBOX_MOUNTS is even built
+  # (setup_mounts_profile()'s own comment above), so this also exercises
+  # that layer's carry-out to bash end to end, not just the emission layer.
+  Describe 'detail / detail --json report the effective and dropped mount sets (followup fism)'
+    detail_json() {
+      ./bin/ai-sandbox.sh --quiet "${instance_name}" detail --json
+    }
+    effective_collision_count() {
+      detail_json | jq -r --arg dst "${collision_dst}" '[.mounts[] | select(.dst == $dst)] | length'
+    }
+    effective_collision_src() {
+      detail_json | jq -r --arg dst "${collision_dst}" '.mounts[] | select(.dst == $dst) | .src'
+    }
+    effective_collision_loser_count() {
+      detail_json | jq -r --arg dst "${collision_dst}" --arg src "${collision_loser_host_dir}" \
+        '[.mounts[] | select(.dst == $dst and .src == $src)] | length'
+    }
+    dropped_collision_count() {
+      detail_json | jq -r --arg dst "${collision_dst}" \
+        '[.dropped_mounts[] | select(.dst == $dst and .reason == "destination-collision")] | length'
+    }
+    dropped_collision_winner_src() {
+      detail_json | jq -r --arg dst "${collision_dst}" \
+        '.dropped_mounts[] | select(.dst == $dst) | .winner.src'
+    }
+    effective_optional_missing_count() {
+      detail_json | jq -r --arg dst "${optional_missing_dst}" '[.mounts[] | select(.dst == $dst)] | length'
+    }
+    dropped_optional_missing_count() {
+      detail_json | jq -r --arg dst "${optional_missing_dst}" \
+        '[.dropped_mounts[] | select(.dst == $dst and .reason == "optional-src-missing")] | length'
+    }
+
+    # Each example below asserts stderr too -- see the earlier "Every
+    # invocation below..." comment for why these fixture-driven warnings are
+    # expected on every call against ${instance_name}, not a regression.
+
+    It 'lists the collision winner under the effective "mounts" set'
+      When call effective_collision_count
+      The status should be success
+      The output should eq '1'
+      The stderr should include 'optional, skipping'
+    End
+
+    It 'reports the winner as the collision destination'"'"'s effective src'
+      When call effective_collision_src
+      The status should be success
+      The output should eq "${collision_winner_host_dir}"
+      The stderr should include 'optional, skipping'
+    End
+
+    It 'does not list the collision loser under the effective "mounts" set'
+      When call effective_collision_loser_count
+      The status should be success
+      The output should eq '0'
+      The stderr should include 'optional, skipping'
+    End
+
+    It 'lists the collision loser under "dropped_mounts" with reason destination-collision'
+      When call dropped_collision_count
+      The status should be success
+      The output should eq '1'
+      The stderr should include 'optional, skipping'
+    End
+
+    It 'names the winner for the dropped collision entry'
+      When call dropped_collision_winner_src
+      The status should be success
+      The output should eq "${collision_winner_host_dir}"
+      The stderr should include 'optional, skipping'
+    End
+
+    It 'does not list the optional missing-src mount under the effective "mounts" set'
+      When call effective_optional_missing_count
+      The status should be success
+      The output should eq '0'
+      The stderr should include 'optional, skipping'
+    End
+
+    It 'lists the optional missing-src mount under "dropped_mounts" with reason optional-src-missing'
+      When call dropped_optional_missing_count
+      The status should be success
+      The output should eq '1'
+      The stderr should include 'optional, skipping'
+    End
+
+    It 'renders both the effective and dropped sets in the human "detail" output'
+      When call ./bin/ai-sandbox.sh --quiet "${instance_name}" detail
+      The status should be success
+      The output should include 'Mounts:'
+      The output should include "${collision_winner_host_dir} -> ${collision_dst}"
+      The output should include 'Dropped mounts:'
+      The output should include 'destination-collision'
+      The output should include 'optional-src-missing'
+      The stderr should include 'optional, skipping'
     End
   End
 End

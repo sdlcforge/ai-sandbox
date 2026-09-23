@@ -1,0 +1,50 @@
+#!/command/with-contenv sh
+# shellcheck shell=sh
+# 12-mark-boot-complete: writes this boot's cont-init-chain completion
+# marker to the shared firewall-handshake volume, once every earlier
+# cont-init.d stage has run -- including the network-bound, slower ones
+# (05-install-claude, 10-plugin-setup, 11-flow-tools-provision). Sorts last
+# in s6-overlay's byte-order run order, so it only runs after every other
+# stage in this image.
+#
+# The launcher's wait_for_container_ready() (src/utils.sh) polls for this
+# file -- via a root docker exec against the running container -- after
+# every `docker compose ... up -d` that (re)starts the ai-sandbox/
+# firewall-init pair, so `start`/`enter`/`create`/`fix-ssh` do not return,
+# or attach, until this boot's whole chain has finished (followup fFSX).
+#
+# Fail-closed firewall gate (FCGy): do nothing unless 03-init-firewall
+# confirmed the egress firewall for this boot. Must stay the first command;
+# test/unit/cont_init_firewall_gate_spec.sh enforces it. This is also what
+# makes the marker below unreachable on the halt/failure path: when
+# 03-init-firewall cannot confirm the firewall it halts the container
+# itself (see that stage's header comment and
+# docs/architecture.md "Halting on firewall failure"), and every stage
+# ordered after it -- this one included -- refuses to do anything.
+set -u
+/usr/local/libexec/ai-sandbox/require-egress-firewall 12-mark-boot-complete || exit 1
+
+# Lives on the `firewall-handshake` named volume (docker/docker-compose.yaml),
+# not the container's own writable layer, so that the launcher's
+# reset_firewall_handshake() (src/utils.sh) can clear a previous lifecycle's
+# leftover marker HOST-SIDE, before this boot's containers ever start --
+# the same technique that already closes the analogous stale-marker window
+# for the firewall handshake itself (see reset_firewall_handshake()'s own
+# header comment). That host-side clearing is what keeps a stale marker
+# from ever being observable: nothing reads this file until after `up -d`
+# returns, by which point a genuine restart/recreate has already had its
+# previous marker removed, and the idempotent no-restart case correctly
+# leaves a still-valid marker in place.
+MARKER_DIR="${AI_SANDBOX_FIREWALL_MARKER_DIR:-/var/lib/ai-sandbox-firewall}"
+MARKER="${MARKER_DIR}/boot-complete"
+
+# The marker directory already exists, mode 0700 (03-init-firewall creates
+# it before this stage's gate can ever pass); mkdir -p is defensive.
+mkdir -p "${MARKER_DIR}"
+if ! : > "${MARKER}"; then
+  echo "warn: could not write ${MARKER}; 'ai-sandbox <name> start'/'enter' will wait out its full readiness timeout instead of detecting this completed boot" >&2
+  exit 0
+fi
+
+echo "cont-init chain complete for this boot (marker: ${MARKER})"
+exit 0
