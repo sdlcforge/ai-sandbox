@@ -117,7 +117,7 @@ phases:
             branch: plan/decided-followups-02-006
             commit:
                 - 9d9c79e
-            merge: null
+            merge: bf68b21960d47035c0caa43f4767950f20c03223
     - number: 3
       slug: doc-updates
       title: Documentation Updates
