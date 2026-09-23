@@ -75,6 +75,17 @@ function do_create() {
         return "${rc}"
     }
 
+    # Persist the mount state THIS `up -d` just applied (followup fism) --
+    # only reached on success, so a failed create never leaves a mounts-state
+    # file describing binds that were never actually applied. See
+    # _vo_write_mounts_state()'s own comment (src/volume-override.sh) for why
+    # this is not folded into generate_volume_override() itself.
+    # `${MOUNTS_STATE_FILE:-}`-gated (nounset-safe): a unit test calling
+    # do_create() directly, bypassing src/index.sh's own assembly of that
+    # path, leaves this as a harmless no-op rather than an unbound-variable
+    # abort or a write to an empty path.
+    [ -n "${MOUNTS_STATE_FILE:-}" ] && _vo_write_mounts_state "${MOUNTS_STATE_FILE}"
+
     # --- 5. Warn if SSH mount is stale ---
     warn_if_ssh_mount_stale
 

@@ -1694,6 +1694,30 @@ wrong variant) and a `config` JSON key in `--json` output. See
 [Config persistence and restore](#config-persistence-and-restore) above for
 what that label contains and how it is produced.
 
+**Effective and dropped mounts (followup fism).** Both modes also surface the
+*effective* (post-precedence, post-skip) mount set actually bound into the
+container, and every mount that was *dropped* along the way, with a reason
+and — for a destination collision — the winner. `--json` carries these as two
+top-level keys, always present: `mounts` (`{src, dst, read_only, source}[]`,
+the effective set — an existing consumer reading only `mounts[].src/dst/
+read_only` is unaffected by the added `source` field) and `dropped_mounts`
+(`{src, dst, read_only, source, profile, reason, winner}[]`, `winner` only
+non-null for a `destination-collision`). `source` is one of `volume-maps`,
+`profile-mounts`, `dot-dir`, or `marketplace`; `reason` is one of
+`destination-collision`, `optional-src-missing`, or `playground-reserved`.
+The default mode renders the same data as a `Mounts:` section (the effective
+set) plus a `Dropped mounts:` section (only when non-empty). Both are backed
+by a per-instance state file `src/volume-override.sh`'s
+`_vo_write_mounts_state()` persists at container-create time, not a fresh
+recomputation against the host's current state — see
+[Declared mounts and mount-source precedence](ai-sandbox-profiles-spec.md#declared-mounts-and-mount-source-precedence)'s
+"Persisted mounts state for `detail`" subsection for the full mechanism and
+why it is not a Docker label. A container created before this feature has no
+such file; both modes fall back to decoding the pre-existing
+`ai.sandbox.mounts` identity label (declared-only, no dropped/source
+information) with a one-line note that the effective/dropped breakdown is
+unavailable.
+
 ### Profile system
 
 The profiles system replaces the former ad-hoc build flags (`--docker`, `--no-docker`, `--no-chromium`) with composable YAML files. The full schema, composition rules, and `profile-installer.js` interface are specified in [`docs/ai-sandbox-profiles-spec.md`](ai-sandbox-profiles-spec.md). This section covers the architectural decisions.

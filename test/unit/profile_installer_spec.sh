@@ -358,6 +358,19 @@ Describe 'bin/profile-installer.js'
       The output should include '"mounts":[]'
     End
 
+    It 'carries the optional-missing-src drop in dropped_mounts (followup fism), naming the declaring profile and leaving mounts unchanged'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-optional-missing
+      }
+      When run run_from_fixtures
+      The status should be success
+      The stderr should include 'optional, skipping'
+      The output should include '"mounts":[]'
+      The output should include '"dropped_mounts":['
+      The output should include '"profile":"mnt-optional-missing"'
+      The output should include '"reason":"optional-src-missing"'
+    End
+
     It 'unions mounts declared by two composed profiles, one entry per profile'
       run_from_fixtures() {
         cd "$fixtures" && node "$installer" --output json mnt-two-a mnt-two-b \
@@ -407,6 +420,30 @@ Describe 'bin/profile-installer.js'
       The stderr should include 'mnt-conflict-a'
       The stderr should include 'mnt-conflict-b'
       The output should include '"read_only":false'
+    End
+
+    It 'carries the differing cross-profile collision in dropped_mounts (followup fism), naming the losing profile, the reason, and the winner, and leaving mounts unchanged'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-conflict-a mnt-conflict-b
+      }
+      When run run_from_fixtures
+      The status should be success
+      The stderr should include 'mnt-conflict-b'
+      The output should include '"mounts":[{"src":'
+      The output should include '"read_only":false}]'
+      The output should include '"dropped_mounts":['
+      The output should include '"profile":"mnt-conflict-b"'
+      The output should include '"reason":"destination-collision"'
+      The output should include '"winner":{"profile":"mnt-conflict-a"'
+    End
+
+    It 'does not record a dropped_mounts entry for an identical duplicate (same src, dst, read_only) across two profiles'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-dup-a mnt-dup-b
+      }
+      When run run_from_fixtures
+      The status should be success
+      The output should include '"dropped_mounts":[]'
     End
 
     It 'expands a leading ~/ in src against the host home directory'

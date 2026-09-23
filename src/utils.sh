@@ -1672,6 +1672,14 @@ function fix_ssh() {
     # remove the window the sidecar's existence-only wait loop can observe.
     reset_firewall_handshake
     docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} up -d --force-recreate --no-deps ai-sandbox firewall-init
+    # Persist the mount state THIS `up -d` just applied (followup fism) --
+    # reached only on success (set -euo pipefail). See
+    # _vo_write_mounts_state()'s own comment (src/volume-override.sh) for why
+    # this is not folded into generate_volume_override() itself.
+    # `${MOUNTS_STATE_FILE:-}`-gated (nounset-safe): a unit test calling
+    # fix_ssh() directly, bypassing src/index.sh's own assembly of that path,
+    # leaves this as a harmless no-op rather than an unbound-variable abort.
+    [ -n "${MOUNTS_STATE_FILE:-}" ] && _vo_write_mounts_state "${MOUNTS_STATE_FILE}"
     qecho "Container recreated with SSH_AUTH_SOCK=${SSH_AUTH_SOCK}"
 }
 
