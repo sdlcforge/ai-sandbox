@@ -297,4 +297,5 @@ unmet in-container traffic need was found.
 - `plan/phase-01-github-cidr-hardening/006-document-github-subdomain-egress-coverage.md` (this Status section)
 
 **Validation run:** `shellcheck docker/init-firewall.sh` (clean), `make lint`
-(clean, full repo), `make test.unit` (see structured report for result).
+(clean, full repo, `qa/.shell-lint.passed`), `make test.unit` (743 examples,
+0 failures, `qa/unit-shell-test.txt`).
