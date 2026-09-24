@@ -87,9 +87,11 @@ phases:
           slug: update-architecture-docs
           title: Update Architecture Docs
           path: phase-02-doc-updates/001-update-architecture-docs.md
-          done: false
+          done: true
           tier: sonnet-high
+          digest: 'Updated two passages in docs/architecture.md''s egress-firewall section to reflect task 4''s GitHub CIDR batching change: separated the unchanged rule shape from the changed mechanism, and named the GitHub non-floor entries as the one documented exception to the file''s ordinary-iptables -A pattern. Confirmed docs/ai-sandbox-profiles-spec.md needs no change.'
           git:
-            branch: null
-            commit: []
+            branch: plan/github-cidr-hardening-02-001
+            commit:
+                - 4bc3008
             merge: null
