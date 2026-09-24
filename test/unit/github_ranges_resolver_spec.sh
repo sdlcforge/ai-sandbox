@@ -184,4 +184,10 @@ MOCK
     When call resolve_github_cidrs
     The output should eq '140.82.112.0/20'
   End
+
+  It 'filters an entry narrower than the /16 floor while keeping a valid entry (task 001)'
+    CURL_OUTPUT='{"web":["10.9.0.0/15","10.9.0.0/16"],"api":[],"git":[]}'
+    When call resolve_github_cidrs
+    The output should eq '10.9.0.0/16'
+  End
 End

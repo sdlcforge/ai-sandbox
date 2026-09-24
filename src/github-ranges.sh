@@ -74,23 +74,28 @@ GITHUB_RANGES_DEFAULT_TTL_SECS=86400
 GITHUB_RANGES_CACHE_BASENAME='github-meta-ipv4.txt'
 
 # Return 0 if $1 is a valid GitHub-range entry: a bare IPv4 literal (an
-# implicit /32) or an IPv4 CIDR with a prefix of /8-/32, 1 otherwise. Mirrors
+# implicit /32) or an IPv4 CIDR with a prefix of /16-/32, 1 otherwise. Mirrors
 # docker/init-firewall.sh's _is_valid_github_cidr_entry() (task 001) --
-# same /8 floor, rejecting /0-/7 as a safety cap against an accidental
-# whole/near-whole-internet grant -- but built on src/utils.sh's existing
-# is_valid_ipv4_literal()/is_valid_ipv4_cidr() (Requirement 2: "reuse
-# src/utils.sh's existing IPv4/CIDR helpers where they fit") rather than
-# duplicating octet-level validation a second time. init-firewall.sh can't
-# do the same because it never has access to a host-side src/utils.sh source
-# (it runs inside a separate sidecar container); this module has no such
-# constraint, since it runs host-side in the same process as src/utils.sh.
+# same /16 floor, rejecting /0-/15 as a safety cap against an accidental
+# whole/large-swath-of-the-internet grant. See that function's comment block
+# for the full rationale behind tightening the floor from /8 to /16
+# (plan/phase-01-github-cidr-hardening/001-tighten-github-cidr-validation-floor.md,
+# closing followup l27x) -- not duplicated here verbatim, but both
+# validators must stay consistent on the chosen /16 value. Built on
+# src/utils.sh's existing is_valid_ipv4_literal()/is_valid_ipv4_cidr()
+# (Requirement 2: "reuse src/utils.sh's existing IPv4/CIDR helpers where
+# they fit") rather than duplicating octet-level validation a second time.
+# init-firewall.sh can't do the same because it never has access to a
+# host-side src/utils.sh source (it runs inside a separate sidecar
+# container); this module has no such constraint, since it runs host-side
+# in the same process as src/utils.sh.
 function _github_ranges_is_valid_entry() {
     local entry="$1" prefix
     case "${entry}" in
         */*)
             is_valid_ipv4_cidr "${entry}" || return 1
             prefix="${entry##*/}"
-            [ "${prefix}" -ge 8 ] || return 1
+            [ "${prefix}" -ge 16 ] || return 1
             ;;
         *)
             is_valid_ipv4_literal "${entry}" || return 1
