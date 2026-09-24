@@ -84,5 +84,7 @@ Describe 'GitHub egress via published meta ranges (AI_SANDBOX_GITHUB_CIDRS)' int
     When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec \
       zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://example.org"
     The status should not be success
+    The output should eq '000'
+    The error should include 'curl:'
   End
 End

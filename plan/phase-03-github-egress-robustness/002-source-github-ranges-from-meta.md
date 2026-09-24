@@ -58,6 +58,158 @@ Out of scope: resolving followup `KMrt`, and any Anthropic or other allow-list c
 
 architectural_impact: true
 
+## Status
+
+**Outcome: succeeded.** 2026-09-24.
+
+**Implementation.**
+- `src/github-ranges.sh` (new): `resolve_github_cidrs()`, the host-side
+  resolver. Resolution order per Requirement 1: (1) a fresh cache at
+  `${XDG_CACHE_HOME:-$HOME/.cache}/ai-sandbox/github-meta-ipv4.txt`, freshness
+  determined by a portable epoch-second mtime comparison (`stat -f '%m'`
+  BSD/macOS, falling back to `stat -c '%Y'` GNU/Linux -- deliberately not
+  `find -mmin`, whose minute granularity would make the TTL override
+  (`AI_SANDBOX_GITHUB_META_TTL_SECS`, default 86400) useless for sub-minute
+  test TTLs); (2) a `curl -fsS --max-time 5 https://api.github.com/meta` live
+  fetch, IPv4-and-IPv6-mixed union of `.web`/`.api`/`.git` only (never
+  `.actions`/`.importer`), parsed with `jq`, atomically rewriting the cache
+  (temp file + `mv`) on success; (3) a stale cache; (4) the vendored snapshot
+  (`docker/github-meta-ipv4.txt`, resolved via `PROJECT_ROOT`). Every source
+  is validated by `_github_ranges_validate_source()`: skips blank/`#`-comment
+  lines, validates each entry with `_github_ranges_is_valid_entry()` (built
+  on `src/utils.sh`'s `is_valid_ipv4_literal()`/`is_valid_ipv4_cidr()` per
+  Requirement 2, plus task 001's `/8` floor rejecting `/0`-`/7`), dedupes, and
+  treats an empty or over-256-entry (`GITHUB_RANGES_MAX_ENTRIES`, matching
+  task 001's cap) result as a failed source that falls through to the next
+  one -- an invalid/oversized fetch is therefore never written to the cache.
+  `resolve_github_cidrs()` never returns non-zero and prints empty on total
+  failure; a failed live fetch is `qecho`'d (informational), while a
+  missing/invalid vendored snapshot is a plain `echo ... 1>&2` warning
+  (packaging bug), per Requirement 4.
+  - **Bash-3.2 correction mid-implementation.** The first draft deduped via
+    `local -A seen=()` (an associative array), which is a bash 4+ feature.
+    `src/*.sh` runs host-side and this codebase's stated floor is macOS's
+    stock bash 3.2 (`CLAUDE.md`, `src/utils.sh`, `src/profiles.sh`,
+    `docs/ai-sandbox-profiles-spec.md`) -- confirmed the hard way: a real
+    `instances create` under `/bin/bash` (macOS system bash) failed with
+    `local: -A: invalid option` and cascading parse errors, while unit tests
+    run under Homebrew bash 5 stayed green and hid the bug entirely. Fixed by
+    replacing the associative-array dedup with a linear scan over the
+    bounded (<=257-element) `out` array, the same "plain array, deliberate
+    O(n^2)" precedent `docs/ai-sandbox-profiles-spec.md`'s declared-mounts
+    dedup already establishes. Re-verified directly under `/bin/bash`
+    (3.2.57) after the fix, both via a bare function call and a live
+    `instances create`.
+- `docker/github-meta-ipv4.txt` (new): vendored fallback snapshot, one IPv4
+  entry per line, header comment with source URL, fetch date (2026-09-24),
+  included keys, and the exact regeneration one-liner, per Requirement 5.
+  78 entries (the union of `.web`/`.api`/`.git`, well under the 256 cap),
+  including the Azure-fronted `172.182.252.133/32` design-note entry.
+- `src/index.sh`: `source ./github-ranges.sh` added alongside `./utils.sh`.
+  A new phase, gated on `CMD` in `create`/`start`/`enter`/`up`/`fix-ssh`
+  (Requirement 3), calls `resolve_github_cidrs()` and exports
+  `AI_SANDBOX_GITHUB_CIDRS` (empty string on every other command) before the
+  command-dispatch phase, i.e. before every `docker compose` invocation
+  including the `up`/other-verb catch-all forwarder and `do_create()`/
+  `fix_ssh()` in `src/create.sh`/`src/utils.sh`. `fix-ssh` is included
+  unconditionally rather than only "when it recreates": `fix_ssh()`
+  unconditionally force-recreates once past its own `ssh_preflight()` gate,
+  and that gate runs later than this phase, so there is nothing to
+  conditionally predict this early. Confirmed task 001's contract is
+  unchanged: `AI_SANDBOX_GITHUB_CIDRS` is not compared in
+  `running_config_matches()` and is not an `ai-sandbox`-service label; the
+  only compose wiring is the pre-existing `firewall-init` `environment:`
+  line from task 001.
+- `test/unit/github_ranges_resolver_spec.sh` (new): `Include`s
+  `bin/ai-sandbox.sh`, PATH-shims `curl` (a mock-bin script, matching
+  Requirement 7's "PATH-shimmed curl" wording and
+  `overlay_config_metacopy_verification_spec.sh`'s established mock-bin
+  convention) and uses a temp `XDG_CACHE_HOME`/`PROJECT_ROOT` plus the
+  `AI_SANDBOX_GITHUB_META_TTL_SECS` override -- 8 examples: fresh cache hit
+  makes no fetch; stale cache + successful fetch rewrites the cache; fetch
+  failure falls back to the stale cache; no cache + fetch failure falls back
+  to the vendored snapshot; invalid fetch output is rejected and not cached;
+  oversized (260-entry) fetch output is rejected and not cached; `actions`
+  entries are never included; and total failure (fetch fails, vendored
+  snapshot itself invalid) prints empty and still exits zero. `jq` is left
+  real throughout (already a hard host dependency).
+- `test/integration/github_egress_spec.sh` (new): `unique_instance_name`,
+  skippable via `AI_SANDBOX_SKIP_EGRESS_NET`, creates one `--mode static`
+  default instance (matching task 001's own smoke-test precedent) and
+  asserts from inside: a `curl --resolve github.com:443:<ip> https://github.com`
+  against an Azure-fronted `/32` reaches github.com regardless of DNS; ten
+  sequential plain `curl https://github.com` attempts all succeed; and
+  `https://example.org` is still blocked. The Azure-fronted `/32` is not
+  hardcoded -- `resolve_active_github_list()` reproduces the exact host-side
+  resolution (`source`s `bin/ai-sandbox.sh` with `__SOURCED__=1`, then calls
+  `resolve_github_cidrs()` directly) so the probe always targets whichever
+  IP this run's actual resolution landed on.
+
+**Validation.**
+- `npm install` (no-op, already current) and `make build` succeeded.
+- `make lint` passed clean (shellcheck across `src/`, `docker/`, `test/`,
+  including the two new files and `src/index.sh`'s edits).
+- `make test.unit`: 743 examples, 0 failures (735 pre-existing + 8 new
+  resolver examples; no regressions).
+- Live, staged HOME (`test/integration/support/stage-home.sh`):
+  `test/integration/github_egress_spec.sh` (3 examples, 0 failures),
+  `test/integration/network_allow_spec.sh` (8 examples, 0 failures),
+  `test/integration/allow_egress_spec.sh` (8 examples, 0 failures),
+  `test/integration/firewall_handshake_idempotent_start_spec.sh` (4
+  examples, 0 failures) -- 20 total live examples across the three
+  pre-existing files plus the new one shown here, all 0 failures (4
+  pre-existing, unrelated warnings about unasserted curl-timeout
+  stdout/stderr on other files' own "still blocks" examples -- not this
+  task's files, not regressions).
+- Requirement 6 (no-recreate), verified live end to end, not just by code
+  inspection: created a named instance (`instances create ghcheck --mode
+  static`), recorded both container IDs, then edited the host cache file
+  between two `start`s to change the resolved list twice (floor-only ->
+  floor+`203.0.113.5/32`; then floor+`203.0.113.5/32` -> floor+
+  `172.182.252.133/32`; then back to floor-only). Across all three `start`s,
+  `ai-sandbox-ghcheck`'s container ID (`docker inspect -f '{{.Id}}'`) never
+  changed, while `firewall-init`'s container ID changed every time
+  (`docker compose up -d` reruns the one-shot sidecar unconditionally, as
+  expected). Confirmed the running container's egress actually followed the
+  list, not just that firewall-init "succeeded": `docker exec ai-sandbox-
+  ghcheck curl --resolve github.com:443:172.182.252.133 https://github.com`
+  returned `200` while that entry was in the list, and `curl: (28)
+  Connection timed out` once the list was reverted to floor-only (negative
+  control) -- ruling out the floor CIDR or some other rule as the actual
+  cause of the `200`. Also confirmed via `docker inspect` that
+  `firewall-init`'s own `AI_SANDBOX_GITHUB_CIDRS` env value matched the
+  edited cache file exactly each time. All debug instances/volumes/cache
+  entries were deleted/cleaned up after the check.
+- Grep: `grep -n 'AI_SANDBOX_GITHUB_CIDRS' src/*.sh docker/*.yaml` shows the
+  export site in `src/index.sh` (plus the `source`/doc-comment references in
+  `src/github-ranges.sh`) and exactly the one pre-existing `firewall-init`
+  `environment:` line in `docker/docker-compose.yaml` -- no new compose
+  wiring was needed or added, since task 001 already landed it.
+  `grep -n '140.82.112.0/20' docker/init-firewall.sh` still shows the floor
+  (via `GITHUB_FLOOR_CIDR`, unchanged from task 001).
+- `detail`/`stop`/`delete` make no network call: confirmed by code
+  inspection of the `CMD` gate in `src/index.sh`, and live with a PATH-
+  shimmed `curl` that logs every invocation to a file (not stderr, since
+  `_github_ranges_fetch_meta()` itself redirects curl's stderr to
+  `/dev/null` by design) -- `detail`/`stop`/`delete` against a real instance
+  produced zero log entries, while a `start` on the same instance did call
+  `curl -fsS --max-time 5 https://api.github.com/meta` (confirmed present in
+  the call log), proving the gate discriminates correctly in both
+  directions rather than merely "coincidentally not calling curl."
+
+**Incidental `KMrt` coverage confirmed live.** `plan/notes/github-egress-
+design.md`'s flagged risk -- the meta `web`/`api`/`git` union includes
+`185.199.108.0/22`, the range serving `raw.githubusercontent.com`/
+`*.githubassets.com` -- is present in the live-fetched entry set this task's
+resolver actually returns (confirmed in the 78-entry live fetch performed
+while writing the vendored snapshot, and present in that snapshot itself).
+Unlike task 001 (which never wired a production value), this task's
+resolver is the first to make that incidental coverage real whenever
+`create`/`start`/`enter`/`up`/`fix-ssh` runs. `KMrt`'s own open question --
+which subdomains ai-sandbox actually needs -- remains unresolved; this task
+does not decide that question, it only reports that the coverage now
+exists in practice.
+
 ## Assumptions
 
 - Task 001 has landed. `AI_SANDBOX_GITHUB_CIDRS` (`|`-joined IPv4/CIDR list, empty means floor only) is consumed by `docker/init-firewall.sh` and wired onto `firewall-init` only.
