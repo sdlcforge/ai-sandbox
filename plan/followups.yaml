@@ -27,18 +27,6 @@ items:
         - effort:unspecified
         - plan/phase:firewall-enforcement
       text: 'DECIDED (2026-09-23): defer, revisit once --allow-egress lands its own CLI-delta. docs/architecture.md''s "Config persistence and restore" section documents a triad pattern (docker-compose environment: entry + ai.sandbox.<field> container label + running_config_matches() comparison dimension) for profile-derived env vars. AI_SANDBOX_NETWORK_ALLOW matches the environment: half but has no ai.sandbox.network-allow label and isn''t compared in running_config_matches()/surfaced in `ai-sandbox detail`. Not currently exploitable (network.allow has no CLI-delta yet, fully covered by PROFILE_COMPOSITION_HASH). Manager/user decision: do not implement or document now — plan/notes/investigation-findings.md already commits the --allow-egress phase to the same triad shape end-to-end, so this should be revisited (and closed for both dimensions together) once that CLI-delta work lands, not addressed in isolation now. BLOCKED pending --allow-egress''s own CLI-delta landing; do not pick this up standalone.'
-    - title: Integration specs broken by CLI-grammar drift
-      id: AQag
-      date: "2026-07-10"
-      tags:
-        - type:bug
-        - priority:unspecified
-        - effort:unspecified
-        - plan/phase:fix-orphaned-sidecar-teardown
-        - plan/phase:firewall-enforcement
-        - plan/phase:fix-dockerfile-path-drift
-        - plan/phase:concurrent-resource-namespacing
-      text: '[phase-01-fix-orphaned-sidecar-teardown/001-restore-config-for-teardown-commands.md; independently re-confirmed by phase-01-firewall-enforcement, phase-fix-dockerfile-path-drift, and phase-02-concurrent-resource-namespacing work] Several test/integration spec files are stale against the current CLI dispatch grammar, independent of any single task''s diff: (1) test/integration/docker_proxy_spec.sh and test/integration/clean_container_spec.sh invoke a CLI flag ordering (--profile docker start, --clean credtest start) that the current dispatch grammar rejects outright (src/options.sh arg-order bug), producing BeforeAll hook errors; (2) test/integration/lifecycle_spec.sh invokes the retired status command word (replaced by detail), falling through as an unknown per-name dispatch attempt with "Error: ''status'' is not a known instance or profile" -- the live CLI has no bare status command at all. Both are stale from an earlier CLI-grammar rewrite never propagated to these three spec files, and have been independently rediscovered multiple times since (most recently reconfirmed, and explicitly not pursued further as out-of-scope, by a 2026-07-26 task). Recommend a dedicated follow-up task to modernize docker_proxy_spec.sh/clean_container_spec.sh/lifecycle_spec.sh to the current CLI grammar so make test.integration can pass as a whole again.'
     - title: 'Round-4 efficiency: redundant inspect calls'
       id: j7jf
       date: "2026-07-10"
