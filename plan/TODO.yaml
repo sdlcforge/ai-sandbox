@@ -5,4 +5,14 @@ phases:
     - number: 1
       slug: github-cidr-hardening
       title: GitHub CIDR Egress Hardening
-      tasks: []
+      tasks:
+        - number: 1
+          slug: tighten-github-cidr-validation-floor
+          title: Tighten GitHub CIDR Validation Floor
+          path: phase-01-github-cidr-hardening/001-tighten-github-cidr-validation-floor.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
