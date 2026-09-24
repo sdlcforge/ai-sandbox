@@ -142,6 +142,22 @@ if should_restore_config "${CMD}"; then
     restore_saved_config
 fi
 
+# --- Phase: derive the ai.sandbox.profiles label ---
+# Pure function of the effective PROFILES array (sandbox_profiles_label(),
+# src/utils.sh), for every command -- not just `create` -- run after
+# restore_saved_config() above has settled PROFILES to its final value and
+# before compose-file assembly below interpolates it into the label.
+# Followup 9bYu / 5bp3(c): SANDBOX_PROFILES used to be assigned only in
+# src/options.sh's parse_options() Phase 4, and only for CMD=create, so it
+# rendered "" on every later command -- silently changing Compose's own
+# config-hash and recreating the container on a bare `start`/`enter` with no
+# confirm-before-recreate prompt (running_config_matches(), src/utils.sh,
+# now also compares this label as its own last field, closing that gap).
+# Already exported by parse_options() above; reassigning here keeps it
+# exported without a second `export` (bash retains the export attribute
+# across a plain reassignment in the same shell).
+SANDBOX_PROFILES="$(sandbox_profiles_label)"
+
 # --- Phase: resolve profiles ---
 # Run profile-installer.js to compose the requested (or default) profiles and
 # emit the resolved env block. Source PROFILE_* from it, assemble the effective
