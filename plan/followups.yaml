@@ -290,16 +290,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Pre-existing defect (predates this plan, since at least ecbf143): src/index.sh''s unrecognized-verb fall-through to docker compose never passes ${CMD} itself, so e.g. ''ai-sandbox <name> logs -f'' produces a dangling ''-f'' with no subcommand, and ''ai-sandbox <name> up'' produces no subcommand at all. Not touched by this task (out of file scope), but directly relevant to task 004''s integration round-trip coverage of the unrecognized-verb leg, which will hit it.'
-    - title: 'Behavior change worth knowing for task 005''s '
-      id: S6yV
-      date: "2026-09-05"
-      tags:
-        - type:ambiguity
-        - plan/phase:exec-transport-fidelity
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: 'Behavior change worth knowing for task 005''s integration harness: user-exec with no trailing command now reaches the shim, which prints ''sandbox-exec-shim: no command given'' and exits 2, where previously docker compose exec reported its own arity error - both are errors but text/code differ.'
     - title: Deliberately not covered (outside this task's
       id: FELG
       date: "2026-09-05"
