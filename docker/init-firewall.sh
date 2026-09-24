@@ -462,11 +462,56 @@ done < <(_resolve_github_cidrs)
 # of their own -- only their subdomains (e.g. raw.githubusercontent.com,
 # github.githubassets.com) do. They were `|| true` best-effort no-ops
 # granting zero actual egress, so they have been removed outright rather than
-# left in place. Whether ai-sandbox's traffic actually needs real
-# subdomain/wildcard coverage for github's web/asset domains -- and if so,
-# what the correct replacement host list would be -- remains an open,
-# undecided question; this cleanup does not answer it and no replacement
-# rules are added here.
+# left in place.
+#
+# RESOLVED (followups ciX4/KMrt, plan/phase-01-github-cidr-hardening task 006):
+# whether ai-sandbox's traffic actually needs real subdomain/wildcard coverage
+# for github's web/asset domains is no longer an open question -- investigated
+# and closed as "no action needed", not left stale. GitHub's own published
+# `https://api.github.com/meta` document already lists `185.199.108.0/22`
+# under its `.web` key, and this range is *already* part of the entry set
+# `_resolve_github_cidrs()` above applies whenever `AI_SANDBOX_GITHUB_CIDRS`
+# resolution succeeds (live fetch or the vendored `docker/github-meta-ipv4.txt`
+# fallback both carry it) -- no code change was needed. Re-verified at this
+# task's implementation time (2026-09-24): `dig +short A` for
+# raw.githubusercontent.com, github.githubassets.com,
+# objects.githubusercontent.com, and avatars.githubusercontent.com all
+# resolved exclusively inside the `185.199.108.0-185.199.111.255` block, and
+# RIPE whois for that block (`inetnum: 185.199.108.0 - 185.199.111.255`,
+# `netname: US-GITHUB-20170413`, `org: GitHub, Inc.`) confirms it is GitHub's
+# own dedicated allocation, not a shared CDN edge -- unlike the
+# registry.npmjs.org/Cloudflare situation above (section 2.6), so that
+# gating rationale does not transfer here and no capability gate is needed.
+# Independently, an empirical check of the actual in-container consumer --
+# `docker/rootfs/etc/cont-init.d/10-plugin-setup`'s `claude plugins
+# marketplace add`/`install` calls, the one place this project's own code
+# invokes third-party (Anthropic product) marketplace/plugin machinery under
+# this firewall -- found no traffic to any GitHub web/asset subdomain at all:
+# a real `ai-sandbox` instance was booted with a GitHub-hosted marketplace
+# (`https://github.com/anthropics/claude-plugins-official`) under the live
+# default-deny firewall, and `marketplace add`, `marketplace update`, `plugin
+# update`, and a fresh `plugin install` (confirmed to land real plugin file
+# content, not a metadata stub) were exercised while polling in-container
+# `ss -tn` output. Every observed connection landed on either
+# `140.82.112.0/20` (the existing GitHub floor) or `160.79.104.0/23`
+# (Anthropic's own API range) -- never on `185.199.108.0/22` or any other
+# unlisted host -- so the marketplace/plugin machinery does not appear to need
+# github.githubassets.com/raw.githubusercontent.com-style hosts directly; it
+# reaches GitHub only via ordinary git/web endpoints already inside the floor.
+# (Watching for logged `DROP`s via `dmesg`, this codebase's other established
+# empirical method, was attempted first but proved unusable in this specific
+# Docker-Desktop-for-macOS environment: even a deliberately-blocked
+# `curl https://1.1.1.1` -- confirmed blocked by its own connection timeout --
+# produced no visible kernel log line from a privileged sibling container
+# sharing the same VM kernel, so absence of a DROP line there cannot be used
+# as evidence one way or the other; the `ss -tn` connection-polling method
+# above was used instead and is the one this finding actually rests on.)
+# `src/tool-versions.sh`'s `raw.githubusercontent.com` fetches
+# (`resolve_and_download_tools()`) are a separate, unrelated case: they run
+# host-side during image build, before any container or its firewall exists,
+# so they were never subject to this allow-list in the first place. See
+# docs/architecture.md's "GitHub's range list" subsection for the
+# reader-facing version of this finding.
 #
 # anthropic.com and api.anthropic.com are allow-listed by CIDR
 # (160.79.104.0/23), the same rule shape as GitHub above, for an
