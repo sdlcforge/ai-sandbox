@@ -60,7 +60,7 @@ phases:
           done: false
           tier: sonnet-high
           git:
-            branch: null
+            branch: plan/lifecycle-egress-fixes-03-002
             commit: []
             merge: null
     - number: 4
