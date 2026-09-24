@@ -5,6 +5,7 @@ phases:
     - number: 1
       slug: test-grammar-hygiene
       title: Test-Suite Grammar Hygiene
+      diff_base: 9b9ca8ef4d1d2f0d84737eb41d749958689d1276
       tasks:
         - number: 1
           slug: modernize-stale-integration-spec-grammar
