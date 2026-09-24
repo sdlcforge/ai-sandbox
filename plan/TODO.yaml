@@ -67,7 +67,7 @@ phases:
           slug: document-github-subdomain-egress-coverage
           title: Document GitHub Subdomain Egress Coverage
           path: phase-01-github-cidr-hardening/006-document-github-subdomain-egress-coverage.md
-          done: false
+          done: true
           tier: sonnet-med
           digest: 'Re-verified 185.199.108.0/22 is GitHub''s own dedicated RIPE allocation and that raw.githubusercontent.com fetches in src/tool-versions.sh are host-side/out-of-scope. Booted a real disposable ai-sandbox instance with a GitHub-hosted marketplace under the live firewall and exercised marketplace-add/update plus a fresh plugin install while polling connections; observed traffic landed only on already-allow-listed GitHub floor and Anthropic ranges, no subdomain-specific traffic. Documented in docker/init-firewall.sh and docs/architecture.md. Outcome (b): no allow-list code change; followups ciX4/KMrt close as investigated, no action needed. make lint and make test.unit (743 examples) pass.'
           git:
