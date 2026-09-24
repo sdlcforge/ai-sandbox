@@ -54,7 +54,7 @@ phases:
             branch: plan/github-cidr-hardening-01-004
             commit:
                 - d44fc42
-            merge: null
+            merge: 31cf9c5
         - number: 5
           slug: investigate-dropped-profile-delete-output-flake
           title: Investigate Dropped-Profile Delete Output Flake
