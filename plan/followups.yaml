@@ -109,15 +109,6 @@ items:
         - effort:unspecified
         - plan/phase:add-host-passthrough
       text: '[phase-01-add-host-passthrough/004-host-access-visibility.md] The -u root fix is a correctness fix required for Requirement 2 to function, not optional hardening — worth confirming no other docker-exec-based diagnostic read in this codebase makes the same non-root-default assumption against a root-owned path on the firewall-handshake volume.'
-    - title: Determine real github subdomain coverage
-      id: KMrt
-      date: "2026-07-22"
-      tags:
-        - plan/phase:firewall-enforcement
-        - type:ambiguity
-        - priority:unspecified
-        - effort:unspecified
-      text: '[Follow-on from tZrJ''s cleanup, resolved 2026-07-22] docker/init-firewall.sh''s dead leading-dot/bare github web-asset allow-list entries (.github.com, githubusercontent.com/.githubusercontent.com, githubassets.com/.githubassets.com, .anthropic.com) have been removed since they were permanently non-functional (iptables -d has no wildcard syntax; the bare domains have no DNS record of their own). Whether ai-sandbox''s traffic actually needs egress to github''s web/asset subdomains (e.g. raw.githubusercontent.com, github.githubassets.com, *.github.com beyond the CIDR-covered git/web IPs) -- and if so, the correct explicit host list to allow -- is still undetermined. This is a judgment call requiring knowledge of what the sandboxed environment''s traffic profile actually touches, not a mechanical fix. (docker/init-firewall.sh)'
     - title: 'Generated-file manual edit: make/60-test.inte'
       id: ZTNl
       date: "2026-07-26"
