@@ -61,6 +61,7 @@ phases:
           path: phase-01-github-cidr-hardening/005-investigate-dropped-profile-delete-output-flake.md
           done: false
           tier: sonnet-med
+          digest: 'Reproduced the flake deterministically and confirmed root cause: docker volume rm/docker rm -f leak the removed-resource name to stdout on success, and qecho''s deleted message never prints because QUIET is unconditionally 1. Fixed by redirecting stdout on all 5 docker volume rm/docker rm -f call sites in delete and clean arms of src/index.sh, and updated the flaky assertion to check for empty stdout. All validations pass; full-suite''s other failures are pre-existing/environmental (Keychain access).'
           git:
             branch: plan/github-cidr-hardening-01-005
             commit:
