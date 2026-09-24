@@ -419,16 +419,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Behavior change worth knowing for task 005''s integration harness: user-exec with no trailing command now reaches the shim, which prints ''sandbox-exec-shim: no command given'' and exits 2, where previously docker compose exec reported its own arity error - both are errors but text/code differ.'
-    - title: Minor, contract-conformant observation not ac
-      id: Nhw6
-      date: "2026-09-05"
-      tags:
-        - type:ambiguity
-        - plan/phase:exec-transport-fidelity
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: 'Minor, contract-conformant observation not acted on: signal delivery and pid-file cleanup use -u root for both user-exec and root-exec per task 001''s explicit contract (needed for root-exec cleanup under the sticky-bit tmpfs); -u ${HOST_USER} would suffice for user-exec specifically, but this was left as designed.'
     - title: Three ai-sandbox:profile-*-homeddb6abe4 image
       id: oJjY
       date: "2026-09-05"
