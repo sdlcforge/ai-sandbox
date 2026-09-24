@@ -166,15 +166,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Per Requirement 3 (document the accepted limitation): two concurrent make test.integration runs will serialize (bounded ~180s wait) on these two files specifically — an accepted, intentional trade-off, not a regression, and not a complete instance of success criterion (b) for these two files. Visible for task 6''s full-suite live-run assessment.'
-    - title: New environmental finding (not previously tra
-      id: DCkM
-      date: "2026-07-26"
-      tags:
-        - type:ambiguity
-        - plan/phase:spec-rollout-and-followup-closure
-        - priority:unspecified
-        - effort:unspecified
-      text: 'New environmental finding (not previously tracked): clean_container_spec.sh cannot be positively validated from inside a dispatched coding-agent''s Bash-tool session because that session''s permission classifier denies direct Keychain reads that ensure_clean_slate_credentials() (src/credentials.sh) needs. Recommend filing a followup referencing src/credentials.sh and test/integration/clean_container_spec.sh so future validation runs know this file needs a genuine interactive terminal session with real Keychain access.'
     - title: make qa cannot serve as a single pass/fail ga
       id: Xp1s
       date: "2026-07-26"
