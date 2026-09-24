@@ -157,15 +157,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Concurrency limitation (deliberately deferred to phase 2/3 per plan): the fixed fixture path is not safe against two simultaneous staged-HOME make test.integration runs — both would target the same fixture directory and the same task-001-derived image tag. Not a defect in this task''s scope.'
-    - title: .claude/ pre-creation necessity unverified wi
-      id: Xa30
-      date: "2026-07-26"
-      tags:
-        - type:ambiguity
-        - plan/phase:test-isolation-foundation
-        - priority:unspecified
-        - effort:unspecified
-      text: '.claude/ pre-creation necessity unverified within this task''s own scope: kept per Requirement 3''s default-safe instruction, but this task''s validation never reaches an actual docker compose up/bind-mount step, so whether Docker/macOS auto-create behavior would have handled .claude/ gracefully on its own remains unconfirmed. Task 003/004 (which do exercise real container starts) are better positioned to confirm or refute.'
     - title: The dscl-unavailable fail-soft test case coul
       id: ralq
       date: "2026-07-26"
