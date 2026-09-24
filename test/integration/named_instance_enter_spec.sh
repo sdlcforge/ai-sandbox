@@ -56,7 +56,11 @@ Describe 'Named-instance enter' integration
     End
 
     It 'leaves the container running'
-      When call ./bin/ai-sandbox.sh --quiet enter-test status
+      # `status` is a retired verb -- it is no longer in PER_INSTANCE_COMMANDS
+      # and falls through to `docker compose status`, which fails. `detail`
+      # is the current spelling; see lifecycle_spec.sh's identical `--quiet
+      # detail` / 'running' assertion.
+      When call ./bin/ai-sandbox.sh --quiet enter-test detail
       The output should include 'running'
     End
   End

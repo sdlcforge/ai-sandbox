@@ -8,13 +8,19 @@
 # allow-lists remain blocked -- i.e. this task's wiring is additive, not a
 # hole in default-deny.
 #
-# Flag placement note: the command word comes first, then `--profile` /
-# `--add-marketplace`, e.g. `start --profile na-test --quiet` -- matching
-# README.md's documented `ai-sandbox start --profile base --profile docker`
-# form. Flags placed *before* the command word (the form
-# docker_proxy_spec.sh uses) currently make src/options.sh misparse the
-# first flag as the sandbox name; see this task's own report for the
-# pre-existing-bug writeup (out of this task's file scope to fix).
+# Grammar note: `user-exec` is a forwarding verb -- once it resolves as the
+# command, every later token is opaque passthrough to the inner command and
+# is never matched against ai-sandbox's own flags (see src/options.sh's
+# header comment and README.md's "Passthrough boundary and the
+# end-of-options marker"). `--quiet` is one of the four prescan flags and
+# goes before the sandbox name (`--quiet "<name>" user-exec ...`), matching
+# the convention in argv_passthrough_spec.sh and declared_mounts_spec.sh.
+# The `--profile`/`--add-marketplace` flags used at `instances create` time
+# are not re-passed on the `user-exec` calls below: each instance is already
+# created with them, and a bare `user-exec` (no config-changing flags on
+# this invocation) goes through restore_saved_config() (src/utils.sh),
+# which rehydrates the create-time profiles/marketplaces for compose-file
+# assembly.
 Describe 'network.allow / marketplace-derived firewall rules' integration
   Describe 'profile network.allow' integration
     # Inject a throwaway profile via XDG_CONFIG_HOME (same technique
@@ -65,16 +71,16 @@ EOF
 
     It 'reaches a network.allow-listed host on port 443'
       Skip if 'network probe opted out via AI_SANDBOX_SKIP_EGRESS_NET' [ -n "${AI_SANDBOX_SKIP_EGRESS_NET:-}" ]
-      When call ./bin/ai-sandbox.sh "${instance_name}" user-exec --profile base --profile mirror --profile "${na_profile}" \
-        --quiet zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://example.com"
+      When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec \
+        zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://example.com"
       The output should include '200'
       The status should be success
     End
 
     It 'still blocks a host that is not in network.allow'
       Skip if 'network probe opted out via AI_SANDBOX_SKIP_EGRESS_NET' [ -n "${AI_SANDBOX_SKIP_EGRESS_NET:-}" ]
-      When call ./bin/ai-sandbox.sh "${instance_name}" user-exec --profile base --profile mirror --profile "${na_profile}" \
-        --quiet zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://example.org"
+      When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec \
+        zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://example.org"
       The status should not be success
     End
   End
@@ -109,16 +115,16 @@ EOF
 
     It 'reaches the --add-marketplace host on port 443'
       Skip if 'network probe opted out via AI_SANDBOX_SKIP_EGRESS_NET' [ -n "${AI_SANDBOX_SKIP_EGRESS_NET:-}" ]
-      When call ./bin/ai-sandbox.sh "${instance_name}" user-exec --add-marketplace "${mp_ref}" \
-        --quiet zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://example.net"
+      When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec \
+        zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://example.net"
       The output should include '200'
       The status should be success
     End
 
     It 'still blocks a host that is neither default-allowed nor the marketplace host'
       Skip if 'network probe opted out via AI_SANDBOX_SKIP_EGRESS_NET' [ -n "${AI_SANDBOX_SKIP_EGRESS_NET:-}" ]
-      When call ./bin/ai-sandbox.sh "${instance_name}" user-exec --add-marketplace "${mp_ref}" \
-        --quiet zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://example.org"
+      When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec \
+        zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://example.org"
       The status should not be success
     End
   End

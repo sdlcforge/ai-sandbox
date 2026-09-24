@@ -72,7 +72,19 @@
 #                   short-circuit can reuse it instead of re-resolving (which
 #                   would double the docker ps -a round trip on every
 #                   per-name invocation).
-#   SANDBOX_PROFILES — comma-joined list of --profile values from a `create` invocation
+#   SANDBOX_PROFILES — initialized empty here; NOT assigned in this function
+#                   any more (followup 9bYu / 5bp3(c)). src/index.sh's
+#                   sandbox_profiles_label() (src/utils.sh) derives its real
+#                   value from the effective PROFILES array, comma-joined,
+#                   for every command -- run after restore_saved_config() has
+#                   settled PROFILES to its final value, so the
+#                   ai.sandbox.profiles label (docker/docker-compose.yaml) is
+#                   a pure function of the instance's persisted profile list
+#                   regardless of which verb was typed. Previously this was
+#                   assigned only in this function's own Phase 4, and only
+#                   for CMD=create, so it rendered empty on every later
+#                   command -- silently changing Compose's own config-hash
+#                   and recreating the container on a bare start/enter.
 #   CMD           — subcommand (e.g. "create", "ls", "enter", "detail", "stop").
 #                   "detail" is the sole spelling for the status-report verb —
 #                   there is no remaining alias or normalization step.
@@ -923,11 +935,15 @@ function parse_options() {
         # needed).
     fi
 
-    # --- Phase 4: build SANDBOX_PROFILES from PROFILES (for `create`) ---
-    if [ "${CMD}" = "create" ] && [ "${#PROFILES[@]}" -gt 0 ]; then
-        local IFS=,
-        SANDBOX_PROFILES="${PROFILES[*]}"
-    fi
+    # Phase 4 (build SANDBOX_PROFILES from PROFILES, for `create` only) was
+    # removed here (followup 9bYu / 5bp3(c)): it left SANDBOX_PROFILES empty
+    # on every non-`create` command, so the ai.sandbox.profiles label
+    # (docker/docker-compose.yaml) rendered "" on a bare start/enter of a
+    # profile-created instance, changing Compose's own config-hash and
+    # silently recreating the container. src/index.sh now derives
+    # SANDBOX_PROFILES for every command via sandbox_profiles_label()
+    # (src/utils.sh), after restore_saved_config() has settled PROFILES to
+    # its final, persisted value -- see that function's own comment.
 
     # --- Phase 5: QUIET default ---
     if [ -z "${QUIET}" ]; then

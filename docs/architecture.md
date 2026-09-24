@@ -86,7 +86,7 @@ a clearly commented block in `src/index.sh` and only runs when it applies:
    two-word `instances`/`profiles` grammar).
 2. **Short-circuits** — a name that resolves to a profile short-circuits
    immediately to `detail`/`delete` (the only profile-appropriate verbs, gated
-   by the per-name resolve-then-verb-gate mechanism described in step 10
+   by the per-name resolve-then-verb-gate mechanism described in step 11
    below); `profiles ls`, `profiles create`, `help`, and `kill-local-ai` never
    touch Docker or the rest of the pipeline; `ls` and `instances ls` also
    short-circuit here but call `docker ps -a` (with stderr suppressed so they
@@ -111,7 +111,13 @@ a clearly commented block in `src/index.sh` and only runs when it applies:
 9. **Tool downloads** (`tool-versions.sh`) — only for build-related commands;
    resolves language runtime versions and caches tarballs the Dockerfile
    `COPY`s in.
-10. **Dispatch** — noun words are parsed first: `ls` for the bare grouped
+10. **Resolve GitHub egress ranges** (`github-ranges.sh`) — only for
+    `create`/`start`/`enter`/`up`/`fix-ssh`; calls `resolve_github_cidrs()`
+    and exports the result as `AI_SANDBOX_GITHUB_CIDRS` before any
+    `docker compose` invocation. Every other command exports it empty and
+    pays no network call. See [Rule shape](#egress-firewall-default-deny-enforced-by-a-privilege-isolated-sidecar)
+    below for what the sidecar does with the resolved list.
+11. **Dispatch** — noun words are parsed first: `ls` for the bare grouped
     `Instances:`/`Profiles:` listing, and `instances ls`/`profiles
     ls`/`profiles create <name>` short-circuit ahead of the Docker pre-flight
     (step 3 above), same as step 2 above. `instances create <name>` does
@@ -473,10 +479,13 @@ moment before the pending halt stops them. The image defines none today.
 
 **Rule shape.** The final ruleset is a list of explicit `ACCEPT` entries —
 loopback, the configured DNS resolvers, GitHub
-(matched by its stable, long-published CIDR rather than a single resolved IP,
-since GitHub sits behind heavily weighted DNS round-robin and a one-shot
-hostname resolution would allow-list only whichever backend happened to
-answer first), Anthropic (also matched by CIDR, `160.79.104.0/23`, for an
+(matched by an unconditional `140.82.112.0/20` floor CIDR plus a
+dynamically host-resolved list of GitHub's other published IPv4 ranges —
+see "GitHub's range list" below — rather than a single resolved IP, since
+GitHub sits behind heavily weighted DNS round-robin, including several
+Azure-fronted addresses outside that floor, and a one-shot hostname
+resolution would allow-list only whichever backend happened to answer
+first), Anthropic (also matched by CIDR, `160.79.104.0/23`, for an
 independent reason: Anthropic's own published documentation states this
 range "will not change without notice" and ARIN whois confirms it as a
 direct allocation to Anthropic, PBC — a single rule covers both
@@ -513,6 +522,42 @@ surface) closes the equivalent IPv6 gap, guarded so a host without
 restricted; `INPUT`/`FORWARD` keep their default `ACCEPT` policy, since
 return traffic on already-established outbound connections isn't gated by
 the `OUTPUT` restriction either way.
+
+**GitHub's range list.** `github.com` and its Azure-fronted endpoints don't
+sit behind one narrow CIDR the way Anthropic's API does, and the old
+single, hand-maintained `140.82.112.0/20` rule missed a meaningful share of
+what `github.com` actually resolves to. `140.82.112.0/20` is kept as an
+unconditional floor — applied regardless of any other input, so an unset or
+empty range list can never regress below that baseline — and every command
+that brings the `firewall-init` sidecar up (`create`, `start`, `enter`,
+`up`, and `fix-ssh`) additionally resolves a dynamic list of GitHub's own
+published IPv4 ranges, host-side, and exports it as `AI_SANDBOX_GITHUB_CIDRS`
+(a `|`-joined list, empty meaning "floor only"), consumed only by that
+sidecar — see [Env-var passthrough pattern](#capability-driven-dynamic-firewall-rules)
+below for why this is the one variable in this family declared on
+`firewall-init` alone. `src/github-ranges.sh`'s `resolve_github_cidrs()`
+produces the list from the IPv4 entries of the `web`, `api`, and `git` keys
+of GitHub's own `https://api.github.com/meta` document — never the
+`actions` key (thousands of broad, shared Azure CIDRs not specific to
+GitHub) or `importer` — deduplicated and capped, currently landing in the
+high 70s to low 90s of entries (78 in the repo's vendored snapshot)
+depending on what GitHub currently publishes. It tries, in order: a fresh
+cache under `${XDG_CACHE_HOME:-$HOME/.cache}/ai-sandbox/` (TTL on the order
+of 24h, overridable for testing); a short-timeout live fetch of the meta
+document, which refreshes the cache on success; the stale cache if the
+fetch fails; and, if there is no cache at all, a git-tracked vendored
+snapshot (`docker/github-meta-ipv4.txt`) shipped in the repo. Every
+entry from every source — live-fetched, cached, or vendored — is validated
+as well-formed IPv4 or IPv4 CIDR before use, and `docker/init-firewall.sh`
+re-validates each entry it receives a second time and applies the same
+three port rules (22, 443, 80) to the staging chain for each distinct,
+validated, non-floor entry, exactly as it already does for the floor CIDR.
+Resolution is never fatal and never blocks `start`/`create`: a failure at
+any stage simply falls through to the next source, and a boot with none of
+them reachable still gets the `140.82.112.0/20` floor. Every other
+per-instance command (`detail`, `stop`, `delete`, `clean`, `user-exec`,
+`root-exec`, `attach`, `build`, `ls`) skips resolution entirely and exports
+the variable empty, so those commands never pay the network call.
 
 *When* that ruleset takes effect matters as much as what it contains,
 because a raw `docker exec` into `ai-sandbox` never passes through the
@@ -605,6 +650,22 @@ symmetry with the other `CLI_*`-derived vars in this block, and to feed
 `CLI_ADD_HOST` directly from the separate `ai.sandbox.config` label's
 `add_host` field, independent of `AI_SANDBOX_ADD_HOST` (see "Why restore and
 matches don't read the same labels" in that same section).
+
+`AI_SANDBOX_GITHUB_CIDRS` (the host-resolved GitHub range list — see
+"GitHub's range list" under [Egress firewall](#egress-firewall-default-deny-enforced-by-a-privilege-isolated-sidecar)
+above) is a second exception to the "declared on both services" shape, in
+the opposite direction from `AI_SANDBOX_ADD_HOST`: it's declared **only** on
+the `firewall-init` service, never on `ai-sandbox`. `docker/init-firewall.sh`
+is the only script that ever reads it, and it only ever runs in that
+sidecar; declaring it on `ai-sandbox` too would make a value that
+legitimately changes between otherwise-identical invocations (a refreshed
+cache, a newly published GitHub range) part of that service's own Compose
+config-hash, and a config-hash change recreates the container — the same
+silent-recreate failure mode `ai.sandbox.profiles` closes for the
+profile-list dimension (see [Config persistence and
+restore](#config-persistence-and-restore) below). `AI_SANDBOX_GITHUB_CIDRS`
+is not compared by `running_config_matches()` and has no `ai.sandbox.*`
+label of its own, for the same reason.
 
 **host-access resolution-failure visibility.** `host-access`'s fail-soft
 behavior — log-and-skip when `getent ahostsv4 host.docker.internal` returns
@@ -704,8 +765,10 @@ non-fatal to boot.
 `docker/init-firewall.sh` gained a new, always-on rule (section "2.5")
 allow-listing `proxy.golang.org` on port 443, resolved via `getent ahostsv4`
 at every container boot rather than via a hardcoded CIDR: unlike GitHub
-(`140.82.112.0/20`) and Anthropic (`160.79.104.0/23`), Google publishes no
-narrow, dedicated, stable CIDR specifically for `proxy.golang.org` — its own
+(a small, GitHub-attributed set of published CIDRs anchored by a
+`140.82.112.0/20` floor — see "GitHub's range list" above) and Anthropic
+(`160.79.104.0/23`), Google publishes no narrow, dedicated, stable CIDR
+specifically for `proxy.golang.org` — its own
 published ranges are broad, shared-service Google Cloud netblocks spanning
 far more than this one host, and hardcoding one of those on a guess would be
 exactly the CIDR-breadth risk flagged by open followup `eDtU`. This entry
@@ -1627,16 +1690,17 @@ dropping (with a warning) any entry that fails.
 container's labels against the current invocation's freshly-resolved
 effective values across the full derived-config dimension set: image tag,
 `ai.sandbox.profile-hash`, `ai.sandbox.mode`, `ai.sandbox.no-isolate-config`,
-`ai.sandbox.docker-proxy`, `ai.sandbox.clean-slate`, and ten additional
+`ai.sandbox.docker-proxy`, `ai.sandbox.clean-slate`, and eleven additional
 derived labels — `ai.sandbox.marketplaces`, `ai.sandbox.plugins`,
 `ai.sandbox.enable-all-plugins`, `ai.sandbox.allow-egress`,
 `ai.sandbox.static-playground`, `ai.sandbox.add-host`, `ai.sandbox.mounts`,
 `ai.sandbox.lan-cidr`, `ai.sandbox.host-listen-ports`,
-`ai.sandbox.claude-credentials` — compared against the effective
+`ai.sandbox.claude-credentials`, `ai.sandbox.profiles` — compared against the
+effective
 `AI_SANDBOX_MARKETPLACES`/`AI_SANDBOX_PLUGINS`/`AI_SANDBOX_ENABLE_ALL_PLUGINS`/
 `AI_SANDBOX_ALLOW_EGRESS`/`STATIC_PLAYGROUND`/`AI_SANDBOX_ADD_HOST`/
 `AI_SANDBOX_MOUNTS`/`AI_SANDBOX_LAN_CIDR`/`AI_SANDBOX_HOST_LISTEN_PORTS`/
-`AI_SANDBOX_CLAUDE_CREDENTIALS`
+`AI_SANDBOX_CLAUDE_CREDENTIALS`/`SANDBOX_PROFILES`
 values (the first three
 are the same values the container's `10-plugin-setup` init consumes;
 `AI_SANDBOX_ALLOW_EGRESS` and `AI_SANDBOX_ADD_HOST` are simply
@@ -1658,12 +1722,22 @@ editing a profile's `mounts:` list is what changes it, and both sides are
 compared in `${...:-}` default form so a container created before the label
 existed compares equal instead of provoking a spurious recreate prompt;
 `ai.sandbox.lan-cidr`/`ai.sandbox.host-listen-ports`
-are covered separately below). The enumeration above is in the `docker
-inspect` format string's own field order, and `ai.sandbox.claude-credentials`
-sits LAST in it deliberately: appending the newest dimension rather than
-slotting it in beside the other booleans leaves every field position ahead of
-it unchanged, so the positional `IFS` read that unpacks the single inspect
-line — and every already-running container's label set — stays aligned.
+are covered separately below; `ai.sandbox.profiles` is the odd one out in
+yet another direction — like `ai.sandbox.mounts` it carries no
+`ai.sandbox.config` entry of its own, but unlike `ai.sandbox.mounts` it is
+not profile *content*, it's the effective `PROFILES` name list itself,
+comma-joined by `sandbox_profiles_label()` (`src/utils.sh`) for every
+command after `restore_saved_config()` runs, so a genuine profile-list
+change — an explicit `--profile` override, or a restored profile
+`restore_saved_config()` had to drop as unresolvable — is caught here
+instead of silently recreating (followup `9bYu` / `5bp3(c)`)). The
+enumeration above is in the `docker inspect` format string's own field
+order, and `ai.sandbox.profiles` sits LAST in it deliberately (a change from
+before this task, when `ai.sandbox.claude-credentials` held that position):
+appending the newest dimension rather than slotting it in beside the other
+fields leaves every field position ahead of it unchanged, so the positional
+`IFS` read that unpacks the single inspect line — and every already-running
+container's label set — stays aligned.
 An explicit invocation that changes any of
 these (e.g. `enter --add-marketplace NEW`, `enter --allow-egress
 1.2.3.4:443`, `enter --add-host myhost:10.0.0.5`, or `enter

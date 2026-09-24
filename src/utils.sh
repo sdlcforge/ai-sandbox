@@ -1168,6 +1168,35 @@ function restore_saved_config() {
     fi
 }
 
+# Derive the ai.sandbox.profiles label value (docker/docker-compose.yaml)
+# from the effective PROFILES array, comma-joined in invocation order --
+# byte-for-byte the same join `create` has always produced (`local IFS=,`;
+# "${PROFILES[*]}"), so a pre-existing instance's persisted label still
+# compares equal after this fix. Echoes "" for an empty PROFILES array.
+#
+# Called from src/index.sh for EVERY command, not just `create`, after
+# restore_saved_config() above has run and PROFILES holds its final, settled
+# value -- this invocation's own --profile flags on `create`, or the prior
+# create's persisted list restored from the ai.sandbox.config label's
+# `profiles` field on every other command. Closes followup 9bYu / 5bp3(c):
+# SANDBOX_PROFILES used to be assigned only in src/options.sh's
+# parse_options() Phase 4, and only for CMD=create, so it rendered "" on
+# every later command. That changed the label's interpolated value, which
+# changed Compose's own config-hash and silently recreated the container on
+# a bare `start`/`enter` -- and running_config_matches() (below) didn't
+# compare this label either, so the confirm-before-recreate gate never
+# fired. Making this label a pure function of PROFILES, computed
+# identically regardless of which verb was typed, is the other half of that
+# fix.
+function sandbox_profiles_label() {
+    if [ "${#PROFILES[@]}" -eq 0 ]; then
+        echo ""
+        return 0
+    fi
+    local IFS=,
+    echo "${PROFILES[*]}"
+}
+
 # Return 0 if the running container's image + config-relevant labels match the
 # current invocation's composition, 1 if they differ, 2 if no container is
 # running. Reads AI_SANDBOX_IMAGE_TAG / PROFILE_COMPOSITION_HASH / EFFECTIVE_MODE
@@ -1175,7 +1204,7 @@ function restore_saved_config() {
 # AI_SANDBOX_MARKETPLACES / AI_SANDBOX_PLUGINS / AI_SANDBOX_ENABLE_ALL_PLUGINS /
 # AI_SANDBOX_ALLOW_EGRESS / STATIC_PLAYGROUND / AI_SANDBOX_ADD_HOST /
 # AI_SANDBOX_MOUNTS / AI_SANDBOX_LAN_CIDR / AI_SANDBOX_HOST_LISTEN_PORTS /
-# AI_SANDBOX_CLAUDE_CREDENTIALS from
+# AI_SANDBOX_CLAUDE_CREDENTIALS / SANDBOX_PROFILES from
 # caller scope. The
 # allow-egress-through-add-host group completes the derived-value comparison
 # to the full effective-config dimension set (design note
@@ -1229,17 +1258,34 @@ function restore_saved_config() {
 # single-file bind is genuinely not interchangeable with one that does not.
 # What is deliberately NOT compared is the token: rotating it rewrites the
 # per-instance artifact in place and Claude Code's credentials-file mtime poll
-# picks the new value up live, so a rotation must not prompt a recreate. Read
-# last (a 16th field appended after host-listen-ports rather than inserted
-# among the config-input labels) so every container created before this label
-# existed keeps its existing field alignment; `:-false` on both sides then
-# makes such a container compare equal to a current invocation with no
-# credential rather than false-positiving a recreate prompt.
+# picks the new value up live, so a rotation must not prompt a recreate. It
+# was, until this task, read last -- a 16th field appended after
+# host-listen-ports rather than inserted among the config-input labels -- so
+# every container created before this label existed keeps its existing field
+# alignment; `:-false` on both sides then makes such a container compare
+# equal to a current invocation with no credential rather than
+# false-positiving a recreate prompt.
+#
+# SANDBOX_PROFILES / ai.sandbox.profiles (followup 9bYu / 5bp3(c)) is now
+# APPENDED as the 17th and final field, after ai.sandbox.claude-credentials,
+# for the identical field-order-preservation reason: every field position
+# ahead of it -- including every already-running container's label set --
+# stays aligned. Unlike every other comparison above, this label is not part
+# of the ai.sandbox.config JSON record and is not itself what restores
+# PROFILES on a bare start/enter (that comes from the record's own
+# `profiles` field via restore_saved_config() above); rather,
+# src/index.sh derives it from the same effective PROFILES array via
+# sandbox_profiles_label() (this file, above) for every command, so it's
+# compared here the same way ai.sandbox.mounts is -- a derived label with no
+# ai.sandbox.config entry of its own, `:-` defaults on both sides so a
+# container created before this comparison existed compares equal to a
+# current invocation with the same (possibly empty) profile list.
 function running_config_matches() {
     is_container_running || return 2
     local cur_image cur_hash cur_mode cur_no_isolate cur_proxy cur_clean ctr_name
     local cur_marketplaces cur_plugins cur_enable_all cur_allow_egress cur_static_playground
     local cur_add_host cur_mounts cur_lan_cidr cur_host_ports cur_claude_credentials
+    local cur_profiles
     local sep fmt line
     ctr_name="$(sandbox_container_name)"
 
@@ -1254,13 +1300,18 @@ function running_config_matches() {
     # label set. A pipe is out too: marketplace/plugin/allow-egress/add-host
     # label values already use '|' as their own internal join delimiter (see
     # AI_SANDBOX_MARKETPLACES in src/index.sh).
+    #
+    # ai.sandbox.profiles is appended LAST (17th field, after
+    # ai.sandbox.claude-credentials) rather than inserted among the other
+    # fields -- see the function header comment above for why field order is
+    # load-bearing here.
     sep=$'\x1f'
-    fmt="{{.Config.Image}}${sep}{{index .Config.Labels \"ai.sandbox.profile-hash\"}}${sep}{{index .Config.Labels \"ai.sandbox.mode\"}}${sep}{{index .Config.Labels \"ai.sandbox.no-isolate-config\"}}${sep}{{index .Config.Labels \"ai.sandbox.docker-proxy\"}}${sep}{{index .Config.Labels \"ai.sandbox.clean-slate\"}}${sep}{{index .Config.Labels \"ai.sandbox.marketplaces\"}}${sep}{{index .Config.Labels \"ai.sandbox.plugins\"}}${sep}{{index .Config.Labels \"ai.sandbox.enable-all-plugins\"}}${sep}{{index .Config.Labels \"ai.sandbox.allow-egress\"}}${sep}{{index .Config.Labels \"ai.sandbox.static-playground\"}}${sep}{{index .Config.Labels \"ai.sandbox.add-host\"}}${sep}{{index .Config.Labels \"ai.sandbox.mounts\"}}${sep}{{index .Config.Labels \"ai.sandbox.lan-cidr\"}}${sep}{{index .Config.Labels \"ai.sandbox.host-listen-ports\"}}${sep}{{index .Config.Labels \"ai.sandbox.claude-credentials\"}}"
+    fmt="{{.Config.Image}}${sep}{{index .Config.Labels \"ai.sandbox.profile-hash\"}}${sep}{{index .Config.Labels \"ai.sandbox.mode\"}}${sep}{{index .Config.Labels \"ai.sandbox.no-isolate-config\"}}${sep}{{index .Config.Labels \"ai.sandbox.docker-proxy\"}}${sep}{{index .Config.Labels \"ai.sandbox.clean-slate\"}}${sep}{{index .Config.Labels \"ai.sandbox.marketplaces\"}}${sep}{{index .Config.Labels \"ai.sandbox.plugins\"}}${sep}{{index .Config.Labels \"ai.sandbox.enable-all-plugins\"}}${sep}{{index .Config.Labels \"ai.sandbox.allow-egress\"}}${sep}{{index .Config.Labels \"ai.sandbox.static-playground\"}}${sep}{{index .Config.Labels \"ai.sandbox.add-host\"}}${sep}{{index .Config.Labels \"ai.sandbox.mounts\"}}${sep}{{index .Config.Labels \"ai.sandbox.lan-cidr\"}}${sep}{{index .Config.Labels \"ai.sandbox.host-listen-ports\"}}${sep}{{index .Config.Labels \"ai.sandbox.claude-credentials\"}}${sep}{{index .Config.Labels \"ai.sandbox.profiles\"}}"
     line="$(docker inspect -f "${fmt}" "${ctr_name}" 2>/dev/null || true)"
     IFS="${sep}" read -r cur_image cur_hash cur_mode cur_no_isolate cur_proxy \
         cur_clean cur_marketplaces cur_plugins cur_enable_all cur_allow_egress \
         cur_static_playground cur_add_host cur_mounts cur_lan_cidr cur_host_ports \
-        cur_claude_credentials <<< "${line}"
+        cur_claude_credentials cur_profiles <<< "${line}"
 
     [ "${cur_image}" = "${AI_SANDBOX_IMAGE_TAG:-}" ] || return 1
     [ "${cur_hash}" = "${PROFILE_COMPOSITION_HASH:-}" ] || return 1
@@ -1290,6 +1341,14 @@ function running_config_matches() {
     # Mirror-mode Claude credential presence (phase-08/003) -- see the
     # function header for why presence, and only presence, is compared.
     [ "${cur_claude_credentials:-false}" = "${AI_SANDBOX_CLAUDE_CREDENTIALS:-false}" ] || return 1
+    # Effective profile list (followup 9bYu / 5bp3(c)) -- see the function
+    # header comment above for why this is appended last. Closes the gate
+    # gap: a genuine profile-list change (an explicit `start --profile X`
+    # against an instance created without it, or a restored profile that
+    # restore_saved_config() dropped as unresolvable) is now detected here
+    # and prompts through confirm_stop_running() instead of silently
+    # recreating.
+    [ "${cur_profiles:-}" = "${SANDBOX_PROFILES:-}" ] || return 1
     return 0
 }
 

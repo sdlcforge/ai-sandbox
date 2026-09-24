@@ -4,6 +4,7 @@
 set -euo pipefail
 
 source ./utils.sh
+source ./github-ranges.sh
 source ./plugin-conflicts.sh
 source ./volume-override.sh
 source ./tool-versions.sh
@@ -141,6 +142,22 @@ PROJECT_ROOT="$(cd -P "${SCRIPT_DIR}/.." && pwd)"
 if should_restore_config "${CMD}"; then
     restore_saved_config
 fi
+
+# --- Phase: derive the ai.sandbox.profiles label ---
+# Pure function of the effective PROFILES array (sandbox_profiles_label(),
+# src/utils.sh), for every command -- not just `create` -- run after
+# restore_saved_config() above has settled PROFILES to its final value and
+# before compose-file assembly below interpolates it into the label.
+# Followup 9bYu / 5bp3(c): SANDBOX_PROFILES used to be assigned only in
+# src/options.sh's parse_options() Phase 4, and only for CMD=create, so it
+# rendered "" on every later command -- silently changing Compose's own
+# config-hash and recreating the container on a bare `start`/`enter` with no
+# confirm-before-recreate prompt (running_config_matches(), src/utils.sh,
+# now also compares this label as its own last field, closing that gap).
+# Already exported by parse_options() above; reassigning here keeps it
+# exported without a second `export` (bash retains the export attribute
+# across a plain reassignment in the same shell).
+SANDBOX_PROFILES="$(sandbox_profiles_label)"
 
 # --- Phase: resolve profiles ---
 # Run profile-installer.js to compose the requested (or default) profiles and
@@ -754,6 +771,35 @@ export AI_SANDBOX_HOST_LISTEN_PORTS
 if [ "${CMD}" = "enter" ] || [ "${CMD}" = "start" ] || [ "${CMD}" = "up" ] || [ "${CMD}" = "build" ] || [ "${CMD}" = "create" ]; then
     resolve_and_download_tools
 fi
+
+# --- Phase: resolve AI_SANDBOX_GITHUB_CIDRS (host-side; task
+# phase-03-github-egress-robustness/002-source-github-ranges-from-meta.md) ---
+# Only for commands that bring the firewall-init sidecar up -- Requirement 3:
+# resolve_github_cidrs() (src/github-ranges.sh), which may make a short-timeout
+# network call on a cache miss, is otherwise skipped entirely, so
+# detail/stop/delete/clean/user-exec/root-exec/attach/build/ls never pay for
+# it. fix-ssh always force-recreates both containers via `docker compose up
+# -d --force-recreate` whenever it gets past its own ssh_preflight() gate
+# (see fix_ssh(), src/utils.sh) -- that gate runs later, well after this
+# phase, so fix-ssh is included here unconditionally rather than trying to
+# predict its outcome this early.
+#
+# Exported unconditionally (even when empty) immediately below, before any
+# docker compose invocation below this point, and consumed ONLY by the
+# firewall-init service's environment: block in docker/docker-compose.yaml --
+# never by the ai-sandbox service, which would otherwise change that
+# service's Compose config-hash on every list change and silently recreate
+# the user's container (the 9bYu bug class; task 001's landed contract, see
+# plan/notes/github-egress-design.md). For the same reason, this is
+# deliberately never added to running_config_matches() (src/utils.sh) or to
+# any ai-sandbox-service label.
+if [ "${CMD}" = "create" ] || [ "${CMD}" = "start" ] || [ "${CMD}" = "enter" ] \
+    || [ "${CMD}" = "up" ] || [ "${CMD}" = "fix-ssh" ]; then
+    AI_SANDBOX_GITHUB_CIDRS="$(resolve_github_cidrs)"
+else
+    AI_SANDBOX_GITHUB_CIDRS=""
+fi
+export AI_SANDBOX_GITHUB_CIDRS
 
 # --- Phase: command dispatch ---
 
