@@ -11,7 +11,7 @@ phases:
           slug: tighten-github-cidr-validation-floor
           title: Tighten GitHub CIDR Validation Floor
           path: phase-01-github-cidr-hardening/001-tighten-github-cidr-validation-floor.md
-          done: false
+          done: true
           tier: sonnet-med
           digest: 'Tightened the GitHub CIDR allow-list floor from /8 to /16 consistently across docker/init-firewall.sh''s _is_valid_github_cidr_entry() and src/github-ranges.sh''s _github_ranges_is_valid_entry(), per followup l27x. Updated comments/contract block/skip-log line, updated boundary tests, added new resolver spec example. Re-ran vendored-snapshot prefix check (unchanged: 2x /20, 2x /22, 74x /32). All validation passed.'
           git:
