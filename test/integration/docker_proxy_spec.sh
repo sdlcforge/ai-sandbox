@@ -6,14 +6,18 @@ Describe 'Docker socket proxy (--profile docker)' integration
   # invocations don't collide on the shared default instance.
   instance_name="$(unique_instance_name docker-proxy)"
 
-  # Flags (--profile) must follow the command word for the anonymous/default
-  # instance (no name given) in this CLI's grammar: parse_options() only
-  # recognizes a small allow-list of flags -- --force/--yes/--quiet/--help --
-  # before a name or command word; any other leading flag (like --profile) is
-  # otherwise misparsed as the sandbox name itself. See src/options.sh Phase
-  # 1/2. A named instance's own name is the exception: it is consumed as the
-  # positional sandbox-name argument, not a flag, so it may precede the
-  # per-instance command word (e.g. "<name> user-exec --profile docker ...").
+  # Grammar note: `user-exec`/`root-exec` are forwarding verbs -- once one
+  # resolves as the command, every later token is opaque passthrough to the
+  # inner command and is never matched against ai-sandbox's own flags (see
+  # src/options.sh's header comment and README.md's "Passthrough boundary and
+  # the end-of-options marker"). `--quiet` is one of the four prescan flags
+  # and goes before the sandbox name (`--quiet "<name>" user-exec ...`),
+  # matching the convention in argv_passthrough_spec.sh and
+  # declared_mounts_spec.sh. `--profile docker` is not re-passed on
+  # `user-exec` below: the instance is already created with it, and a bare
+  # `user-exec` (no config-changing flags on this invocation) goes through
+  # restore_saved_config() (src/utils.sh), which rehydrates the create-time
+  # profile for compose-file assembly.
   start_with_proxy() {
     # First provisioning of instance_name must use 'instances create' -- a
     # bare '<name> start' against an as-yet-unknown name is rejected by
@@ -41,13 +45,13 @@ Describe 'Docker socket proxy (--profile docker)' integration
 
   Describe 'docker CLI'
     It 'is installed in the container'
-      When call ./bin/ai-sandbox.sh "${instance_name}" user-exec --profile docker --quiet zsh -c 'docker --version'
+      When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec zsh -c 'docker --version'
       The output should include 'Docker version'
       The status should be success
     End
 
     It 'has DOCKER_HOST pointing at the socket proxy'
-      When call ./bin/ai-sandbox.sh "${instance_name}" user-exec --profile docker --quiet zsh -c 'echo $DOCKER_HOST'
+      When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec zsh -c 'echo $DOCKER_HOST'
       The output should equal 'tcp://docker-socket-proxy:2375'
       The status should be success
     End
@@ -55,20 +59,20 @@ Describe 'Docker socket proxy (--profile docker)' integration
 
   Describe 'proxied Docker API'
     It 'docker version reaches the host daemon through the proxy'
-      When call ./bin/ai-sandbox.sh "${instance_name}" user-exec --profile docker --quiet zsh -c 'docker version --format "{{.Server.Version}}"'
+      When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec zsh -c 'docker version --format "{{.Server.Version}}"'
       The output should match pattern '[0-9]*.[0-9]*.[0-9]*'
       The status should be success
     End
 
     It 'pulls and runs hello-world end-to-end'
-      When call ./bin/ai-sandbox.sh "${instance_name}" user-exec --profile docker --quiet zsh -c 'docker pull hello-world >/dev/null && docker run --rm hello-world'
+      When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec zsh -c 'docker pull hello-world >/dev/null && docker run --rm hello-world'
       The output should include 'Hello from Docker'
       The status should be success
     End
 
     It 'denies disallowed endpoints (swarm)'
       # Proxy does not whitelist SWARM endpoints, so this must fail with 403.
-      When call ./bin/ai-sandbox.sh "${instance_name}" user-exec --profile docker --quiet zsh -c 'docker swarm init 2>&1 || true'
+      When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec zsh -c 'docker swarm init 2>&1 || true'
       The output should include '403'
     End
   End

@@ -76,3 +76,30 @@ In scope, verify only: `test/integration/clean_container_spec.sh` and `test/inte
 - After rewriting `docker_proxy_spec.sh` and live-running it.
 - After rewriting `network_allow_spec.sh` and live-running it.
 - After fixing `named_instance_enter_spec.sh` and confirming the two already-clean files.
+
+## Status
+
+**Outcome:** succeeded. Date: 2026-09-23/24.
+
+- `docker_proxy_spec.sh`: rewrote lines 9-16 (header) and the five `user-exec` examples (former lines 44, 50, 58, 64, 71) to the prescan `--quiet "<name>" user-exec ...` form. Dropped the re-passed `--profile docker` rather than moving it before the verb: the instance is already created with that profile, and a bare `user-exec` (no config-changing flags) goes through `restore_saved_config()` (`src/utils.sh`), which rehydrates the create-time profile for compose-file assembly — re-passing it would set `CONFIG_FLAGS_PROVIDED=true` and bypass that rehydration for no behavioral benefit. Live run: `shellspec test/integration/docker_proxy_spec.sh` — 5 examples, 0 failures.
+- `network_allow_spec.sh`: rewrote lines 11-17 (header) and all four `user-exec` examples (former lines 68, 76, 112, 120) the same way, dropping the re-passed `--profile`/`--add-marketplace` flags for the same `restore_saved_config()` reason. Live run: `shellspec test/integration/network_allow_spec.sh` — 4 examples, 0 failures, 2 warnings (ShellSpec "output not asserted" warnings on the two "still blocks" examples' `curl` timeout stdout/stderr — pre-existing, unrelated to grammar, not introduced by this change).
+- `named_instance_enter_spec.sh`: replaced the retired `status` verb (former line 59) with `detail`, keeping the `--quiet enter-test` prescan placement and the `'running'` assertion unchanged (`detail`'s output matches `lifecycle_spec.sh`'s identical `--quiet detail` / `'running'` assertion, so no text adjustment was needed). Live run: `shellspec test/integration/named_instance_enter_spec.sh` — 3 examples, 0 failures.
+- Verify-only files: `clean_container_spec.sh`'s grammar is already valid (`instances create credtest --clean --quiet`, `--quiet credtest user-exec sh -c ...` with no flag after `user-exec`). Its live run has 5 failures, all in the "Clean-slate credential injection" examples — the known Keychain limitation (per CLAUDE.md and this task's own Validation exception): `ensure_clean_slate_credentials()`'s Keychain reads are denied from a dispatched agent's `Bash` session, so no `.credentials.json` is ever written. Not a regression; a human-terminal run is still needed for positive validation of that file. `lifecycle_spec.sh`'s grammar is already valid (`--quiet detail`, `start`, `--quiet --yes stop`, `clean`). Live run: 6 examples, 0 failures.
+- Repo-wide sweep (Requirement 4) across `test/integration/` and `test/destructive/` for (a) a forwarding verb followed by an ai-sandbox flag, (b) a non-prescan ai-sandbox flag in the first-operand slot, (c) a bare `status` verb: no additional hits beyond the three files already listed in scope. Sweep commands and results are recorded in this task's structured report.
+- Out-of-scope failure noticed during the full-suite run (Requirement 5): `test/integration/docker_proxy_dropped_profile_spec.sh:62` ("succeeds (no hard-abort, task 002) when deleting with no --profile flag against the now-unresolvable profile") failed — `The output should include "deleted"` got `"ai-sandbox-docker-td-capdrop_firewall-handshake"` instead. This file is not in this task's in-scope or verify-only list, its command (`docker-td-capdrop delete --quiet`) is not stale grammar, and it isn't attributable to `vqQr` (egress) or `9bYu` (implicit recreate) from `plan/notes/current-state-verification.md`. Diagnosed as out of this task's scope; not fixed. Left for manager triage.
+
+### Validation summary
+
+- `make build`: succeeded.
+- `make lint`: passed, no shellcheck findings.
+- `make test.unit`: 714 examples, 0 failures.
+- Grep checks (all three): passed as specified.
+- Live per-file runs: `docker_proxy_spec.sh` 5/5 passed; `network_allow_spec.sh` 4/4 passed (2 pre-existing unrelated warnings); `named_instance_enter_spec.sh` 3/3 passed; `clean_container_spec.sh` grammar confirmed valid statically, 5 failures live are the documented Keychain limitation; `lifecycle_spec.sh` 6/6 passed.
+- Full `make test.integration`: 276 examples, 6 failures, 15 warnings, 4 skips (exit 101, not required to be 0 per this task's Validation). Of the 6 failures: 5 are `clean_container_spec.sh`'s known Keychain limitation; 1 is the unrelated `docker_proxy_dropped_profile_spec.sh` anomaly noted above. `AI_SANDBOX_SKIP_EGRESS_NET` was not set (host had live outbound network).
+
+### Files changed
+
+- `test/integration/docker_proxy_spec.sh`
+- `test/integration/network_allow_spec.sh`
+- `test/integration/named_instance_enter_spec.sh`
+- `plan/phase-01-test-grammar-hygiene/001-modernize-stale-integration-spec-grammar.md` (this file, Status section)
