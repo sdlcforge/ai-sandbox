@@ -32,7 +32,8 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/lifecycle-egress-fixes-02-001
-            commit: []
+            commit:
+                - 67b5739
             merge: null
     - number: 3
       slug: github-egress-robustness
