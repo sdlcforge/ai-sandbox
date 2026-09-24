@@ -26,3 +26,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 3
+          slug: distinguish-github-cache-write-failure
+          title: Distinguish GitHub Cache-Write Failure From Cache Miss
+          path: phase-01-github-cidr-hardening/003-distinguish-github-cache-write-failure.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
