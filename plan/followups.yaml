@@ -103,15 +103,6 @@ items:
         - effort:unspecified
         - plan/phase:allow-egress-flag
       text: '[phase-review, phase-03-allow-egress-flag, security-002] restore_saved_config() rehydrates CLI_ALLOW_EGRESS by jq-joining the ai.sandbox.config label''s allow_egress JSON array with "|" then splitting on "|" before per-entry validation. A directly-tampered label (requires the same access needed to write the label field at all, so no privilege is actually gained) with a JSON array element embedding a literal "|" can produce a different set of validated entries than the JSON array''s actual elements, since the join/split round-trip isn''t count-preserving. Low severity (attacker could get the identical result by just writing the entry directly), but this delimiter-confusion pattern is shared with the pre-existing saved_marketplaces/saved_plugins handling it was modeled on, so any fix belongs at the shared-pattern level (e.g. re-split and compare element counts, or a NUL-delimited join) not allow-egress-specific.'
-    - title: static_playground shares label-poison risk
-      id: p9cI
-      date: "2026-07-14"
-      tags:
-        - type:security
-        - priority:unspecified
-        - effort:unspecified
-        - plan/phase:playground-isolation
-      text: '[phase-review, phase-01-playground-isolation, arch-review-002] restore_saved_config() restores static_playground the same unvalidated way as no_isolate_config/clean_slate/enable_all_plugins, per existing precedent. docs/architecture.md already documents an open, deliberately-deferred risk: a container-escape via --docker capability grants enough host Docker access to recreate the container with a poisoned ai.sandbox.config label, which restore_saved_config() then durably re-applies on every subsequent per-instance command. static_playground marginally widens the blast radius of that already-accepted, already-documented risk (a poisoned label could now also silently flip static_playground=true, granting CAP_SYS_ADMIN + apparmor=unconfined via the shared privileges fragment). Not a new risk class — no action required to conform to current architecture — but if/when the project revisits the label-poisoning risk, fold static_playground into that same discussion rather than treating it as newly introduced. Suggestion-severity, medium confidence.'
     - title: 'Minor process note: the task doc''s own Metada'
       id: Oe6b
       date: "2026-07-14"
