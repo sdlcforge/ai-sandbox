@@ -380,16 +380,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'New data point for followup AQag''s family of issues: network_allow_spec.sh''s two ''user-exec --profile .../--add-marketplace ...'' examples now fail with ''sandbox-exec-shim: exec: --profile: not found'' - the spec file is unmodified from phase-03, but its invocation shape places --profile/--add-marketplace AFTER user-exec, which phase 5''s new argv-passthrough boundary now correctly treats as opaque passthrough to the inner command rather than ai-sandbox''s own flags (the old, buggy pre-phase-5 behavior this test apparently relied on). The fix is moving these flags before user-exec in the test''s own invocation - same stale-CLI-grammar category AQag already covers for three other files, just not previously observed for this one.'
-    - title: 'Follow-up candidate (noted in the task doc''s '
-      id: x79B
-      date: "2026-09-06"
-      tags:
-        - type:ambiguity
-        - plan/phase:mirror-mode-credentials
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: 'Follow-up candidate (noted in the task doc''s Assumptions): delete/clean still leave the per-instance cache directory itself (holding only docker-compose.generated.yaml after credential cleanup) - removing the whole directory looks right but was explicitly out of this task''s scope.'
     - title: SECOND, DISTINCT GAP found and verified, deli
       id: e2zY
       date: "2026-09-06"
