@@ -449,3 +449,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: '[phase-03-github-egress-robustness, security review] Both docker/init-firewall.sh''s _is_valid_github_cidr_entry() and src/github-ranges.sh''s _github_ranges_is_valid_entry() reject /0-/7 but accept any prefix /8-/32. A /8 still grants an ACCEPT rule (ports 22/443/80) to 16.7M addresses from a single list entry -- nothing checks that a returned CIDR is plausibly GitHub-owned, only that it''s syntactically valid. A compromised or spoofed (but TLS-trusted) api.github.com/meta response containing one spuriously broad but syntactically valid entry (e.g. "3.0.0.0/8") would pass both host-side and sidecar-side validation, undermining the stated "safety cap against an accidental whole-internet-ish CIDR grant" design goal. Exploitability requires an attacker capable of getting a malicious response accepted by curl''s TLS verification for api.github.com -- a very high bar, hence minor severity. Recommendation: tighten the accepted prefix floor (e.g. /12 or /16), or cross-check each returned entry against a small hardcoded allow-list of GitHub''s known parent blocks/ASNs before accepting anything wider than some threshold. At minimum, document this as an accepted residual risk if /8 is intentional.'
+    - title: GitHub CIDR entry-cap semantics inconsistent
+      id: qcAD
+      date: "2026-09-24"
+      tags:
+        - plan/phase:phase-03-github-egress-robustness
+        - plan/slug:lifecycle-egress-fixes
+        - type:bug
+        - priority:unspecified
+        - effort:unspecified
+      text: '[phase-03-github-egress-robustness, correctness review] docker/init-firewall.sh''s GITHUB_CIDRS_MAX_ENTRIES=256 counts the floor CIDR as one of the 256 (applied_count starts at 1 for the floor), while src/github-ranges.sh''s GITHUB_RANGES_MAX_ENTRIES=256 caps only the host-resolved list before the floor is added. A host source that validates to exactly 256 distinct entries would present the sidecar with floor+256=257 total entries; the sidecar''s own cap then silently drops the 256th host entry even though src/github-ranges.sh reported success. Not reachable today since GitHub''s actual published set (~78 entries) is far below either cap, and a dropped entry still degrades safely (narrower egress, not wider). Optional: set GITHUB_RANGES_MAX_ENTRIES to one less than GITHUB_CIDRS_MAX_ENTRIES (e.g. 255), or note in both files'' comments that the two caps are deliberately independent and the sidecar''s is binding. Not required by either task''s stated Requirements.'
