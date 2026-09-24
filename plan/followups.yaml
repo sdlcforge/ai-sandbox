@@ -300,16 +300,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Behavior change worth knowing for task 005''s integration harness: user-exec with no trailing command now reaches the shim, which prints ''sandbox-exec-shim: no command given'' and exits 2, where previously docker compose exec reported its own arity error - both are errors but text/code differ.'
-    - title: Pre-existing *_firewall-handshake volumes rem
-      id: kgsa
-      date: "2026-09-05"
-      tags:
-        - type:ambiguity
-        - plan/phase:exec-transport-fidelity
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: Pre-existing *_firewall-handshake volumes remain on the host (docker-proxy-88221-1, flow-research-tmp2, multi-capability-93938-1, web-search-4091-1, web-search-98855-1) - present before this task started, not this task's to remove.
     - title: Deliberately not covered (outside this task's
       id: FELG
       date: "2026-09-05"
