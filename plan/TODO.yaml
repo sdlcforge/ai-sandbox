@@ -49,7 +49,8 @@ phases:
           tier: sonnet-med
           git:
             branch: plan/lifecycle-egress-fixes-03-001
-            commit: []
+            commit:
+                - 7db6bda
             merge: null
         - number: 2
           slug: source-github-ranges-from-meta
