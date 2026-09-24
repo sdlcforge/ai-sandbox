@@ -409,3 +409,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: docs/architecture.md's 'Rule shape' section still describes GitHub as matched by its singular stable CIDR, literally true today since AI_SANDBOX_GITHUB_CIDRS is empty by default until task 002 lands; not task-caused drift, left untouched, but flagged as a likely follow-up once task 002 populates the variable by default.
+    - title: Per plan/notes/github-egress-design.md's scop
+      id: Hy03
+      date: "2026-09-24"
+      tags:
+        - type:ambiguity
+        - plan/phase:github-egress-robustness
+        - plan/slug:lifecycle-egress-fixes
+        - priority:unspecified
+        - effort:unspecified
+      text: Per plan/notes/github-egress-design.md's scope notes, once task 002 supplies GitHub's actual published range set, the union will incidentally include 185.199.108.0/22 (raw.githubusercontent.com / *.githubassets.com), bearing on open followup KMrt. Not affected by this task specifically since it populates no production values, but relevant once task 002 lands.
