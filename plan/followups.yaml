@@ -290,16 +290,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Pre-existing defect (predates this plan, since at least ecbf143): src/index.sh''s unrecognized-verb fall-through to docker compose never passes ${CMD} itself, so e.g. ''ai-sandbox <name> logs -f'' produces a dangling ''-f'' with no subcommand, and ''ai-sandbox <name> up'' produces no subcommand at all. Not touched by this task (out of file scope), but directly relevant to task 004''s integration round-trip coverage of the unrecognized-verb leg, which will hit it.'
-    - title: make test.integration's full run has 16 pre-e
-      id: GA6S
-      date: "2026-09-05"
-      tags:
-        - type:ambiguity
-        - plan/phase:exec-argv-passthrough
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: 'make test.integration''s full run has 16 pre-existing failures and 14 warnings unrelated to argv passthrough, confined to specs this task did not touch: real network egress unavailable to containers on this host (web_search_spec.sh, network_allow_spec.sh, allow_egress_spec.sh, container_spec.sh firewall block), no real host credentials/SSH-agent in the staged-HOME fixture (clean_container_spec.sh credential injection, container_spec.sh SSH-agent-forwarding), and docker-socket-proxy specs failing for an apparent docker-in-docker/proxy-reachability limitation on this host. Inspected each category''s failure output - none mention option parsing, argv, or the forwarding boundary. This looks like a genuine environment-provisioning gap on this particular host rather than a code defect; out of scope to fix here.'
     - title: Task agent used git stash in worktree
       id: m6AP
       date: "2026-09-05"
