@@ -30,7 +30,7 @@ phases:
             branch: plan/github-cidr-hardening-01-002
             commit:
                 - 5d0cd31
-            merge: null
+            merge: f770047
         - number: 3
           slug: distinguish-github-cache-write-failure
           title: Distinguish GitHub Cache-Write Failure From Cache Miss
