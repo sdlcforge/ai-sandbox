@@ -166,15 +166,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Per Requirement 3 (document the accepted limitation): two concurrent make test.integration runs will serialize (bounded ~180s wait) on these two files specifically — an accepted, intentional trade-off, not a regression, and not a complete instance of success criterion (b) for these two files. Visible for task 6''s full-suite live-run assessment.'
-    - title: make qa cannot serve as a single pass/fail ga
-      id: Xp1s
-      date: "2026-07-26"
-      tags:
-        - type:ambiguity
-        - plan/phase:spec-rollout-and-followup-closure
-        - priority:unspecified
-        - effort:unspecified
-      text: make qa cannot serve as a single pass/fail gate today since make halts at the first failing prerequisite before reaching lint/test.unit (Makefile fragments are generated, not in this task's scope to change) — worth tracking so future phase-closeout validation tasks know to verify make lint and make test.unit as separate invocations instead of relying on make qa's exit code alone.
     - title: github.com IP outside hardcoded allow-list
       id: vqQr
       date: "2026-09-04"
