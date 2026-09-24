@@ -105,3 +105,50 @@ boundary.
   cap-enforcement test (near line 122) on the sidecar side, for comparison.
 - `plan/plan-summary-lifecycle-egress-fixes.md` — followup `qcAD`'s original
   text.
+
+## Status
+
+- **Outcome:** succeeded
+- **Date:** 2026-09-24
+- **Summary:** `src/github-ranges.sh`'s `GITHUB_RANGES_MAX_ENTRIES` changed
+  from `256` to `255`, matching `docker/init-firewall.sh`'s
+  `GITHUB_CIDRS_MAX_ENTRIES=256` minus the pre-counted floor entry. The
+  comment above the constant was rewritten to state the deliberate one-off
+  relationship and name the sidecar-side constant/file. No changes were made
+  to `_github_ranges_is_valid_entry()`, `_resolve_github_cidrs()`, or either
+  file's floor-prefix validation (Requirement 3).
+- **Tests added:** `test/unit/github_ranges_resolver_spec.sh` gained two
+  boundary cases: a 255-distinct-entry fetch succeeds and is returned in
+  full (untruncated, exact-match assertion against the pipe-joined expected
+  list), and a 256-distinct-entry fetch is rejected as oversized (falls back
+  to the vendored snapshot, cache untouched) — mirroring the existing
+  260-entry "well past the cap" case and
+  `test/unit/init_firewall_github_ranges_spec.sh`'s sidecar-side 256-entry
+  boundary test style.
+- **Requirement 5 cross-file consistency confirmation:** an ad hoc combined
+  check (source `src/utils.sh` + `src/github-ranges.sh`, feed
+  `_github_ranges_validate_source()` exactly 255 distinct valid `/32`
+  entries, confirm it returns all 255, then source `docker/init-firewall.sh`
+  with `__SOURCED__=1` and pass that 255-entry list as
+  `AI_SANDBOX_GITHUB_CIDRS` into `_resolve_github_cidrs()`) confirmed: the
+  host side validated exactly 255 entries; the sidecar's
+  `_resolve_github_cidrs()` applied exactly 256 entries (floor + all 255,
+  none dropped), with no `"exceeds the 256-entry cap"` log line on stderr.
+- **Validation run:**
+  - `make lint` — passed (empty `qa/shell-lint.txt`, no shellcheck findings).
+  - `make build` — succeeded (dependencies already installed in this
+    worktree).
+  - `shellspec test/unit/github_ranges_resolver_spec.sh` — 10 examples, 0
+    failures.
+  - `make test.unit` — passed in full (see structured report for the exact
+    example/failure counts).
+  - `grep -n 'GITHUB_RANGES_MAX_ENTRIES\|GITHUB_CIDRS_MAX_ENTRIES'
+    src/github-ranges.sh docker/init-firewall.sh` — confirmed `255` in
+    `src/github-ranges.sh` and `256` (unchanged) in
+    `docker/init-firewall.sh`, both with comments explaining the deliberate
+    one-off relationship.
+- **Assumptions applied:** per the task doc's `## Assumptions`, no attempt
+  was made to force a 255/256-entry scenario against a live
+  `api.github.com/meta` fetch; the existing live-fetch integration coverage
+  (high-70s-to-low-90s entry count) was left untouched and is unaffected by
+  this change.
