@@ -19,7 +19,17 @@ phases:
     - number: 2
       slug: lifecycle-correctness
       title: Lifecycle Correctness
-      tasks: []
+      tasks:
+        - number: 1
+          slug: stabilize-profiles-label-across-lifecycle
+          title: Stabilize Profiles Label Across Lifecycle
+          path: phase-02-lifecycle-correctness/001-stabilize-profiles-label-across-lifecycle.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 3
       slug: github-egress-robustness
       title: GitHub Egress Robustness
