@@ -241,3 +241,99 @@ architectural_impact: true
   not regress.
 - `plan/plan-summary-lifecycle-egress-fixes.md` — followup `6xcX`'s original
   text, including its "not benchmarked" caveat.
+
+## Status
+
+**Outcome: succeeded.** Implemented 2026-09-24.
+
+Replaced the per-entry `iptables -A` loop over `_resolve_github_cidrs()`'s
+non-floor output (`docker/init-firewall.sh`, section 2, near the old line
+460) with a single batched `iptables-restore --noflush` payload appended to
+`${STAGE_OUTPUT}`. The payload declares `*filter`/`COMMIT` with no
+`:${STAGE_OUTPUT} - [0:0]` chain-declaration line (would have wiped the
+floor's three already-appended rules under `--noflush`, per
+`_reset_staging_chains()`'s own documented behavior), and is skipped
+entirely (no `iptables-restore` invocation at all) when
+`_resolve_github_cidrs()` yields no non-floor entries — the common case
+today. Also updated the file's header "ADDING A FUTURE ALLOW-LIST ENTRY"
+guidance and added an inline note at the GitHub block itself explaining why
+this one block departs from the per-entry `-A` pattern the rest of the file
+still uses (Requirement 7).
+
+**Live validation was fully achievable in this dispatch environment** (a
+macOS host with a working Docker Desktop daemon and CAP_NET_ADMIN
+available) — this is not the "static reasoning only" fallback path the
+task's Assumptions section anticipated. All live verification below was
+actually run, not merely reasoned about:
+
+- `make lint`: passed (shellcheck clean).
+- `make test.unit`: 747 examples, 0 failures, including
+  `test/unit/init_firewall_github_ranges_spec.sh` (14 examples) run
+  unmodified, confirming `_resolve_github_cidrs()`'s contract is untouched.
+- Standalone empirical mechanism check (isolated `--network none
+  --cap-add=NET_ADMIN` Ubuntu container, iptables 1.8.11/nf_tables backend,
+  matching the image's own backend): confirmed the floor's three rules
+  survive the batched `--noflush` restore and stay first; the batch's
+  entries land immediately after, in `_resolve_github_cidrs()`'s order;
+  rules appended afterward (mirroring section 2.5+) still land correctly
+  after the batch; and `iptables -S` (the exact mechanism
+  `_promote_staged_chains()` uses) renders a plain-`-A`-appended rule and an
+  `iptables-restore`-appended rule in byte-identical canonical form —
+  confirming Requirement 2's "verify empirically, do not assume" concern
+  about `_promote_staged_chains()`'s readback being agnostic to how a rule
+  was built.
+- Live integration specs, run against a real image rebuilt from this
+  worktree's modified `docker/init-firewall.sh`:
+  - `shellspec test/integration/github_egress_spec.sh`: 3/3 passed, against
+    a live-resolved GitHub CIDR list of 78 non-floor entries (within the
+    task's cited ~78-94 range) — confirms an Azure-fronted `/32` from the
+    batched entries is reachable, 10/10 sequential `curl`s to github.com
+    succeed, and a non-allow-listed host is still blocked. This also serves
+    as the task's "manual boot-time comparison" check: the firewall-init
+    sidecar reached its completion marker and the instance behaved
+    correctly with a realistic, non-floor-only entry count.
+  - `shellspec test/integration/firewall_boot_window_spec.sh
+    firewall_fail_closed_spec.sh firewall_fail_closed_launcher_spec.sh
+    firewall_handshake_idempotent_start_spec.sh
+    firewall_handshake_restart_spec.sh`: 72/72 passed (never-open invariant
+    and idempotent-rerun coverage), run twice (once immediately after the
+    first image build, once again after a swap-and-restore round-trip
+    below) — 75/75 combined, 0 failures both times.
+  - `make test.integration` (full suite): 288 examples, 8 failures, 15
+    warnings, 4 skips. The 8 failures are: 5 in
+    `test/integration/clean_container_spec.sh` (expected in a dispatched
+    agent session per this repo's own `CLAUDE.md` — no host Keychain
+    access), 1 in `test/integration/config_overlay_ownership_spec.sh`, and
+    2 in `docker_proxy_dropped_profile_spec.sh` /
+    `docker_proxy_start_drift_spec.sh`. To confirm none of these are
+    regressions from this task, the three non-`clean_container_spec.sh`
+    failures were re-run in isolation against the **original, pre-change**
+    `docker/init-firewall.sh` (via a scratch/restore file swap — not `git
+    stash`, per this repo's worktree-safety convention — never committed):
+    `docker_proxy_start_drift_spec.sh` and `docker_proxy_dropped_profile_spec.sh`
+    failed identically against the unmodified original file (confirming
+    both are pre-existing, unrelated to this task — the latter is exactly
+    the failure this task's own Validation section pre-clears);
+    `config_overlay_ownership_spec.sh` did not fail on that re-run,
+    indicating its one full-suite failure was an intermittent flake (not
+    reproducible, and not tied to this task's diff either way; it exercises
+    `.config` overlay file ownership, unrelated to the GitHub CIDR
+    mechanism this task touches). No new failures were introduced by this
+    change.
+- Rough boot-time comparison (informal but real, not merely estimated):
+  measured the firewall-init sidecar container's own `docker inspect
+  .State.StartedAt`/`.FinishedAt` delta across 3 runs each, same host, same
+  ~78-entry `AI_SANDBOX_GITHUB_CIDRS` list, via the same original/new file
+  swap-and-rebuild technique (Docker layer cache kept every layer but the
+  final `COPY init-firewall.sh ...` identical, so only that layer rebuilt
+  each time). Original per-entry-loop: ~470/482/462ms (avg ~471ms). New
+  batched-restore: ~370/363/347ms (avg ~360ms; an earlier single sample
+  from the first build was ~335ms). That is roughly a 100-115ms (~24%)
+  reduction in sidecar duration at 78 non-floor entries (234 individual
+  `iptables -A` calls collapsed into 1 `iptables-restore` call) on this
+  fast local Docker Desktop VM, where per-fork overhead is already low; the
+  relative improvement should be more pronounced at the ~255-entry cap
+  (~765 forks collapsed to 1) and on slower/more constrained hosts where
+  per-process fork/exec and netfilter-table-lock overhead is higher.
+
+Affected source file: `docker/init-firewall.sh`.

@@ -58,6 +58,15 @@
 # registry.npmjs.org block (section 2.6) for that reasoning and its gated
 # shape (`_claude_binary_prebaked()`, defined below the other helpers): do not
 # assume the proxy.golang.org block is always the right shape to copy.
+# EXCEPTION: the GitHub CIDR block (section 2) does not follow this
+# per-entry `iptables -A` pattern -- it is the one allow-list block whose
+# entry count is externally controlled (AI_SANDBOX_GITHUB_CIDRS, up to
+# GITHUB_CIDRS_MAX_ENTRIES) and can reach into the hundreds, so it batches
+# its non-floor entries into a single `iptables-restore --noflush` payload
+# instead of forking one `iptables -A` per port per entry. See that block's
+# own comment for the mechanism and why it is safe. Every other block in
+# this file, including any you add, should still follow the `iptables -A`
+# pattern above -- this exception does not generalize.
 set -euo pipefail  # Exit on error, undefined vars, and pipeline failures
 IFS=$'\n\t'        # Stricter word splitting (excludes space to handle filenames safely)
 
@@ -453,16 +462,57 @@ iptables -A "${STAGE_OUTPUT}" -p tcp -d "${GITHUB_FLOOR_CIDR}" --dport 80 -j ACC
 # plan/notes/github-egress-design.md for the full evidence and rejected
 # options. Every distinct, validated, non-floor entry gets the same three
 # port rules as the floor above; _resolve_github_cidrs() already applied the
-# entry cap and floor-dedup, so this loop just consumes its output. No
-# `|| true` needed on the iptables calls: like the floor and Anthropic rules
-# above, every entry here is a literal IP/CIDR that already passed strict
-# validation, never a hostname lookup that can fail to resolve.
+# entry cap and floor-dedup, so this block just consumes its output. No
+# `|| true` needed on the iptables/iptables-restore calls: like the floor and
+# Anthropic rules above, every entry here is a literal IP/CIDR that already
+# passed strict validation, never a hostname lookup that can fail to resolve.
+#
+# PERFORMANCE (followup 6xcX): unlike every other block in this file (see the
+# header's "ADDING A FUTURE ALLOW-LIST ENTRY" exception note), the non-floor
+# entries here are applied via a single batched `iptables-restore --noflush`
+# payload instead of a per-entry `iptables -A` loop. This is the one
+# allow-list block whose entry count is externally controlled
+# (AI_SANDBOX_GITHUB_CIDRS) and capped at GITHUB_CIDRS_MAX_ENTRIES (up to 255
+# non-floor entries, task 002) -- a per-entry loop would fork up to ~765
+# separate iptables subprocesses (3 ports x 255 entries) on every
+# firewall-init boot, and this sidecar reruns on every idempotent
+# start/enter/create/up/fix-ssh, not just create. The payload:
+#   - Declares `*filter` and `COMMIT` but, deliberately, NO
+#     `:${STAGE_OUTPUT} - [0:0]` chain-declaration line -- per
+#     _reset_staging_chains()'s own comment above, declaring a chain under
+#     `--noflush` empties just that chain, which would wipe the floor's three
+#     rules already appended to ${STAGE_OUTPUT} immediately above this block.
+#     Omitting the declaration line and using `--noflush` means this restore
+#     call only appends the `-A` lines it carries; everything already in
+#     ${STAGE_OUTPUT} (the floor) and everything appended to it afterward
+#     (section 2.5 onward) is untouched.
+#   - Is skipped entirely when there are no non-floor entries (the common
+#     case today, until AI_SANDBOX_GITHUB_CIDRS is populated by default) --
+#     avoiding an unnecessary subprocess call rather than invoking
+#     iptables-restore with a payload that carries zero `-A` lines.
+#   - Does not change _promote_staged_chains() (near line 169): that
+#     function's final commit reads the *live* rule state back via
+#     `iptables -S`, which is agnostic to whether a rule was appended via
+#     plain `-A` or via `iptables-restore` -- both leave an identical `-A`
+#     line in that readback. Verified empirically as part of this task (see
+#     this task's Status section).
+declare -a _github_non_floor_cidrs=()
 while IFS= read -r _github_cidr; do
     [ "${_github_cidr}" = "${GITHUB_FLOOR_CIDR}" ] && continue
-    iptables -A "${STAGE_OUTPUT}" -p tcp -d "${_github_cidr}" --dport 22 -j ACCEPT      # Allow SSH to GitHub-published range
-    iptables -A "${STAGE_OUTPUT}" -p tcp -d "${_github_cidr}" --dport 443 -j ACCEPT     # Allow HTTPS to GitHub-published range
-    iptables -A "${STAGE_OUTPUT}" -p tcp -d "${_github_cidr}" --dport 80 -j ACCEPT      # Allow HTTP to GitHub-published range
+    _github_non_floor_cidrs+=("${_github_cidr}")
 done < <(_resolve_github_cidrs)
+if [ "${#_github_non_floor_cidrs[@]}" -gt 0 ]; then
+    {
+        printf '%s\n' '*filter'
+        for _github_cidr in "${_github_non_floor_cidrs[@]}"; do
+            printf -- '-A %s -p tcp -d %s --dport 22 -j ACCEPT\n'  "${STAGE_OUTPUT}" "${_github_cidr}"   # Allow SSH to GitHub-published range
+            printf -- '-A %s -p tcp -d %s --dport 443 -j ACCEPT\n' "${STAGE_OUTPUT}" "${_github_cidr}"   # Allow HTTPS to GitHub-published range
+            printf -- '-A %s -p tcp -d %s --dport 80 -j ACCEPT\n'  "${STAGE_OUTPUT}" "${_github_cidr}"   # Allow HTTP to GitHub-published range
+        done
+        printf '%s\n' 'COMMIT'
+    } | iptables-restore --noflush
+fi
+unset _github_non_floor_cidrs
 #
 # This block previously also carried leading-dot entries (`.github.com`,
 # `.githubusercontent.com`, `.githubassets.com`, `.anthropic.com`) intended to
