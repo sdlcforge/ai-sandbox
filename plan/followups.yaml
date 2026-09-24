@@ -380,16 +380,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Related, minor: src/volume-override.sh''s _vo_normalize_dst() does not resolve symlinks for its cross-source dedup key, so /var/run/myapp and /run/myapp from two different mount sources would both be emitted and silently stack rather than being deduped with a warning. Residual risk is now confined to user-declared (not reserved) mounts given the profile-installer.js fix, so lower severity.'
-    - title: 'Naming drift in historical task docs 002/006 '
-      id: lAj5
-      date: "2026-09-06"
-      tags:
-        - type:ambiguity
-        - plan/phase:profile-declared-mounts
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: 'Naming drift in historical task docs 002/006 (informational only): isReservedMountDestination() was renamed to isReservedContainerPath()/reservedMountDestination() as part of this fix. No live documentation under docs/ names the old function, so nothing user-facing drifted.'
     - title: 'Layer two (real-completion assertion against '
       id: kaWm
       date: "2026-09-06"
