@@ -350,16 +350,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Pre-existing, unrelated to this task: 7 failing unit examples at this worktree''s start-of-task baseline (assert on qecho stdout suppressed by QUIET=1) - this was cut before a concurrent task''s fix for this exact issue merged; will resolve on the next pull-forward. This task''s own new examples deliberately assert only on stderr/docker-argv/filesystem state so they''re unaffected.'
-    - title: 'Environment note, not investigated: first smo'
-      id: lzHw
-      date: "2026-09-06"
-      tags:
-        - type:ambiguity
-        - plan/phase:mirror-mode-credentials
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: 'Environment note, not investigated: first smoke-test attempt with a fresh XDG_CACHE_HOME hit a curl 404 re-downloading a build tool (unrelated to this task, a stale tool-version URL); re-running against the staged home''s existing tool cache succeeded.'
     - title: make test.integration does not exit 0 as a wh
       id: tPCZ
       date: "2026-09-06"
