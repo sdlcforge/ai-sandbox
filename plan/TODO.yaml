@@ -15,7 +15,8 @@ phases:
           tier: sonnet-med
           git:
             branch: plan/lifecycle-egress-fixes-01-001
-            commit: []
+            commit:
+                - 3cf87d5
             merge: null
     - number: 2
       slug: lifecycle-correctness
