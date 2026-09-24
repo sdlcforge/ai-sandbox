@@ -52,7 +52,7 @@ phases:
             branch: plan/lifecycle-egress-fixes-03-001
             commit:
                 - 7db6bda
-            merge: null
+            merge: 4e479ed73fd2c9c78d7e56a14cf729e48d958759
         - number: 2
           slug: source-github-ranges-from-meta
           title: Source GitHub Ranges From Meta
