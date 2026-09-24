@@ -86,6 +86,11 @@ STAGE_OUTPUT="${STAGE_PREFIX}OUTPUT"
 STAGE_WEB_SEARCH="${STAGE_PREFIX}WEB_SEARCH"
 STAGE_HOST_ACCESS="${STAGE_PREFIX}HOST_ACCESS"
 
+# GitHub range-list floor and cap (see the section 2 rule block and
+# _resolve_github_cidrs() below for the full contract).
+GITHUB_FLOOR_CIDR='140.82.112.0/20'
+GITHUB_CIDRS_MAX_ENTRIES=256
+
 # True when the family's OUTPUT chain already carries the full ruleset's
 # catch-all (i.e. this is a re-run against a live, fully-firewalled namespace).
 # $1: iptables or ip6tables; $2: that family's FINAL_LOG_PREFIX.
@@ -230,6 +235,118 @@ _claude_binary_prebaked() {
     [ -x "${HOST_HOME}/.bun/bin/claude" ]
 }
 
+# Mirrors src/utils.sh's is_octet(): return 0 if $1 is a valid dotted-decimal
+# octet (0-255, no leading zero), 1 otherwise. This script cannot source
+# src/utils.sh (it runs inside the firewall-init sidecar, a separate
+# container invocation with no access to the host checkout -- see this
+# task's References), so this is a deliberate, minimal duplicate of just the
+# one check _is_valid_github_cidr_entry() below needs; keep it in sync with
+# src/utils.sh's is_octet() if that rule ever changes.
+_github_is_octet() {
+    local octet="$1"
+    case "${octet}" in
+        ''|*[!0-9]*) return 1 ;;
+        0) return 0 ;;
+        0*) return 1 ;;
+    esac
+    [ "${octet}" -le 255 ]
+}
+
+# Return 0 if $1 is well-formed enough to add to the GitHub allow-list: a
+# dotted-quad IPv4 address (bare, meaning /32) or IPv4 CIDR, every octet
+# 0-255 with no leading zero, and -- for a CIDR -- a prefix of /8-/32.
+# IPv6 and anything else fails the leading dotted-quad shape check and is
+# rejected. /0-/7 are rejected outright as a safety cap against an
+# accidental whole-internet (or near-whole-internet) grant, per this task's
+# Requirement 3 -- AI_SANDBOX_GITHUB_CIDRS comes from the host (task 002),
+# but this script re-validates every entry anyway, the same defense-in-depth
+# stance src/utils.sh's restore_saved_config() takes toward persisted labels.
+_is_valid_github_cidr_entry() {
+    local entry="$1" addr prefix
+    case "${entry}" in
+        */*)
+            addr="${entry%%/*}"
+            prefix="${entry#*/}"
+            [[ "${prefix}" =~ ^[0-9]{1,2}$ ]] || return 1
+            [ "${prefix}" -ge 8 ] && [ "${prefix}" -le 32 ] || return 1
+            ;;
+        *)
+            addr="${entry}"
+            ;;
+    esac
+    [[ "${addr}" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || return 1
+    local -a octets
+    IFS='.' read -ra octets <<< "${addr}"
+    [ "${#octets[@]}" -eq 4 ] || return 1
+    local octet
+    for octet in "${octets[@]}"; do
+        _github_is_octet "${octet}" || return 1
+    done
+    return 0
+}
+
+# ---------------------------------------------------------------------------
+# AI_SANDBOX_GITHUB_CIDRS contract (this is the sidecar-side consumption
+# point task 002's host-side resolver builds against -- see this task's
+# References and plan/notes/github-egress-design.md for the full design):
+#
+#   - A '|'-joined list of IPv4 addresses or IPv4 CIDRs, using the same '|'
+#     convention as AI_SANDBOX_MARKETPLACES/AI_SANDBOX_NETWORK_ALLOW (see
+#     section 6 below).
+#   - Empty or unset is valid and means "floor only" -- i.e. today's
+#     behavior (the three GITHUB_FLOOR_CIDR rules only). An empty/missing
+#     value can therefore never regress below what this script already
+#     allow-lists.
+#   - Every entry is re-validated here (_is_valid_github_cidr_entry() above)
+#     regardless of any validation the host side already did: well-formed
+#     dotted-quad IPv4, each octet 0-255, and an optional /8-/32 prefix (a
+#     bare address means /32). IPv6 and anything else -- including /0-/7 --
+#     is skipped with one `init-firewall.sh:` log line per skipped entry;
+#     this script is IPv4-only (ip6tables keeps its own catch-all DROP,
+#     section 8 below).
+#   - The floor CIDR is always included and is never duplicated even if it
+#     also appears (in any prefix-length form covering the same range) in
+#     AI_SANDBOX_GITHUB_CIDRS.
+#   - The total number of entries applied (floor included) is capped at
+#     GITHUB_CIDRS_MAX_ENTRIES; anything past the cap is logged and ignored.
+#
+# Set (host side, task 002) on the firewall-init service only in
+# docker/docker-compose.yaml -- see that file's firewall-init environment:
+# block for why it must not also be declared on the ai-sandbox service.
+#
+# Parse/validate/dedupe logic lives in this function, separated from the
+# rule-appending loop (section 2 below) per this task's Requirement 4, so a
+# unit spec can Include this script (test/spec_helper.sh sets __SOURCED__
+# for exactly this purpose, per test/unit/init_firewall_npm_registry_gate_
+# spec.sh's established pattern) and call this function directly, without
+# ever invoking iptables. Emits the final entry list, one per line, floor
+# included, in AI_SANDBOX_GITHUB_CIDRS's original order (floor first).
+_resolve_github_cidrs() {
+    printf '%s\n' "${GITHUB_FLOOR_CIDR}"
+    [ -n "${AI_SANDBOX_GITHUB_CIDRS:-}" ] || return 0
+    local -a entries
+    IFS='|' read -ra entries <<< "${AI_SANDBOX_GITHUB_CIDRS}"
+    local -A seen=(["${GITHUB_FLOOR_CIDR}"]=1)
+    local entry applied_count=1   # floor already emitted and counted
+    for entry in "${entries[@]}"; do
+        [ -n "${entry}" ] || continue
+        if ! _is_valid_github_cidr_entry "${entry}"; then
+            echo "init-firewall.sh: AI_SANDBOX_GITHUB_CIDRS entry '${entry}' is not a valid IPv4 address/CIDR (or is IPv6, or narrower than /8); skipping" >&2
+            continue
+        fi
+        if [ -n "${seen["${entry}"]:-}" ]; then
+            continue
+        fi
+        if [ "${applied_count}" -ge "${GITHUB_CIDRS_MAX_ENTRIES}" ]; then
+            echo "init-firewall.sh: AI_SANDBOX_GITHUB_CIDRS exceeds the ${GITHUB_CIDRS_MAX_ENTRIES}-entry cap; ignoring '${entry}' and any further entries" >&2
+            continue
+        fi
+        seen["${entry}"]=1
+        applied_count=$((applied_count + 1))
+        printf '%s\n' "${entry}"
+    done
+}
+
 # Test hook: when sourced with __SOURCED__ set (test/spec_helper.sh's
 # spec_helper_configure(), the same convention src/index.sh establishes),
 # return here so a unit spec can `Include` this file to exercise
@@ -300,10 +417,40 @@ ipset destroy allowed-domains 2>/dev/null || true  # Destroy existing allowed-do
 # different IP and get dropped under default-deny (empirically observed
 # failure rates from ~15% up to ~83% across repeated single- and
 # many-query-snapshot trials during implementation). The CIDR is
-# deterministic and needs no DNS lookup at rule-insertion time at all.
-iptables -A "${STAGE_OUTPUT}" -p tcp -d 140.82.112.0/20 --dport 22 -j ACCEPT     # Allow SSH to github.com (git push/pull)
-iptables -A "${STAGE_OUTPUT}" -p tcp -d 140.82.112.0/20 --dport 443 -j ACCEPT    # Allow HTTPS to github.com
-iptables -A "${STAGE_OUTPUT}" -p tcp -d 140.82.112.0/20 --dport 80 -j ACCEPT     # Allow HTTP to github.com
+# deterministic and needs no DNS lookup at rule-insertion time at all. This
+# floor is unconditional and is never removed or gated -- see
+# GITHUB_FLOOR_CIDR above.
+iptables -A "${STAGE_OUTPUT}" -p tcp -d "${GITHUB_FLOOR_CIDR}" --dport 22 -j ACCEPT     # Allow SSH to github.com (git push/pull)
+iptables -A "${STAGE_OUTPUT}" -p tcp -d "${GITHUB_FLOOR_CIDR}" --dport 443 -j ACCEPT    # Allow HTTPS to github.com
+iptables -A "${STAGE_OUTPUT}" -p tcp -d "${GITHUB_FLOOR_CIDR}" --dport 80 -j ACCEPT     # Allow HTTP to github.com
+#
+# The single /20 above is not GitHub's whole published range (followup vqQr,
+# corroborated by BC7Q): `dig +short github.com A` observed a second,
+# Azure-fronted /32 (172.182.252.133) outside it in roughly a quarter of
+# lookups at planning time, and GitHub's own https://api.github.com/meta
+# document lists several dozen such /32s alongside four GitHub-owned CIDRs.
+# A per-boot hostname resolution (the pattern the proxy.golang.org/
+# registry.npmjs.org blocks below use) was rejected for GitHub specifically,
+# for the same round-robin reason the paragraph above already documents: a
+# single DNS answer only ever carries one address, so a per-boot snapshot
+# would just relocate the ~15-83% miss rate rather than fix it. Instead, the
+# additional entries are supplied host-side (task 002's resolver, run where
+# there is no firewall in the way) and passed in as a literal list, so no
+# DNS lookup is needed here either -- see the AI_SANDBOX_GITHUB_CIDRS
+# contract and _resolve_github_cidrs() above, and
+# plan/notes/github-egress-design.md for the full evidence and rejected
+# options. Every distinct, validated, non-floor entry gets the same three
+# port rules as the floor above; _resolve_github_cidrs() already applied the
+# entry cap and floor-dedup, so this loop just consumes its output. No
+# `|| true` needed on the iptables calls: like the floor and Anthropic rules
+# above, every entry here is a literal IP/CIDR that already passed strict
+# validation, never a hostname lookup that can fail to resolve.
+while IFS= read -r _github_cidr; do
+    [ "${_github_cidr}" = "${GITHUB_FLOOR_CIDR}" ] && continue
+    iptables -A "${STAGE_OUTPUT}" -p tcp -d "${_github_cidr}" --dport 22 -j ACCEPT      # Allow SSH to GitHub-published range
+    iptables -A "${STAGE_OUTPUT}" -p tcp -d "${_github_cidr}" --dport 443 -j ACCEPT     # Allow HTTPS to GitHub-published range
+    iptables -A "${STAGE_OUTPUT}" -p tcp -d "${_github_cidr}" --dport 80 -j ACCEPT      # Allow HTTP to GitHub-published range
+done < <(_resolve_github_cidrs)
 #
 # This block previously also carried leading-dot entries (`.github.com`,
 # `.githubusercontent.com`, `.githubassets.com`, `.anthropic.com`) intended to
