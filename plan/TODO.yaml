@@ -18,7 +18,7 @@ phases:
             branch: plan/lifecycle-egress-fixes-01-001
             commit:
                 - 3cf87d5
-            merge: null
+            merge: b7d7bd03b0ffff93f50c1327e7b0f3350d174e17
     - number: 2
       slug: lifecycle-correctness
       title: Lifecycle Correctness
