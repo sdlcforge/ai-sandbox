@@ -51,7 +51,8 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/github-cidr-hardening-01-004
-            commit: []
+            commit:
+                - d44fc42
             merge: null
         - number: 5
           slug: investigate-dropped-profile-delete-output-flake
