@@ -57,7 +57,7 @@ phases:
           slug: source-github-ranges-from-meta
           title: Source GitHub Ranges From Meta
           path: phase-03-github-egress-robustness/002-source-github-ranges-from-meta.md
-          done: false
+          done: true
           tier: sonnet-high
           digest: 'Implemented src/github-ranges.sh''s resolve_github_cidrs() (fresh-cache -> live-fetch-with-cache-rewrite -> stale-cache -> vendored-snapshot fallback chain, IPv4/CIDR validation reusing src/utils.sh helpers plus task 001''s floor and 256-entry cap), wired into src/index.sh gated to exactly the five commands that bring firewall-init up, added the vendored snapshot (78 live-fetched entries), and added unit plus live-integration coverage. Confirmed task 001''s contract untouched. Hit and fixed one real bug: an associative-array dedup broke live bash 3.2 despite passing unit tests under Homebrew bash 5. Fully live-verified Requirement 6 (no-recreate) with positive/negative curl probes.'
           git:
