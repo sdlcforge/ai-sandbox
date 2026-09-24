@@ -579,16 +579,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Environment note, not investigated: first smoke-test attempt with a fresh XDG_CACHE_HOME hit a curl 404 re-downloading a build tool (unrelated to this task, a stale tool-version URL); re-running against the staged home''s existing tool cache succeeded.'
-    - title: 'The virtiofs/overlayfs guest attribute-cache '
-      id: j8xZ
-      date: "2026-09-06"
-      tags:
-        - type:ambiguity
-        - plan/phase:config-overlay-ownership
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: The virtiofs/overlayfs guest attribute-cache non-determinism task 002 flagged surfaced again during the deliberately-vacuous verification check (one assertion passed unexpectedly on the unfixed image's first run, then failed cleanly on a second run) - a pre-existing platform quirk, not a defect in this task's coverage, noted for visibility only.
     - title: make test.integration does not exit 0 as a wh
       id: tPCZ
       date: "2026-09-06"
