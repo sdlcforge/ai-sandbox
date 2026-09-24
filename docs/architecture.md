@@ -559,6 +559,36 @@ per-instance command (`detail`, `stop`, `delete`, `clean`, `user-exec`,
 `root-exec`, `attach`, `build`, `ls`) skips resolution entirely and exports
 the variable empty, so those commands never pay the network call.
 
+**GitHub web/asset subdomain coverage (followups `ciX4`/`KMrt`, resolved).**
+Whether ai-sandbox's in-container traffic needs explicit coverage for
+GitHub's web/asset subdomains — `raw.githubusercontent.com`,
+`*.githubassets.com`, `objects.githubusercontent.com`,
+`avatars.githubusercontent.com`, etc. — beyond the git/API CIDR ranges above
+was an open question for a while (`docker/init-firewall.sh`'s former
+"remains an open, undecided question" comment). It is now resolved, with no
+code change required: GitHub's own `https://api.github.com/meta` document
+lists `185.199.108.0/22` under its `.web` key, so `resolve_github_cidrs()`
+already includes it in `AI_SANDBOX_GITHUB_CIDRS` whenever resolution succeeds
+(live fetch or the vendored `docker/github-meta-ipv4.txt` fallback both carry
+it — confirmed present in the vendored snapshot). All four subdomains above
+were independently confirmed (via `dig +short A`) to resolve exclusively
+inside that `/22`, and RIPE whois for the block confirms it is GitHub's own
+dedicated allocation (`netname: US-GITHUB-20170413`, `org: GitHub, Inc.`),
+not a shared CDN edge that would need the `registry.npmjs.org`-style
+capability gate above. Separately, an empirical check of the one in-container
+consumer that could plausibly need these hosts — `10-plugin-setup`'s `claude
+plugins marketplace add`/`install`, which drives Anthropic's own
+marketplace/plugin machinery under this firewall — found it reaches GitHub
+only through ordinary git/web endpoints already inside the `140.82.112.0/20`
+floor; a real instance booted with a GitHub-hosted marketplace, exercised
+through `marketplace add`/`update`, `plugin update`, and a fresh `plugin
+install`, never contacted `185.199.108.0/22` or any other unlisted host.
+`src/tool-versions.sh`'s `raw.githubusercontent.com` fetches
+(`resolve_and_download_tools()`) are unrelated to this question: they run
+host-side during image build, never subject to this firewall. See
+`docker/init-firewall.sh`'s section 2 comment (near the removed leading-dot
+entries) for the full evidence trail.
+
 *When* that ruleset takes effect matters as much as what it contains,
 because a raw `docker exec` into `ai-sandbox` never passes through the
 launcher. `docker/init-firewall.sh` never flushes the live `OUTPUT` chain

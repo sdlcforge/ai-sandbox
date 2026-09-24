@@ -199,3 +199,103 @@ static/light-empirical investigation alone. Do not guess.
   `185.199.108.0/22`.
 - `plan/plan-summary-lifecycle-egress-fixes.md` — followup `ciX4`'s original
   text and its cross-reference to `Hy03` and `KMrt`.
+
+## Status
+
+**Outcome: succeeded — documentation-only (Outcome (b)).** Investigated and
+closed followup `ciX4`/`KMrt` as "investigated, no action needed at this
+time." Implemented 2026-09-24.
+
+**Requirement 1 re-verification (re-run live, not transcribed from planning
+time):**
+- `docker/github-meta-ipv4.txt` (checked directly): still contains
+  `185.199.108.0/22` on its own line — confirmed present, no code change
+  needed.
+- `dig +short <host> A`, re-run live:
+  - `raw.githubusercontent.com` → `185.199.108.133`, `185.199.109.133`,
+    `185.199.110.133`, `185.199.111.133`
+  - `github.githubassets.com` → `185.199.108.215`, `185.199.109.215`,
+    `185.199.110.215`, `185.199.111.215`
+  - `objects.githubusercontent.com` → `185.199.108.133`, `185.199.109.133`,
+    `185.199.110.133`, `185.199.111.133`
+  - `avatars.githubusercontent.com` → `185.199.108.133`, `185.199.109.133`,
+    `185.199.110.133`, `185.199.111.133`
+  - All four resolved exclusively inside `185.199.108.0/22`; the
+    planning-time finding holds.
+- `whois 185.199.108.1`, re-run live: `inetnum: 185.199.108.0 -
+  185.199.111.255` (exactly `185.199.108.0/22`), `netname:
+  US-GITHUB-20170413`, `org-name: GitHub, Inc.` (RIPE, `org: ORG-GI58-RIPE`).
+  Confirms GitHub's own dedicated allocation, not a shared CDN edge — the
+  `registry.npmjs.org`/Cloudflare gating rationale does not transfer here.
+
+**Requirement 2 grep sweep (re-run):** `grep -rn "githubusercontent\|githubassets" --include="*.sh" --include="*.md" --include="*.yaml" --include="*.json" . | grep -v '^\./plan/' | grep -v '^\./worktrees/'`
+found hits in `docker/init-firewall.sh` (comment prose only — the dead
+leading-dot entries this task's edit now supersedes), and
+`src/tool-versions.sh` (the `raw.githubusercontent.com` fetches in
+`resolve_and_download_tools()`, lines 43/46). Classification:
+`resolve_and_download_tools()` is called from `src/index.sh` (line 772) in
+the host-side "tool-version resolution + downloads" phase, gated on
+`create`/`start`/`up`/`build`/`enter`, which runs entirely before any
+`docker compose` invocation and therefore before any container or its
+firewall exists — confirmed **host-side, out of scope** for
+`docker/init-firewall.sh`'s allow-list. No other in-container-executed
+script references these subdomains.
+
+**Requirement 3 empirical verification (performed, not escalated — Docker
+access was available):**
+- Booted a real, uniquely-named `ai-sandbox` test instance (`--clean`, so it
+  did not touch host `~/.claude` state) with a GitHub-hosted marketplace —
+  `./bin/ai-sandbox.sh instances create github-egress-test --clean --quiet
+  --add-marketplace "https://github.com/anthropics/claude-plugins-official"
+  --enable-plugin github` — and let the real `firewall-init` sidecar apply
+  the live default-deny ruleset. Confirmed via `docker logs` that
+  `10-plugin-setup` ran under that firewall and both the marketplace add and
+  plugin enable succeeded ("Clone complete... Successfully added
+  marketplace", "enabling plugin: github", exit 0) — and via `claude plugin
+  list` inside the container.
+- Attempted this codebase's `dmesg`-based DROP-log-watching method first
+  (matching the `registry.npmjs.org` gate's precedent). Found it unusable in
+  this specific Docker-Desktop-for-macOS environment: a deliberately-blocked
+  control case (`curl https://1.1.1.1` from inside the container, confirmed
+  blocked by its own connection timeout) produced **no** visible kernel log
+  line via `dmesg` from a privileged sibling container sharing the same VM
+  kernel — so silence there cannot be used as evidence either way. Recording
+  this as an explicit negative-method finding rather than silently relying on
+  an unverified check.
+- Pivoted to the task's alternative, more-direct method: observed actual TCP
+  connections via in-container `ss -tn` polling (tight loop, no `sleep`)
+  during three real operations run under the live firewall: `claude plugin
+  marketplace update claude-plugins-official`, `claude plugin update github`,
+  and a fresh `claude plugin install code-simplifier@claude-plugins-official`
+  (confirmed to land real plugin file content under
+  `~/.claude/plugins/marketplaces/.../code-simplifier/agents/code-simplifier.md`,
+  not a metadata stub). Across all three operations the only IPv4
+  destinations observed were `160.79.104.10:443` (Anthropic's already-covered
+  API range) and `140.82.116.3:443` (inside the existing
+  `140.82.112.0/20` GitHub floor) — **no connection to `185.199.108.0/22` or
+  any other GitHub subdomain-specific address was observed**, and no
+  SYN-SENT/blocked-attempt evidence appeared either. This is the positive
+  result the task doc anticipated: the in-container marketplace/plugin
+  machinery does not appear to need GitHub web/asset subdomains beyond what
+  the floor + dynamic CIDR list already cover.
+- Test instance deleted afterward (`ai-sandbox github-egress-test delete
+  --quiet`); host `claude plugin`/`marketplace list` state confirmed
+  unchanged before/after.
+
+**Outcome:** (b) — documentation updated, no allow-list code change. Updated
+`docker/init-firewall.sh`'s open-question comment block (near former lines
+465-469) and `docs/architecture.md`'s "GitHub's range list" subsection with
+this finding and evidence trail. Followup `ciX4` (and the underlying `KMrt`
+question it surfaced) is closed as **investigated, no action needed at this
+time** — GitHub's web/asset subdomain traffic is already covered by
+`185.199.108.0/22`'s inclusion in the standard CIDR resolution path, and no
+unmet in-container traffic need was found.
+
+**Files touched:**
+- `docker/init-firewall.sh` (comment-only; `shellcheck` passes)
+- `docs/architecture.md`
+- `plan/phase-01-github-cidr-hardening/006-document-github-subdomain-egress-coverage.md` (this Status section)
+
+**Validation run:** `shellcheck docker/init-firewall.sh` (clean), `make lint`
+(clean, full repo, `qa/.shell-lint.passed`), `make test.unit` (743 examples,
+0 failures, `qa/unit-shell-test.txt`).
