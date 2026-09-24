@@ -479,16 +479,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Stale line references found in sibling task docs (not caused by this task, drift from phases 5/6): task 004 cites src/utils.sh:840-862 for running_config_matches() - now at 1195-1238; task 003 cites test/unit/ai_sandbox_spec.sh:3039+/~2987-3150 for generate_volume_override() describes - now at 3879-4010+ (plus a second block in test/unit/plugin_preflight_spec.sh:66+); task 006 cites README.md ''around line 110'' - now at 146. Will be corrected in each task''s dispatch context.'
-    - title: Hand-off input for task 006 / the flow-side p
-      id: IK8y
-      date: "2026-09-05"
-      tags:
-        - type:ambiguity
-        - plan/phase:profile-declared-mounts
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: 'Hand-off input for task 006 / the flow-side plan (design-level, task 006 owns the verbatim deliverable): a Flow profile should declare mounts: [{src: /Users/zane/.local/share/sdlcforge-flow-source}] - read-write by default, identity destination, no read_only key - which the existing :ro marketplace auto-mount cannot express, since 11-flow-tools-provision builds flow-mcp into that checkout.'
     - title: 'Minor, unfixed edge case: if jq fails after v'
       id: 0gsl
       date: "2026-09-06"
