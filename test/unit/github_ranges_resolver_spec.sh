@@ -137,6 +137,48 @@ MOCK
     The path "$(cache_file)" should not be exist
   End
 
+  It 'exactly-at-cap fetch output (255 distinct entries) succeeds and is returned in full'
+    # 255 distinct, valid /32s -- base-256 split of i across the last two
+    # octets keeps every octet in 0-255 (and every entry distinct) for the
+    # whole i=1..255 range, landing exactly on GITHUB_RANGES_MAX_ENTRIES
+    # (255) -- one less than docker/init-firewall.sh's GITHUB_CIDRS_MAX_
+    # ENTRIES (256) so floor+this list never exceeds the sidecar's cap.
+    # resolve_github_cidrs() joins its result with '|' (not newlines), so the
+    # expected value is built the same way, then compared for exact equality
+    # to prove all 255 entries survive untruncated.
+    entries=''
+    expected=''
+    i=1
+    while [ "${i}" -le 255 ]; do
+      plain="10.$(( i / 256 )).$(( i % 256 )).1/32"
+      entry="\"${plain}\""
+      entries="${entries}${entries:+,}${entry}"
+      expected="${expected}${expected:+|}${plain}"
+      i=$(( i + 1 ))
+    done
+    CURL_OUTPUT="{\"web\":[${entries}],\"api\":[],\"git\":[]}"
+    When call resolve_github_cidrs
+    The output should eq "${expected}"
+    The path "$(cache_file)" should be file
+  End
+
+  It 'one-past-cap fetch output (256 distinct entries) is rejected and not cached'
+    # 256 distinct, valid /32s -- one more than the exactly-at-cap case above,
+    # to lock in the new 255 threshold explicitly (the existing 260-entry
+    # case above already covers "well past the cap").
+    entries=''
+    i=1
+    while [ "${i}" -le 256 ]; do
+      entry="\"10.$(( i / 256 )).$(( i % 256 )).1/32\""
+      entries="${entries}${entries:+,}${entry}"
+      i=$(( i + 1 ))
+    done
+    CURL_OUTPUT="{\"web\":[${entries}],\"api\":[],\"git\":[]}"
+    When call resolve_github_cidrs
+    The output should eq '192.30.252.1'
+    The path "$(cache_file)" should not be exist
+  End
+
   It 'never includes entries from the actions key'
     CURL_OUTPUT='{"web":["140.82.112.0/20"],"api":[],"git":[],"actions":["10.0.0.0/8","172.16.0.0/12"]}'
     When call resolve_github_cidrs

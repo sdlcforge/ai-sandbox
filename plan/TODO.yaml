@@ -11,22 +11,26 @@ phases:
           slug: tighten-github-cidr-validation-floor
           title: Tighten GitHub CIDR Validation Floor
           path: phase-01-github-cidr-hardening/001-tighten-github-cidr-validation-floor.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: 'Tightened the GitHub CIDR allow-list floor from /8 to /16 consistently across docker/init-firewall.sh''s _is_valid_github_cidr_entry() and src/github-ranges.sh''s _github_ranges_is_valid_entry(), per followup l27x. Updated comments/contract block/skip-log line, updated boundary tests, added new resolver spec example. Re-ran vendored-snapshot prefix check (unchanged: 2x /20, 2x /22, 74x /32). All validation passed.'
           git:
-            branch: null
-            commit: []
+            branch: plan/github-cidr-hardening-01-001
+            commit:
+                - 5983e1c
             merge: null
         - number: 2
           slug: align-github-cidr-entry-caps
           title: Align GitHub CIDR Entry Caps
           path: phase-01-github-cidr-hardening/002-align-github-cidr-entry-caps.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: Changed GITHUB_RANGES_MAX_ENTRIES from 256 to 255 so floor+host-list never exceeds GITHUB_CIDRS_MAX_ENTRIES=256; added two boundary unit tests; confirmed via ad hoc check.
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/github-cidr-hardening-01-002
+            commit:
+                - 5d0cd31
+            merge: f770047
         - number: 3
           slug: distinguish-github-cache-write-failure
           title: Distinguish GitHub Cache-Write Failure From Cache Miss

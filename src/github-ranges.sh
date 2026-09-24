@@ -46,12 +46,17 @@
 # convention every other src/*.sh module in this project already follows.
 # ---------------------------------------------------------------------------
 
-# Entry cap, matching docker/init-firewall.sh's GITHUB_CIDRS_MAX_ENTRIES
-# (task 001) -- a source (cache/fetch/snapshot) that validates to more than
-# this many distinct entries is treated as failed here too, per this task's
-# Requirement 2, rather than silently truncating and forwarding a
+# Entry cap -- deliberately ONE LESS than docker/init-firewall.sh's
+# GITHUB_CIDRS_MAX_ENTRIES=256 (task 001), not equal to it: the sidecar's
+# _resolve_github_cidrs() always adds one more entry on top of whatever this
+# module returns (the unconditional floor CIDR, pre-counted into its own
+# applied_count), so a host-resolved list validating to exactly this many
+# entries plus the floor lands exactly at, never past, GITHUB_CIDRS_MAX_ENTRIES
+# on the sidecar side. A source (cache/fetch/snapshot) that validates to more
+# than this many distinct entries is treated as failed here too, per this
+# task's Requirement 2, rather than silently truncating and forwarding a
 # still-oversized-relative-to-intent list to the sidecar.
-GITHUB_RANGES_MAX_ENTRIES=256
+GITHUB_RANGES_MAX_ENTRIES=255
 
 # Default cache TTL in seconds (~24h). Overridable via
 # AI_SANDBOX_GITHUB_META_TTL_SECS (see resolve_github_cidrs() below) -- both
