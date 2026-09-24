@@ -290,16 +290,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Pre-existing defect (predates this plan, since at least ecbf143): src/index.sh''s unrecognized-verb fall-through to docker compose never passes ${CMD} itself, so e.g. ''ai-sandbox <name> logs -f'' produces a dangling ''-f'' with no subcommand, and ''ai-sandbox <name> up'' produces no subcommand at all. Not touched by this task (out of file scope), but directly relevant to task 004''s integration round-trip coverage of the unrecognized-verb leg, which will hit it.'
-    - title: 'Validation''s cleanup step (ai-sandbox <name> '
-      id: mAgz
-      date: "2026-09-05"
-      tags:
-        - type:ambiguity
-        - plan/phase:exec-transport-fidelity
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: Validation's cleanup step (ai-sandbox <name> clean) deleted all pre-existing ai-sandbox:profile-* image tags on this host (5 of them), not just the validation instance's own - this is documented, pre-existing CLI behavior (clean removes all ai-sandbox:* images), not something this task changed, but a real side effect of running real-Docker validation on a shared daemon. No other ai-sandbox container was running at the time; BuildKit layer cache is intact so affected profiles should rebuild quickly, but worth noting for future tasks doing live-Docker validation on this shared host.
     - title: Task 004's src/index.sh dispatch-arm diff sho
       id: XXtR
       date: "2026-09-05"
