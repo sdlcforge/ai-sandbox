@@ -158,3 +158,57 @@ change to two existing validation functions and their tests.
   the prefix-distribution re-check.
 - `plan/plan-summary-lifecycle-egress-fixes.md` — followup `l27x`'s original
   text and the phase this mechanism was built in.
+
+## Status
+
+- **Outcome:** succeeded.
+- **Date:** 2026-09-24.
+- **Vendored-snapshot re-check (Requirement 1):** re-ran
+  `awk -F/ '{print $2}' docker/github-meta-ipv4.txt | grep -E '^[0-9]+$' | sort -n | uniq -c`
+  and confirmed the distribution is unchanged from this plan's own finding:
+  two `/20` entries, two `/22` entries, and 74 `/32` entries — nothing wider
+  than `/20`. The `/16` floor holds with room to spare.
+- **Changes:**
+  - `docker/init-firewall.sh`: `_is_valid_github_cidr_entry()`'s
+    prefix-range check tightened from `/8`-`/32` to `/16`-`/32`; the
+    function's leading comment, the `AI_SANDBOX_GITHUB_CIDRS contract`
+    comment block above `_resolve_github_cidrs()`, and the per-entry skip
+    log line all updated to state `/16` and the tightening rationale.
+  - `src/github-ranges.sh`: `_github_ranges_is_valid_entry()`'s prefix check
+    tightened from `>= 8` to `>= 16`; leading comment updated to state `/16`
+    and link back to `docker/init-firewall.sh`'s fuller rationale rather
+    than duplicating it.
+  - `test/unit/init_firewall_github_ranges_spec.sh`: the `/8`-boundary
+    examples (`'accepts the /8 boundary prefix'`,
+    `'rejects a prefix narrower than the /8 safety cap'`) replaced with
+    `/16`-boundary equivalents (`10.0.0.0/16` accepted, `10.0.0.0/15`
+    rejected); the `/0`-rejection and entry-cap tests left unchanged.
+  - `test/unit/github_ranges_resolver_spec.sh`: added a new example
+    (`'filters an entry narrower than the /16 floor while keeping a valid
+    entry (task 001)'`) exercising `_github_ranges_is_valid_entry()`'s
+    `/16` floor through the mocked `curl` fetch path — a `/15` entry is
+    filtered out while a `/16` entry in the same `.web` array survives.
+- **Manual grep check:** `grep -n '/8' docker/init-firewall.sh
+  src/github-ranges.sh test/unit/init_firewall_github_ranges_spec.sh
+  test/unit/github_ranges_resolver_spec.sh` still surfaces hits, all
+  reviewed and confirmed unrelated to the tightened floor or intentional
+  rationale text: (1) the new comments in both validators that document
+  "tightened from /8 to /16" as history/rationale, not as the current
+  floor; (2) three `"actions":["10.0.0.0/8", ...]` fixture values in
+  `github_ranges_resolver_spec.sh` — the `.actions` key is never read by
+  `_github_ranges_fetch_meta()`, so these are inert, unrelated fixture
+  data proving the actions-key exclusion, not floor-boundary tests; (3)
+  `docker/init-firewall.sh`'s `AI_SANDBOX_NETWORK_ALLOW`
+  `10.0.0.0/8`-style-CIDR-example comment (unrelated mechanism) and the
+  `web-search` block's RFC 1918 / loopback / "this network" CIDRs
+  (explicitly out of scope per this task's Validation section) — none
+  touched.
+- **Validation:** `make lint` passed; `make build` succeeded;
+  `shellspec test/unit/init_firewall_github_ranges_spec.sh` (14 examples, 0
+  failures) and `shellspec test/unit/github_ranges_resolver_spec.sh` (9
+  examples, 0 failures) both passed. `make test.unit` passed in full: 744
+  examples, 0 failures — no regression in unrelated specs.
+- **Affected files:** `docker/init-firewall.sh`, `src/github-ranges.sh`,
+  `test/unit/init_firewall_github_ranges_spec.sh`,
+  `test/unit/github_ranges_resolver_spec.sh`,
+  `plan/phase-01-github-cidr-hardening/001-tighten-github-cidr-validation-floor.md`.

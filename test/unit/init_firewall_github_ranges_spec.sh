@@ -98,18 +98,18 @@ Describe 'docker/init-firewall.sh: AI_SANDBOX_GITHUB_CIDRS (_resolve_github_cidr
     The error should include "AI_SANDBOX_GITHUB_CIDRS entry '0.0.0.0/0'"
   End
 
-  It 'rejects a prefix narrower than the /8 safety cap'
-    AI_SANDBOX_GITHUB_CIDRS='10.0.0.0/7'
+  It 'rejects a prefix narrower than the /16 safety cap'
+    AI_SANDBOX_GITHUB_CIDRS='10.0.0.0/15'
     When call _resolve_github_cidrs
     The lines of output should equal 1
-    The error should include "AI_SANDBOX_GITHUB_CIDRS entry '10.0.0.0/7'"
+    The error should include "AI_SANDBOX_GITHUB_CIDRS entry '10.0.0.0/15'"
   End
 
-  It 'accepts the /8 boundary prefix'
-    AI_SANDBOX_GITHUB_CIDRS='10.0.0.0/8'
+  It 'accepts the /16 boundary prefix'
+    AI_SANDBOX_GITHUB_CIDRS='10.0.0.0/16'
     When call _resolve_github_cidrs
     The lines of output should equal 2
-    The line 2 of output should eq '10.0.0.0/8'
+    The line 2 of output should eq '10.0.0.0/16'
   End
 
   It 'skips a malformed prefix past /32 with a log line'
