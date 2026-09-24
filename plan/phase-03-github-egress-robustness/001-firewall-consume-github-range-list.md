@@ -54,6 +54,97 @@ Files expected to change: `docker/init-firewall.sh`, `docker/docker-compose.yaml
 
 architectural_impact: true
 
+## Status
+
+**Outcome: succeeded.** 2026-09-23.
+
+**Implementation.**
+- `docker/init-firewall.sh`: added `GITHUB_FLOOR_CIDR`/`GITHUB_CIDRS_MAX_ENTRIES`
+  constants; added `_github_is_octet()`/`_is_valid_github_cidr_entry()`
+  (mirroring `src/utils.sh`'s `is_octet()`/IPv4-CIDR validation, since this
+  script can't source `src/utils.sh`) and `_resolve_github_cidrs()` (the
+  testable parse/validate/dedupe function — emits the final entry list, one
+  per line, floor included, no `iptables` call), all defined above the
+  `${__SOURCED__:+return}` guard per Requirement 4. Section 2's rule block
+  keeps the three unconditional floor rules and adds a loop over
+  `_resolve_github_cidrs()`'s output (skipping the floor line, already
+  applied) for the three port rules per distinct, validated, non-floor
+  entry. Rewrote the section-2 comment block per Requirement 6, pointing to
+  the `AI_SANDBOX_GITHUB_CIDRS` contract and task 002's host-side resolver;
+  confirmed the section-6 comment's "Unlike the GitHub/Anthropic rules
+  above (both CIDR-based, no DNS lookup involved)" wording is still
+  accurate (GitHub remains CIDR-only, just with more than one CIDR now) and
+  left it unchanged.
+- `docker/docker-compose.yaml`: added
+  `AI_SANDBOX_GITHUB_CIDRS=${AI_SANDBOX_GITHUB_CIDRS:-}` to the
+  `firewall-init` service's `environment:` block only, with a comment
+  stating the contract and the "sidecar-only, never on `ai-sandbox`"
+  constraint (9bYu bug class) — the one place this task's wiring
+  deliberately departs from the "declared on both services" precedent
+  `AI_SANDBOX_MARKETPLACES`/`AI_SANDBOX_NETWORK_ALLOW`/
+  `AI_SANDBOX_ALLOW_EGRESS`/`AI_SANDBOX_CAPABILITIES` follow.
+- `test/unit/init_firewall_github_ranges_spec.sh` (new): `Include`s
+  `docker/init-firewall.sh` (same pattern as
+  `init_firewall_npm_registry_gate_spec.sh`) and calls
+  `_resolve_github_cidrs()` directly — 14 examples covering: unset/empty
+  variable gives the floor only; valid CIDR and bare-IP entries are
+  included; a repeated entry is deduped; the floor is never duplicated even
+  when it also appears in the variable; an IPv6 entry, an out-of-range
+  octet, a leading-zero octet, a non-numeric prefix, `/0`, `/7` (just under
+  the `/8` safety cap), and `/33` are each skipped with a log line; the
+  `/8` boundary itself is accepted; and the 256-entry cap is enforced
+  (a 260-entry input yields exactly 256 lines of output plus a cap-exceeded
+  log line). No example calls `iptables`.
+
+**Validation.**
+- `npm install` (no-op, already current) and `make build` (rollup) both
+  succeeded.
+- `./bin/ai-sandbox.sh build` rebuilt the image; the build log's `COPY
+  init-firewall.sh init-firewall-sidecar.sh /usr/local/bin/` step confirms
+  the updated script is picked up.
+- `make lint` passed clean (shellcheck across `src/`, `docker/`, `test/`,
+  including the new spec and the edited `docker/init-firewall.sh`).
+- `make test.unit` passed: 735 examples, 0 failures (includes the 14 new
+  GitHub-range examples plus the full pre-existing suite; no regressions).
+- Grep checks: `grep -n 'AI_SANDBOX_GITHUB_CIDRS' docker/docker-compose.yaml`
+  shows exactly one hit, inside the `firewall-init` service block (line
+  319, between the `firewall-init:` header at 264 and `volumes:` at 365).
+  `grep -n '140.82.112.0/20' docker/init-firewall.sh` still shows the floor
+  (now via the `GITHUB_FLOOR_CIDR='140.82.112.0/20'` constant definition
+  plus the section-2 comment, rather than three separate literal
+  occurrences — the three rule lines reference the constant, matching this
+  script's existing `STAGE_OUTPUT`/`DNS_RESOLVERS`-style idiom of naming
+  repeated literals once).
+- Integration smoke, live with the staged HOME
+  (`test/integration/support/stage-home.sh`), automated rather than left
+  manual: built the image, then created a per-run-unique instance
+  (`instances create`, `--mode static`) with
+  `AI_SANDBOX_GITHUB_CIDRS='172.182.252.133/32'` exported host-side before
+  creation (Compose interpolation, per the task doc's note that task 002
+  hasn't wired host-side production yet). From inside that instance,
+  `curl -sS --max-time 5 -o /dev/null -w '%{http_code}' --resolve
+  github.com:443:172.182.252.133 https://github.com` returned `200`.
+  As a negative control, a second instance created with
+  `AI_SANDBOX_GITHUB_CIDRS` unset ran the identical curl and got `curl: (28)
+  Connection timed out` — confirming the 200 above is attributable to the
+  new variable/rule path, not to the pre-existing floor (172.182.252.133 is
+  outside 140.82.112.0/20) or to some other already-open rule. Both
+  instances were deleted after the check; no leftover containers/images
+  from this task remain running.
+- `test/integration/firewall_fail_closed_spec.sh`: 29 examples, 0 failures
+  (live, staged HOME).
+- `test/integration/firewall_boot_window_spec.sh`: 13 examples, 0 failures
+  (live, staged HOME).
+
+**Incidental coverage note (per `plan/notes/github-egress-design.md`'s
+"Scope notes and risks").** No production values have been wired into
+`AI_SANDBOX_GITHUB_CIDRS` yet (task 002's job) — the only value this task
+exercised was the Validation section's own manual smoke-test literal. The
+"incidental `185.199.108.0/22` coverage for followup `KMrt`" risk the design
+note flags only materializes once task 002 supplies GitHub's actual
+published range set; this task doesn't do that, so `KMrt` is unaffected by
+this change and remains unresolved, as scoped.
+
 ## Assumptions
 
 - `172.182.252.133/32` is a GitHub-published `web`/`git` meta entry as of 2026-09-23 (`plan/notes/github-egress-design.md`). If GitHub has since dropped it, substitute any current non-`140.82.112.0/20` `/32` from `https://api.github.com/meta`'s `web` key.
