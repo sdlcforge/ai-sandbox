@@ -166,15 +166,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: '[phase-review re-review, phase-01-test-isolation-foundation, security-003 — minor, low confidence] test/integration/support/stage-home.sh uses a fixed, predictable path (${TMPDIR:-/tmp}/ai-sandbox-test-home) rather than mktemp -d (the pattern used elsewhere in this codebase for test $HOME staging). The fixed-path choice is deliberate and documented (image-tag/build-cache stability across make test.integration runs) and already carries a documented "not concurrency-safe" caveat. On a host where $TMPDIR (or /tmp) is writable by other local users, an attacker who pre-creates a symlink at that fixed path before this script runs could redirect the mkdir -p/file-write calls into an attacker-influenced location, which would then be bind-mounted into the container as the "isolated" $HOME. macOS''s per-user, non-world-writable $TMPDIR mitigates this in the project''s primary (macOS-first, single-user-workstation) target environment; realistic only on a shared/multi-tenant host with a world-writable temp directory. If this fixture is ever expected to run on such a host, consider a symlink-safe creation pattern (e.g. an ownership check on the resolved path before writing) before treating its content as trustworthy.'
-    - title: Requirement 1's parenthetical (a global varia
-      id: YrpG
-      date: "2026-07-26"
-      tags:
-        - type:ambiguity
-        - plan/phase:concurrent-resource-namespacing
-        - priority:unspecified
-        - effort:unspecified
-      text: Requirement 1's parenthetical (a global variable incremented on each call) is not literally achievable given the function's own echo/command-substitution calling convention — implemented as a functionally equivalent file-backed counter instead, with the discrepancy and rationale recorded in the doc comment and the task doc's Status section. Flagging in case phase 3's rollout tasks or a reviewer expected the literal in-process-variable mechanism.
     - title: Three pre-existing ShellSpec 'unasserted outp
       id: KLXP
       date: "2026-07-26"
