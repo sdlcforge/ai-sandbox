@@ -519,16 +519,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Minor, unfixed edge case: if jq fails after validation, the artifact would already have been truncated by the shell redirection. Practically unreachable (inputs are validated, --argjson is program-controlled) but flagged as a real if remote edge on a live bind source.'
-    - title: flow-side prerequisite confirmed and sharpene
-      id: hwNZ
-      date: "2026-09-06"
-      tags:
-        - type:ambiguity
-        - plan/phase:mirror-mode-credentials
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: 'flow-side prerequisite confirmed and sharpened: an in-container flow-claude token-free launch (CLAUDE_SECURESTORAGE_CONFIG_DIR=) authenticates correctly from the bind-mounted file only because transport A2 was chosen over A1 - if the transport is ever revisited, this compatibility is the first thing to re-check.'
     - title: 'Pre-existing, unrelated to this task: 7 faili'
       id: Bw8c
       date: "2026-09-06"
