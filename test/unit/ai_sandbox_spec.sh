@@ -1814,6 +1814,67 @@ Describe 'ai-sandbox.sh'
     End
   End
 
+  Describe 'sandbox_profiles_label()'
+    # Regression coverage for followup 9bYu / 5bp3(c): SANDBOX_PROFILES used
+    # to be derived only in src/options.sh's parse_options() Phase 4, and
+    # only for CMD=create, so it rendered "" on every later command. This
+    # function is now the single source of truth src/index.sh calls, for
+    # every command, after restore_saved_config() has settled PROFILES.
+
+    It 'comma-joins a multi-entry PROFILES array in invocation order (matches the format create has always produced)'
+      PROFILES=(base mirror)
+      When call sandbox_profiles_label
+      The output should eq 'base,mirror'
+    End
+
+    It 'echoes a single-entry PROFILES array with no separator'
+      PROFILES=(base)
+      When call sandbox_profiles_label
+      The output should eq 'base'
+    End
+
+    It 'echoes empty for an empty PROFILES array'
+      PROFILES=()
+      When call sandbox_profiles_label
+      The output should eq ''
+    End
+
+    It 'is derived from PROFILES restored by restore_saved_config() on a non-create command (full round trip, not just create)'
+      # The bug this task fixes: on a bare `start`/`enter` (CMD != create),
+      # restore_saved_config() already correctly rehydrates PROFILES from
+      # the ai.sandbox.config label's `profiles` field -- that mechanism was
+      # never broken. What was broken is that nothing re-derived the
+      # SEPARATE ai.sandbox.profiles label's value from that restored
+      # PROFILES on any command other than `create`. This test exercises the
+      # full chain: restore first (as src/index.sh's `if
+      # should_restore_config "${CMD}"; then restore_saved_config; fi` does
+      # for e.g. CMD=start), then sandbox_profiles_label(), and asserts the
+      # label value matches what `create` originally recorded.
+      SANDBOX_NAME="test"
+      CONFIG_FLAGS_PROVIDED=false
+      PROFILES=()
+      MODE_OVERRIDE=""
+      NO_ISOLATE_CONFIG=false
+      CLEAN_SLATE=false
+      CLI_MARKETPLACES=()
+      CLI_PLUGINS=()
+      CLI_ENABLE_ALL=false
+      CLI_ALLOW_EGRESS=()
+      config_b64="$(printf '%s' '{"version":1,"profiles":["base","mirror"]}' | base64 | tr -d '\n')"
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *"ai.sandbox.config"* ]]; then
+            echo "${config_b64}"
+          fi
+          return 0
+        fi
+      }
+      restore_saved_config
+      When call sandbox_profiles_label
+      The output should eq 'base,mirror'
+    End
+  End
+
   Describe 'running_config_matches()'
     # Builds the single sep-joined line the consolidated `docker inspect`
     # call in running_config_matches() now expects (followup 4DzF: 9
@@ -1822,24 +1883,25 @@ Describe 'ai-sandbox.sh'
     # static-playground, then to 14 for add-host/lan-cidr/host-listen-ports
     # -- phase-01/003's add-host triad wiring and yS0R gap closure -- then to
     # 15 for mounts, phase-07/004, then to 16 for claude-credentials,
-    # phase-08/003). Field order matches the function's own
+    # phase-08/003, then to 17 for ai.sandbox.profiles, this task -- followup
+    # 9bYu / 5bp3(c)). Field order matches the function's own
     # `read`: image hash mode no_isolate proxy clean marketplaces plugins
     # enable_all allow_egress static_playground add_host mounts lan_cidr
-    # host_ports claude_credentials. Uses the same ASCII Unit Separator (0x1F)
-    # as the implementation, not tab/pipe -- see the implementation comment
-    # for why.
-    # Existing callers that still pass fewer than 16 positional args are
+    # host_ports claude_credentials profiles. Uses the same ASCII Unit
+    # Separator (0x1F) as the implementation, not tab/pipe -- see the
+    # implementation comment for why.
+    # Existing callers that still pass fewer than 17 positional args are
     # unaffected: printf leaves an unset trailing %s empty, which read()s
     # into an empty trailing field -- the same default
     # AI_SANDBOX_ALLOW_EGRESS/STATIC_PLAYGROUND/AI_SANDBOX_ADD_HOST/
     # AI_SANDBOX_MOUNTS/AI_SANDBOX_LAN_CIDR/AI_SANDBOX_HOST_LISTEN_PORTS/
-    # AI_SANDBOX_CLAUDE_CREDENTIALS has
+    # AI_SANDBOX_CLAUDE_CREDENTIALS/SANDBOX_PROFILES has
     # when a test doesn't set it. Callers that DO set a value in the
     # lan_cidr/host_ports positions (13th/14th under the old 14-field scheme)
     # must now pass an explicit mounts value (empty or not) ahead of them, or
     # those two values silently shift into the wrong fields.
     mock_inspect_line() {
-      printf '%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\n' "$@"
+      printf '%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\n' "$@"
     }
 
     It 'returns 2 when no container is running'
@@ -2540,6 +2602,116 @@ Describe 'ai-sandbox.sh'
             # the empty string for that key, like every earlier added label.
             mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
               "" "" "false" "" "false" ""
+          fi
+          return 0
+        fi
+      }
+      When call running_config_matches
+      The status should eq 0
+    End
+
+    It 'returns failure when only ai.sandbox.profiles differs (regression: followup 9bYu / 5bp3(c) implicit recreate)'
+      # Direct regression test for this task: a container created with
+      # --profile base --profile mirror carries ai.sandbox.profiles=base,mirror.
+      # A restored invocation with a genuinely different effective profile
+      # list (SANDBOX_PROFILES here derived from a restored/explicit PROFILES
+      # that no longer matches) must be detected as a config change so it
+      # prompts through confirm_stop_running() rather than silently
+      # recreating -- the exact gate gap this task closes.
+      SANDBOX_NAME="test"
+      AI_SANDBOX_IMAGE_TAG="ai-sandbox:profile-abc"
+      PROFILE_COMPOSITION_HASH="abc"
+      EFFECTIVE_MODE=mirror
+      NO_ISOLATE_CONFIG=false
+      EFFECTIVE_PROXY=false
+      AI_SANDBOX_CLEAN_SLATE=false
+      AI_SANDBOX_MARKETPLACES=""
+      AI_SANDBOX_PLUGINS=""
+      AI_SANDBOX_ENABLE_ALL_PLUGINS=false
+      STATIC_PLAYGROUND=false
+      AI_SANDBOX_ADD_HOST=""
+      AI_SANDBOX_MOUNTS=""
+      AI_SANDBOX_LAN_CIDR=""
+      AI_SANDBOX_HOST_LISTEN_PORTS=""
+      AI_SANDBOX_CLAUDE_CREDENTIALS=false
+      SANDBOX_PROFILES="base"
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *".State.Status"* ]]; then
+            echo "running"
+          else
+            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+              "" "" "false" "" "false" "" "" "" "" "false" "base,mirror"
+          fi
+          return 0
+        fi
+      }
+      When call running_config_matches
+      The status should eq 1
+    End
+
+    It 'returns success when ai.sandbox.profiles matches SANDBOX_PROFILES'
+      SANDBOX_NAME="test"
+      AI_SANDBOX_IMAGE_TAG="ai-sandbox:profile-abc"
+      PROFILE_COMPOSITION_HASH="abc"
+      EFFECTIVE_MODE=mirror
+      NO_ISOLATE_CONFIG=false
+      EFFECTIVE_PROXY=false
+      AI_SANDBOX_CLEAN_SLATE=false
+      AI_SANDBOX_MARKETPLACES=""
+      AI_SANDBOX_PLUGINS=""
+      AI_SANDBOX_ENABLE_ALL_PLUGINS=false
+      STATIC_PLAYGROUND=false
+      AI_SANDBOX_ADD_HOST=""
+      AI_SANDBOX_MOUNTS=""
+      AI_SANDBOX_LAN_CIDR=""
+      AI_SANDBOX_HOST_LISTEN_PORTS=""
+      AI_SANDBOX_CLAUDE_CREDENTIALS=false
+      SANDBOX_PROFILES="base,mirror"
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *".State.Status"* ]]; then
+            echo "running"
+          else
+            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+              "" "" "false" "" "false" "" "" "" "" "false" "base,mirror"
+          fi
+          return 0
+        fi
+      }
+      When call running_config_matches
+      The status should eq 0
+    End
+
+    It 'returns success for a container with no ai.sandbox.profiles label at all when SANDBOX_PROFILES is empty (compatibility: no spurious recreate for instances created before this task)'
+      SANDBOX_NAME="test"
+      AI_SANDBOX_IMAGE_TAG="ai-sandbox:profile-abc"
+      PROFILE_COMPOSITION_HASH="abc"
+      EFFECTIVE_MODE=mirror
+      NO_ISOLATE_CONFIG=false
+      EFFECTIVE_PROXY=false
+      AI_SANDBOX_CLEAN_SLATE=false
+      AI_SANDBOX_MARKETPLACES=""
+      AI_SANDBOX_PLUGINS=""
+      AI_SANDBOX_ENABLE_ALL_PLUGINS=false
+      STATIC_PLAYGROUND=false
+      AI_SANDBOX_ADD_HOST=""
+      AI_SANDBOX_MOUNTS=""
+      AI_SANDBOX_LAN_CIDR=""
+      AI_SANDBOX_HOST_LISTEN_PORTS=""
+      AI_SANDBOX_CLAUDE_CREDENTIALS=false
+      # SANDBOX_PROFILES deliberately left unset, exactly as it is for every
+      # invocation with no profiles resolved.
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *".State.Status"* ]]; then
+            echo "running"
+          else
+            # No 17th field at all: `docker inspect` on a container created
+            # before the ai.sandbox.profiles comparison existed returns the
+            # empty string for that key, like every earlier added field.
+            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+              "" "" "false" "" "false" "" "" "" "" "false"
           fi
           return 0
         fi

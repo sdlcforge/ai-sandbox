@@ -1610,16 +1610,17 @@ dropping (with a warning) any entry that fails.
 container's labels against the current invocation's freshly-resolved
 effective values across the full derived-config dimension set: image tag,
 `ai.sandbox.profile-hash`, `ai.sandbox.mode`, `ai.sandbox.no-isolate-config`,
-`ai.sandbox.docker-proxy`, `ai.sandbox.clean-slate`, and ten additional
+`ai.sandbox.docker-proxy`, `ai.sandbox.clean-slate`, and eleven additional
 derived labels — `ai.sandbox.marketplaces`, `ai.sandbox.plugins`,
 `ai.sandbox.enable-all-plugins`, `ai.sandbox.allow-egress`,
 `ai.sandbox.static-playground`, `ai.sandbox.add-host`, `ai.sandbox.mounts`,
 `ai.sandbox.lan-cidr`, `ai.sandbox.host-listen-ports`,
-`ai.sandbox.claude-credentials` — compared against the effective
+`ai.sandbox.claude-credentials`, `ai.sandbox.profiles` — compared against the
+effective
 `AI_SANDBOX_MARKETPLACES`/`AI_SANDBOX_PLUGINS`/`AI_SANDBOX_ENABLE_ALL_PLUGINS`/
 `AI_SANDBOX_ALLOW_EGRESS`/`STATIC_PLAYGROUND`/`AI_SANDBOX_ADD_HOST`/
 `AI_SANDBOX_MOUNTS`/`AI_SANDBOX_LAN_CIDR`/`AI_SANDBOX_HOST_LISTEN_PORTS`/
-`AI_SANDBOX_CLAUDE_CREDENTIALS`
+`AI_SANDBOX_CLAUDE_CREDENTIALS`/`SANDBOX_PROFILES`
 values (the first three
 are the same values the container's `10-plugin-setup` init consumes;
 `AI_SANDBOX_ALLOW_EGRESS` and `AI_SANDBOX_ADD_HOST` are simply
@@ -1641,12 +1642,22 @@ editing a profile's `mounts:` list is what changes it, and both sides are
 compared in `${...:-}` default form so a container created before the label
 existed compares equal instead of provoking a spurious recreate prompt;
 `ai.sandbox.lan-cidr`/`ai.sandbox.host-listen-ports`
-are covered separately below). The enumeration above is in the `docker
-inspect` format string's own field order, and `ai.sandbox.claude-credentials`
-sits LAST in it deliberately: appending the newest dimension rather than
-slotting it in beside the other booleans leaves every field position ahead of
-it unchanged, so the positional `IFS` read that unpacks the single inspect
-line — and every already-running container's label set — stays aligned.
+are covered separately below; `ai.sandbox.profiles` is the odd one out in
+yet another direction — like `ai.sandbox.mounts` it carries no
+`ai.sandbox.config` entry of its own, but unlike `ai.sandbox.mounts` it is
+not profile *content*, it's the effective `PROFILES` name list itself,
+comma-joined by `sandbox_profiles_label()` (`src/utils.sh`) for every
+command after `restore_saved_config()` runs, so a genuine profile-list
+change — an explicit `--profile` override, or a restored profile
+`restore_saved_config()` had to drop as unresolvable — is caught here
+instead of silently recreating (followup `9bYu` / `5bp3(c)`)). The
+enumeration above is in the `docker inspect` format string's own field
+order, and `ai.sandbox.profiles` sits LAST in it deliberately (a change from
+before this task, when `ai.sandbox.claude-credentials` held that position):
+appending the newest dimension rather than slotting it in beside the other
+fields leaves every field position ahead of it unchanged, so the positional
+`IFS` read that unpacks the single inspect line — and every already-running
+container's label set — stays aligned.
 An explicit invocation that changes any of
 these (e.g. `enter --add-marketplace NEW`, `enter --allow-egress
 1.2.3.4:443`, `enter --add-host myhost:10.0.0.5`, or `enter

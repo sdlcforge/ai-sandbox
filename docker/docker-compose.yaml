@@ -118,9 +118,18 @@ services:
       ai.sandbox.host-listen-ports: "${AI_SANDBOX_HOST_LISTEN_PORTS:-}"
       # Multi-instance management labels. ai.sandbox.managed marks containers
       # created by this tool (for `list`). ai.sandbox.instance records the
-      # instance name for filtering. ai.sandbox.profiles records the comma-
-      # separated profile list set at `create` time; subsequent `start`
-      # invocations read this label to reconstruct the PROFILES array.
+      # instance name for filtering. ai.sandbox.profiles records the
+      # comma-separated effective profile list -- a display/identity label
+      # read by list_instances() (src/utils.sh) for `ls`'s Profiles column
+      # and compared by running_config_matches() (src/utils.sh) to gate a
+      # silent recreate on a genuine profile-list change. It does NOT
+      # reconstruct the PROFILES array on a bare start/enter -- that comes
+      # from the ai.sandbox.config label's `profiles` field via
+      # restore_saved_config() (src/utils.sh) below. src/index.sh derives
+      # this label's value via sandbox_profiles_label() (src/utils.sh) for
+      # every command, after restore_saved_config() runs, so it renders
+      # identically regardless of which verb was typed (followup 9bYu /
+      # 5bp3(c)).
       ai.sandbox.managed: "true"
       ai.sandbox.instance: "${SANDBOX_NAME}"
       ai.sandbox.profiles: "${SANDBOX_PROFILES:-}"

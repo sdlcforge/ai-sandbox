@@ -102,3 +102,96 @@ architectural_impact: true
 - After the `SANDBOX_PROFILES` derivation change plus unit tests.
 - After the `running_config_matches()` field addition plus unit tests.
 - After the integration spec passes live.
+
+## Status
+
+**Outcome: succeeded.** 2026-09-23.
+
+**Reproduction (Requirement 1).** Reproduced against current source before
+any fix, in this worktree, with `--profile base --profile mirror`:
+- Bare `start` while running: container ID `4e77a7f4…` → `d99425ea…`;
+  label `base,mirror` → `''`; config-hash changed; Compose printed
+  "Recreate"/"Recreated" for both `ai-sandbox` and `firewall-init`.
+- A second fresh instance, `stop` then bare `start`: container ID
+  `c22031fc…` → `c29c9712…`, same Recreate/Recreated pattern.
+
+Re-run after the fix (Validation's "Manual repro" bullet): container ID
+`98780c4c…` was stable across create → bare `start` while running → `stop`
+→ bare `start`, with `ai.sandbox.profiles` and Compose's config-hash
+unchanged throughout, and no "Recreate"/"Recreated" output. A subsequent
+explicit `start --profile base` (dropping `mirror`) correctly *did*
+recreate and re-reset the firewall handshake (exit 0), confirming the fix
+only suppresses the *spurious* recreate, not a genuine one.
+
+**Implementation.**
+- `src/options.sh`: removed `parse_options()` Phase 4 (the `CMD=create`-only
+  `SANDBOX_PROFILES` assignment); updated the `SANDBOX_PROFILES` doc comment.
+- `src/utils.sh`: added `sandbox_profiles_label()` — comma-joins the
+  effective `PROFILES` array (byte-for-byte the same join `create` always
+  produced) — and added `ai.sandbox.profiles`/`cur_profiles` as the 17th
+  (last) field `running_config_matches()`'s single `docker inspect` call and
+  comparison read, per Requirement 3's field-order constraint.
+- `src/index.sh`: derives `SANDBOX_PROFILES` via `sandbox_profiles_label()`
+  immediately after the `restore_saved_config()` call, before compose-file
+  assembly, for every command.
+- `docker/docker-compose.yaml`: corrected the `ai.sandbox.profiles` label
+  comment (Requirement 5) — it's a display/identity label compared by
+  `running_config_matches()`, not the restore path (that's
+  `ai.sandbox.config`'s `profiles` field).
+- `docs/architecture.md` "Matches" section: updated the field enumeration
+  and the "sits LAST" note now that `ai.sandbox.profiles`, not
+  `ai.sandbox.claude-credentials`, is the appended-last field
+  (task-caused-drift fix, not separately planned).
+
+**Requirement 4 (broader invariant audit).** Checked every
+`${VAR}`/`${VAR:-...}` interpolation in `docker/docker-compose.yaml` against
+where each is assigned in `src/index.sh`/`src/options.sh`: no other global
+was assigned only for `CMD=create` (the pattern this bug was) —
+`SANDBOX_PROFILES`'s Phase 4 was the sole instance. `AI_SANDBOX_NETWORK_ALLOW`
+and other profile-derived envs are re-derived correctly on every command
+because `restore_saved_config()` already restores `PROFILES` itself from
+`ai.sandbox.config`'s own `profiles` field (a separate, already-correct
+mechanism from the `ai.sandbox.profiles` *label* this task fixes).
+Empirically, the post-fix manual repro produced zero Compose "Recreate" for
+the same effective profile set across create → running-start → stop → start
+— meaning the full resolved compose config (not just the one label) was
+identical across invocations. No further drift found; nothing else to flag.
+
+**Requirement 6 (handshake interplay).** Verified live: a bare `start`
+while running (matching config) restarts the `firewall-init` sidecar
+(unavoidable Compose behavior) but does not reset the handshake token, and
+it exits 0 with no "did not write a boot token" error. A genuine mismatch
+(`start --profile base` against a `base,mirror` instance) both recreates
+and resets the handshake, and `firewall-init` still exits 0 afterward.
+
+**Tests.**
+- Unit (`test/unit/ai_sandbox_spec.sh`): added a `sandbox_profiles_label()`
+  Describe block (next to `restore_saved_config()`'s) with 4 examples,
+  including the full restore → derive round trip; extended
+  `running_config_matches()`'s Describe block with 3 examples (mismatch,
+  match, and legacy-no-label compatibility) and its `mock_inspect_line()`
+  helper to 17 fields.
+- Integration: added
+  `test/integration/profiles_label_start_no_recreate_spec.sh` (9 examples),
+  covering both restart paths and the label/no-Recreate assertions per
+  Requirement 7.
+
+**Validation results.** `npm install` (up to date); `make build` (up to
+date, no changes pending); `make lint` (clean, no new shellcheck findings);
+`make test.unit` (721 examples, 0 failures, includes this task's new
+examples); live integration —
+`profiles_label_start_no_recreate_spec.sh` (9/9),
+`firewall_handshake_idempotent_start_spec.sh` +
+`firewall_handshake_restart_spec.sh` (15/15),
+`docker_proxy_start_drift_spec.sh` +
+`docker_proxy_explicit_profile_override_spec.sh` (6/6),
+`lifecycle_spec.sh` (6/6) — all green, no pre-existing-failure exceptions
+needed. Manual repro re-run: passed (see above). `grep -n 'SANDBOX_PROFILES'
+src/*.sh`: single derivation site (`src/index.sh`), no remaining
+`create`-only assignment.
+
+**Files changed:** `src/options.sh`, `src/utils.sh`, `src/index.sh`,
+`docker/docker-compose.yaml`, `docs/architecture.md`,
+`test/unit/ai_sandbox_spec.sh`,
+`test/integration/profiles_label_start_no_recreate_spec.sh`,
+`plan/phase-02-lifecycle-correctness/001-stabilize-profiles-label-across-lifecycle.md`.
