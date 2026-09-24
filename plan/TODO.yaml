@@ -42,7 +42,7 @@ phases:
             branch: plan/github-cidr-hardening-01-003
             commit:
                 - 8391fc5
-            merge: null
+            merge: 8b90b9f
         - number: 4
           slug: batch-github-cidr-rules-via-iptables-restore
           title: Batch GitHub CIDR Rules Via Iptables-Restore
