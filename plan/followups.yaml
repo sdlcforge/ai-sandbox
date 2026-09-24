@@ -327,16 +327,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Pre-existing: network_allow_spec ''reaches'' examples fail due to a launcher argument-order bug (flags after user-exec exec''d as command), unrelated to this change'
-    - title: 'Residual by design: stages that sort before 0'
-      id: bETH
-      date: "2026-09-23"
-      tags:
-        - type:ambiguity
-        - plan/phase:fail-closed-boot-ordering
-        - plan/slug:decided-followups
-        - priority:unspecified
-        - effort:unspecified
-      text: 'Residual by design: stages that sort before 03-init-firewall are not gated'
     - title: '[design-level, security-relevant] A cont-init'
       id: RxHO
       date: "2026-09-23"
