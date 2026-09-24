@@ -5,7 +5,17 @@ phases:
     - number: 1
       slug: test-grammar-hygiene
       title: Test-Suite Grammar Hygiene
-      tasks: []
+      tasks:
+        - number: 1
+          slug: modernize-stale-integration-spec-grammar
+          title: Modernize Stale Integration Spec Grammar
+          path: phase-01-test-grammar-hygiene/001-modernize-stale-integration-spec-grammar.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 2
       slug: lifecycle-correctness
       title: Lifecycle Correctness
