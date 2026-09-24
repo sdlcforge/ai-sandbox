@@ -16,3 +16,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 2
+          slug: align-github-cidr-entry-caps
+          title: Align GitHub CIDR Entry Caps
+          path: phase-01-github-cidr-hardening/002-align-github-cidr-entry-caps.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
