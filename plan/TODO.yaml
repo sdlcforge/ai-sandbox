@@ -39,6 +39,7 @@ phases:
     - number: 3
       slug: github-egress-robustness
       title: GitHub Egress Robustness
+      diff_base: 1ee4cd8fc1134b70d452489ee4b512c865e3b34b
       tasks:
         - number: 1
           slug: firewall-consume-github-range-list
