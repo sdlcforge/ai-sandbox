@@ -559,16 +559,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'flow-side prerequisite confirmed and sharpened: an in-container flow-claude token-free launch (CLAUDE_SECURESTORAGE_CONFIG_DIR=) authenticates correctly from the bind-mounted file only because transport A2 was chosen over A1 - if the transport is ever revisited, this compatibility is the first thing to re-check.'
-    - title: Unprompted observation on the untouched playg
-      id: TVNd
-      date: "2026-09-06"
-      tags:
-        - type:ambiguity
-        - plan/phase:config-overlay-ownership
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: 'Unprompted observation on the untouched playground overlay: a stat-reported uid on one playground file drifted from 0 to the host uid between two checks with no reown command having touched it - consistent with already-documented virtiofs/overlayfs guest attribute-cache non-determinism (plan/notes/config-overlay-uid-root-cause.md), not a defect introduced by this change. Informational only, no action requested.'
     - title: 'Pre-existing, unrelated to this task: 7 faili'
       id: Bw8c
       date: "2026-09-06"
