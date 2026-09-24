@@ -174,7 +174,7 @@ function _github_ranges_cache_is_fresh() {
 # AWS/Azure ranges) -- Requirement 1: "Never use other meta keys."
 function _github_ranges_fetch_meta() {
     local meta parsed
-    if ! meta="$(curl -fsS --max-time 5 https://api.github.com/meta 2>/dev/null)"; then
+    if ! meta="$(curl -fsS --max-time 5 --max-filesize 5242880 https://api.github.com/meta 2>/dev/null)"; then
         return 1
     fi
     [ -n "${meta}" ] || return 1
