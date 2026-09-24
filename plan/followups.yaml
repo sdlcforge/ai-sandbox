@@ -349,16 +349,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: Per plan/notes/github-egress-design.md's scope notes, once task 002 supplies GitHub's actual published range set, the union will incidentally include 185.199.108.0/22 (raw.githubusercontent.com / *.githubassets.com), bearing on open followup KMrt. Not affected by this task specifically since it populates no production values, but relevant once task 002 lands.
-    - title: docs/architecture.md's 'Rule shape' section s
-      id: VNAf
-      date: "2026-09-24"
-      tags:
-        - type:ambiguity
-        - plan/phase:github-egress-robustness
-        - plan/slug:lifecycle-egress-fixes
-        - priority:unspecified
-        - effort:unspecified
-      text: docs/architecture.md's 'Rule shape' section still describes GitHub as matched by its stable, long-published CIDR (singular framing) -- no longer reflects the combined task-001+002 reality (a dynamically host-resolved, cached, ~78-entry multi-CIDR list with a vendored fallback). plan/notes/github-egress-design.md's own scope notes flagged this should be called out in docs/architecture.md, but it wasn't listed in either task's 'Files expected to change'. Recommend phase 4 (doc-updates) or the manager address this.
     - title: KMrt's incidental coverage (185.199.108.0/22,
       id: ciX4
       date: "2026-09-24"
