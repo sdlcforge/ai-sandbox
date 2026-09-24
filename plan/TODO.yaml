@@ -37,6 +37,7 @@ phases:
           path: phase-01-github-cidr-hardening/003-distinguish-github-cache-write-failure.md
           done: false
           tier: sonnet-med
+          digest: Replaced resolve_github_cidrs()'s discarded cache-write status with an explicit check; on failure it now emits one qecho warning before continuing with the freshly-fetched value and returning 0. Added a unit test forcing the write to fail during a successful fetch. Confirmed single production call site. All validation passed.
           git:
             branch: plan/github-cidr-hardening-01-003
             commit:
