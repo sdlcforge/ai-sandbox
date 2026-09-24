@@ -300,16 +300,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Behavior change worth knowing for task 005''s integration harness: user-exec with no trailing command now reaches the shim, which prints ''sandbox-exec-shim: no command given'' and exits 2, where previously docker compose exec reported its own arity error - both are errors but text/code differ.'
-    - title: Three ai-sandbox:profile-*-homeddb6abe4 image
-      id: oJjY
-      date: "2026-09-05"
-      tags:
-        - type:ambiguity
-        - plan/phase:exec-transport-fidelity
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: Three ai-sandbox:profile-*-homeddb6abe4 images present on this host at task start were gone by end of work; nothing this task ran can account for it (no integration spec removes images, no Untagged/Deleted log lines) - likely a concurrent worktree/agent or Docker Desktop builder GC on this shared host. Flagging in case a sibling task reports a surprise rebuild.
     - title: Pre-existing *_firewall-handshake volumes rem
       id: kgsa
       date: "2026-09-05"
