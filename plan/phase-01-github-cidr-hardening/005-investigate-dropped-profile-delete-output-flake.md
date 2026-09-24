@@ -178,3 +178,103 @@ for this plan and should be re-filed as its own followup.
 - `plan/plan-summary-lifecycle-egress-fixes.md` — followup `olny`'s original
   text and the "Follow-up items" section recording it was observed but
   undiagnosed.
+
+## Status
+
+**Outcome: succeeded.** Fixed directly (Requirement 3's path); this closes
+followup `olny`.
+
+- **Reproduction:** The failure reproduces deterministically, both in
+  isolation (`shellspec test/integration/docker_proxy_dropped_profile_spec.sh`
+  alone) and in the full `make test.integration` run — not only in the
+  full-suite context the original report described. Confirmed on a live
+  Docker daemon by running the spec directly pre-fix:
+  `expected "ai-sandbox-docker-td-capdrop_firewall-handshake" to include
+  "deleted"`, exactly matching the original report.
+- **Root cause (confirmed empirically against a live Docker daemon, not just
+  read from source):**
+  1. `docker volume rm` and `docker rm -f` print the removed resource's name
+     to **stdout** on success; `src/index.sh`'s `delete` arm (both
+     `docker volume rm` calls) and `clean` arm (both `docker volume rm` calls
+     plus `docker rm -f`) redirected only stderr (`2>/dev/null`), so that name
+     leaked onto the command's own stdout. A manual `delete --quiet` run
+     against a live instance confirmed stdout was *exactly*
+     `ai-sandbox-<instance>_firewall-handshake` and nothing else.
+  2. Separately, `qecho "Sandbox '${SANDBOX_NAME}' deleted."` never prints
+     for `delete` (in isolation or full-suite, with or without `--quiet`):
+     `src/utils.sh` sets `export QUIET=1` unconditionally at source time,
+     before `parse_options` (`src/options.sh`) ever runs, so `parse_options`
+     Phase 5's `if [ -z "${QUIET}" ]` guard is never true for any command —
+     confirmed by sourcing the built script and asserting `QUIET` after
+     `parse_options` for both a `--quiet` and a bare invocation (both `1`).
+     This is **not a bug introduced by this plan or specific to this test**:
+     `src/claude-credentials.sh`'s own comments (near lines 551 and 796)
+     already document "`QUIET=1` is `src/utils.sh`'s unconditional default"
+     as an established fact the codebase designs around, and
+     `test/unit/ai_sandbox_spec.sh`'s "command dispatch" `Describe` blocks
+     (~line 6407 onward) already document, in comments, that the qecho'd
+     "deleted."/"stopped."/"confirmed." lines legitimately never print for
+     delete/stop/clean and deliberately omit any stdout assertion for that
+     reason. Given this precedent, changing the `qecho` line to an
+     always-shown `echo` was judged out of scope for a single flaky-spec
+     task (it would be a user-visible behavior change to every invocation of
+     `delete`, not scoped to this test) — see Requirement 3's own escalation
+     guidance and `decisions_made` below.
+  3. Task 4's iptables-restore refactor is unrelated to this failure; it
+     neither introduced nor fixed it (Requirement 4 does not apply).
+- **Fix applied:** All five `docker volume rm` / `docker rm -f` call sites in
+  `src/index.sh`'s `delete` and `clean` arms now redirect stdout too
+  (`>/dev/null 2>&1 || true`), so success output never leaks into a
+  command's own semantic output. The `docker_proxy_dropped_profile_spec.sh`
+  assertion that observed the leak was changed from `The output should
+  include "deleted"` to `The output should equal ""`, which positively
+  verifies the leak is gone; the "no hard-abort" regression the test's title
+  names remains covered by `The status should be success` plus the
+  `The stderr should include "dropping restored profile..."` assertion
+  immediately above it (unchanged), and the deeper "sidecar/network not
+  orphaned" regression coverage is the two `It` blocks that already follow
+  (also unchanged). No coverage was weakened (Requirement 6).
+- **Which requirement applied:** Requirement 3 (fix directly, in scope).
+  Requirements 4 and 5 did not apply.
+
+### Validation run
+
+- `make lint` — passed (`src/index.sh` and the modified spec file).
+- `make build` — succeeded (`bin/ai-sandbox.sh` regenerated).
+- `shellspec test/integration/docker_proxy_dropped_profile_spec.sh` — passed
+  in isolation (3 examples, 0 failures; re-run twice for determinism) and as
+  part of the full `make test.integration` run (not present in that run's
+  failure list).
+- `make test.unit` — 747 examples, 0 failures.
+- `make test.integration` (full suite) — 288 examples, 5 failures, 15
+  warnings, 4 skips. All 5 hard failures are
+  `test/integration/clean_container_spec.sh`, the pre-existing,
+  environment-dependent (real host Keychain access) failure this project's
+  `CLAUDE.md` already documents as expected from a dispatched agent session
+  — unrelated to this task's change. The 15 `WARNED` entries are all
+  network-egress-dependent specs (`allow_egress`, `container`,
+  `flow_tools_provision`, `host_access`, `lan_access`, `network_allow`,
+  `web_search`) failing on outbound network/LAN reachability
+  (`Network is unreachable`, `Connection timed out`) in this dispatch
+  environment — none touch `delete`/`clean`/`docker volume rm`/`docker rm`
+  or any file this task modified.
+  `docker_proxy_dropped_profile_spec.sh` does not appear anywhere in the
+  failure/warning list, i.e. the target spec is clean in the full-suite
+  context that originally exposed the flake.
+- Grep sweep of `src/index.sh` for `docker volume rm|docker rm|docker
+  network rm` (Requirement 3 / Validation) — 5 hits total, all now using the
+  `>/dev/null 2>&1 || true` pattern; no other unredirected-stdout call sites
+  found.
+
+### Related lead checked, not fixed (out of this task's scope)
+
+Per the dispatch context note, briefly checked whether
+`test/integration/docker_proxy_start_drift_spec.sh` shares this root cause.
+It passed cleanly in isolation on this worktree (3 examples, 0 failures) and
+its one `It` block that touches this same qecho/QUIET family already avoids
+asserting specific stdout content (`The output should be present`, with a
+comment attributing it to "the same pre-existing qecho()/QUIET inversion bug
+docker_proxy_teardown_spec.sh's ... Describe already calls out"). This
+task's own required scope names only `docker_proxy_dropped_profile_spec.sh`;
+no change was made to `docker_proxy_start_drift_spec.sh` or
+`docker/init-firewall.sh`.
