@@ -380,16 +380,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'New data point for followup AQag''s family of issues: network_allow_spec.sh''s two ''user-exec --profile .../--add-marketplace ...'' examples now fail with ''sandbox-exec-shim: exec: --profile: not found'' - the spec file is unmodified from phase-03, but its invocation shape places --profile/--add-marketplace AFTER user-exec, which phase 5''s new argv-passthrough boundary now correctly treats as opaque passthrough to the inner command rather than ai-sandbox''s own flags (the old, buggy pre-phase-5 behavior this test apparently relied on). The fix is moving these flags before user-exec in the test''s own invocation - same stale-CLI-grammar category AQag already covers for three other files, just not previously observed for this one.'
-    - title: clean was exercised at dispatch/unit level bu
-      id: 6CUn
-      date: "2026-09-06"
-      tags:
-        - type:ambiguity
-        - plan/phase:mirror-mode-credentials
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: clean was exercised at dispatch/unit level but not against live Docker (deliberate - do_clean_images() removes every ai-sandbox:* image on the host, and other worktrees were running concurrently against those images). Its credential teardown uses the same remove_claude_credentials_state() call as delete's.
     - title: Stray image ai-sandbox:profile-49a9dbc1-home7
       id: LOPU
       date: "2026-09-06"
