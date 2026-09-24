@@ -400,3 +400,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Pre-existing, cross-cutting: QUIET is unconditionally 1 for every ai-sandbox command today (src/utils.sh''s source-time default runs before parse_options'' Phase 5 QUIET-default logic ever applies), making the detail-command QUIET=0 branch dead code and contradicting CLAUDE.md''s ''status defaults to verbose (QUIET=0)'' line. Already known/documented elsewhere in the codebase; out of this task''s scope per its own escalation guidance. Flagging in case the manager wants to file it as its own followup.'
+    - title: Checked the context-note lead about docker_pr
+      id: 4ogo
+      date: "2026-09-24"
+      tags:
+        - type:ambiguity
+        - plan/phase:github-cidr-hardening
+        - plan/slug:github-cidr-hardening
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Checked the context-note lead about docker_proxy_start_drift_spec.sh sharing this root cause: it passed cleanly in isolation (3 examples, 0 failures) and already avoids the qecho/QUIET pitfall via a documented workaround. No fix made there (out of scope); recording as a lead result, not resolved or dismissed.'
