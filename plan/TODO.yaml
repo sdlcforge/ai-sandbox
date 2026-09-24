@@ -30,6 +30,7 @@ phases:
           path: phase-02-lifecycle-correctness/001-stabilize-profiles-label-across-lifecycle.md
           done: false
           tier: sonnet-high
+          digest: 'Fixed followup 9bYu / 5bp3(c): the ai.sandbox.profiles label was previously derived only on create, so every later command rendered it empty, silently recreating profile-created instances on a bare start/enter. Moved the derivation to a new sandbox_profiles_label() helper (src/utils.sh) called from src/index.sh after restore_saved_config() runs, for every command, and added the label as the 17th/last field running_config_matches() compares, so a genuine profile-list change now correctly prompts instead of a spurious one recreating silently. Verified live before and after against a real Docker daemon. Broader invariant audit found no other instance of the create-only-assignment bug class. All validation green: lint, 721 unit examples, and 36 live integration examples across 5 spec files (1 new).'
           git:
             branch: plan/lifecycle-egress-fixes-02-001
             commit:
