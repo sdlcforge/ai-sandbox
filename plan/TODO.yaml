@@ -30,6 +30,16 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 2
+          slug: fix-delete-handshake-volume-leak
+          title: Fix Delete Handshake Volume Leak
+          path: phase-02-lifecycle-correctness/002-fix-delete-handshake-volume-leak.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 3
       slug: github-egress-robustness
       title: GitHub Egress Robustness
