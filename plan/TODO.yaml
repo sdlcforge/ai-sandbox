@@ -74,7 +74,7 @@ phases:
             branch: plan/github-cidr-hardening-01-006
             commit:
                 - efc0dbe
-            merge: null
+            merge: f364f48
     - number: 2
       slug: doc-updates
       title: Documentation Updates
