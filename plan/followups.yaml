@@ -63,16 +63,6 @@ items:
         - effort:unspecified
         - plan/phase:firewall-enforcement
       text: '[phase-01-firewall-enforcement, task 007] The nonce/token handshake''s expected-token file (written by 03-init-firewall) itself persists across restarts on the shared firewall-handshake volume, and the sidecar reads it on mere existence rather than a content sync to this exact boot. On a restart, if the sidecar reads the token before the current lifecycle''s 03-init-firewall overwrites a stale leftover value, the sidecar signs the completion marker with the wrong token. This is NOT a security regression (03-init-firewall''s content check correctly rejects the mismatched marker, same fail-closed timeout as always) but can cause a spurious full-timeout startup failure in a narrow restart-timing window. Implementer attempted a "wait for observed change" fix, empirically confirmed it closed this gap (6/6) but regressed Task 007''s own required inverted-race scenario (5/5 failed) — reverted rather than ship a broken fix. A proper fix needs a two-way ack protocol (sidecar acks the token it read; consumer only trusts a marker once the ack is confirmed) — larger design change, out of scope for a same-diff self-fix.'
-    - title: --quiet leaks docker-check output to stdout
-      id: Trit
-      date: "2026-07-10"
-      tags:
-        - type:bug
-        - priority:unspecified
-        - effort:unspecified
-        - plan/phase:fix-dockerfile-path-drift
-        - plan/phase:concurrent-resource-namespacing
-      text: 'Discovered while fixing followup J9mV (Dockerfile PATH drift), confirmed pre-existing on baseline via git stash A/B test -- unrelated to that fix, out of scope for it. Under --quiet, several user-exec/root-exec invocations still print "Checking docker is running... confirmed." to stdout (src/utils.sh:42 area -- qecho -n "Checking docker is running... " followed by an apparently un-guarded echo/print of "confirmed."). This pollutes stdout for tests using exact-match assertions (`The output should eq ...`), causing 10 failures in test/integration/container_spec.sh (sandbox-volumes status, Bun, User UID, Firewall rules, SSH agent forwarding, DEVCONTAINER env, Config isolation) plus similar failures observed in lifecycle_spec.sh, clean_container_spec.sh, and docker_proxy_spec.sh during a full `make test.integration` run. Independently re-confirmed 2026-07-26: docker_proxy_dropped_profile_spec.sh:66 ("The output should include ''deleted''") fails the same way -- delete --quiet''s stdout is correctly suppressed by qecho under --quiet, but the assertion still expects the literal ''deleted'' text. Needs investigation of the docker-running-check and delete/qecho output paths to properly gate all such confirmation text behind QUIET, and update the affected test assertions accordingly.'
     - title: 'Design note: only the disallowed-host probe i'
       id: Qp8z
       date: "2026-07-10"
