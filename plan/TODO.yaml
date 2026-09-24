@@ -45,11 +45,13 @@ phases:
           slug: firewall-consume-github-range-list
           title: Firewall Consume GitHub Range List
           path: phase-03-github-egress-robustness/001-firewall-consume-github-range-list.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: 'Implemented the AI_SANDBOX_GITHUB_CIDRS contract end-to-end at the sidecar consumption site: docker/init-firewall.sh now parses/validates/dedupes the ''|''-joined range list via a standalone, iptables-free, unit-testable function (_resolve_github_cidrs()), keeps the existing 140.82.112.0/20 floor unconditional, and applies the same three port rules to each additional valid entry; docker/docker-compose.yaml wires the variable onto the firewall-init sidecar only, with an explicit comment on why it must never also go on the ai-sandbox service. All validation passed, including a live integration smoke test with a negative control confirming attribution. No decisions required manager input.'
           git:
-            branch: null
-            commit: []
+            branch: plan/lifecycle-egress-fixes-03-001
+            commit:
+                - 7db6bda
             merge: null
         - number: 2
           slug: source-github-ranges-from-meta
