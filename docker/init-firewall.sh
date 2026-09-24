@@ -254,13 +254,25 @@ _github_is_octet() {
 
 # Return 0 if $1 is well-formed enough to add to the GitHub allow-list: a
 # dotted-quad IPv4 address (bare, meaning /32) or IPv4 CIDR, every octet
-# 0-255 with no leading zero, and -- for a CIDR -- a prefix of /8-/32.
+# 0-255 with no leading zero, and -- for a CIDR -- a prefix of /16-/32.
 # IPv6 and anything else fails the leading dotted-quad shape check and is
-# rejected. /0-/7 are rejected outright as a safety cap against an
-# accidental whole-internet (or near-whole-internet) grant, per this task's
-# Requirement 3 -- AI_SANDBOX_GITHUB_CIDRS comes from the host (task 002),
-# but this script re-validates every entry anyway, the same defense-in-depth
-# stance src/utils.sh's restore_saved_config() takes toward persisted labels.
+# rejected. /0-/15 are rejected outright as a safety cap against an
+# accidental whole-internet (or large-swath-of-the-internet) grant, per this
+# task's Requirement 3 -- AI_SANDBOX_GITHUB_CIDRS comes from the host (task
+# 002), but this script re-validates every entry anyway, the same
+# defense-in-depth stance src/utils.sh's restore_saved_config() takes toward
+# persisted labels.
+#
+# The floor was tightened from /8 to /16 in
+# plan/phase-01-github-cidr-hardening/001-tighten-github-cidr-validation-floor.md
+# (closing followup l27x): a /8 grants ACCEPT to 16.7M addresses from a
+# single list entry, undermining this very safety-cap goal. GitHub's
+# currently published api.github.com/meta ranges (docker/github-meta-ipv4.txt,
+# the .web/.api/.git union src/github-ranges.sh consumes) never publish
+# anything wider than /20 today, so /16 (65,536 addresses) still accepts
+# every published range with 16x headroom for GitHub to widen a range in the
+# future, while capping worst-case single-entry exposure at 65,536 addresses
+# instead of /8's 16.7M -- a ~256x tightening.
 _is_valid_github_cidr_entry() {
     local entry="$1" addr prefix
     case "${entry}" in
@@ -268,7 +280,7 @@ _is_valid_github_cidr_entry() {
             addr="${entry%%/*}"
             prefix="${entry#*/}"
             [[ "${prefix}" =~ ^[0-9]{1,2}$ ]] || return 1
-            [ "${prefix}" -ge 8 ] && [ "${prefix}" -le 32 ] || return 1
+            [ "${prefix}" -ge 16 ] && [ "${prefix}" -le 32 ] || return 1
             ;;
         *)
             addr="${entry}"
@@ -299,8 +311,8 @@ _is_valid_github_cidr_entry() {
 #     allow-lists.
 #   - Every entry is re-validated here (_is_valid_github_cidr_entry() above)
 #     regardless of any validation the host side already did: well-formed
-#     dotted-quad IPv4, each octet 0-255, and an optional /8-/32 prefix (a
-#     bare address means /32). IPv6 and anything else -- including /0-/7 --
+#     dotted-quad IPv4, each octet 0-255, and an optional /16-/32 prefix (a
+#     bare address means /32). IPv6 and anything else -- including /0-/15 --
 #     is skipped with one `init-firewall.sh:` log line per skipped entry;
 #     this script is IPv4-only (ip6tables keeps its own catch-all DROP,
 #     section 8 below).
@@ -331,7 +343,7 @@ _resolve_github_cidrs() {
     for entry in "${entries[@]}"; do
         [ -n "${entry}" ] || continue
         if ! _is_valid_github_cidr_entry "${entry}"; then
-            echo "init-firewall.sh: AI_SANDBOX_GITHUB_CIDRS entry '${entry}' is not a valid IPv4 address/CIDR (or is IPv6, or narrower than /8); skipping" >&2
+            echo "init-firewall.sh: AI_SANDBOX_GITHUB_CIDRS entry '${entry}' is not a valid IPv4 address/CIDR (or is IPv6, or narrower than /16); skipping" >&2
             continue
         fi
         if [ -n "${seen["${entry}"]:-}" ]; then

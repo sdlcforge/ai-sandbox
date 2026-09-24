@@ -11,32 +11,38 @@ phases:
           slug: tighten-github-cidr-validation-floor
           title: Tighten GitHub CIDR Validation Floor
           path: phase-01-github-cidr-hardening/001-tighten-github-cidr-validation-floor.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: 'Tightened the GitHub CIDR allow-list floor from /8 to /16 consistently across docker/init-firewall.sh''s _is_valid_github_cidr_entry() and src/github-ranges.sh''s _github_ranges_is_valid_entry(), per followup l27x. Updated comments/contract block/skip-log line, updated boundary tests, added new resolver spec example. Re-ran vendored-snapshot prefix check (unchanged: 2x /20, 2x /22, 74x /32). All validation passed.'
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/github-cidr-hardening-01-001
+            commit:
+                - 5983e1c
+            merge: 535fe17
         - number: 2
           slug: align-github-cidr-entry-caps
           title: Align GitHub CIDR Entry Caps
           path: phase-01-github-cidr-hardening/002-align-github-cidr-entry-caps.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: Changed GITHUB_RANGES_MAX_ENTRIES from 256 to 255 so floor+host-list never exceeds GITHUB_CIDRS_MAX_ENTRIES=256; added two boundary unit tests; confirmed via ad hoc check.
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/github-cidr-hardening-01-002
+            commit:
+                - 5d0cd31
+            merge: f770047
         - number: 3
           slug: distinguish-github-cache-write-failure
           title: Distinguish GitHub Cache-Write Failure From Cache Miss
           path: phase-01-github-cidr-hardening/003-distinguish-github-cache-write-failure.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: Replaced resolve_github_cidrs()'s discarded cache-write status with an explicit check; on failure it now emits one qecho warning before continuing with the freshly-fetched value and returning 0. Added a unit test forcing the write to fail during a successful fetch. Confirmed single production call site. All validation passed.
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/github-cidr-hardening-01-003
+            commit:
+                - 8391fc5
+            merge: 8b90b9f
         - number: 4
           slug: batch-github-cidr-rules-via-iptables-restore
           title: Batch GitHub CIDR Rules Via Iptables-Restore
@@ -61,11 +67,13 @@ phases:
           slug: document-github-subdomain-egress-coverage
           title: Document GitHub Subdomain Egress Coverage
           path: phase-01-github-cidr-hardening/006-document-github-subdomain-egress-coverage.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: 'Re-verified 185.199.108.0/22 is GitHub''s own dedicated RIPE allocation and that raw.githubusercontent.com fetches in src/tool-versions.sh are host-side/out-of-scope. Booted a real disposable ai-sandbox instance with a GitHub-hosted marketplace under the live firewall and exercised marketplace-add/update plus a fresh plugin install while polling connections; observed traffic landed only on already-allow-listed GitHub floor and Anthropic ranges, no subdomain-specific traffic. Documented in docker/init-firewall.sh and docs/architecture.md. Outcome (b): no allow-list code change; followups ciX4/KMrt close as investigated, no action needed. make lint and make test.unit (743 examples) pass.'
           git:
-            branch: null
-            commit: []
+            branch: plan/github-cidr-hardening-01-006
+            commit:
+                - efc0dbe
             merge: null
     - number: 2
       slug: doc-updates
