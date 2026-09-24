@@ -103,15 +103,6 @@ items:
         - effort:unspecified
         - plan/phase:allow-egress-flag
       text: '[phase-review, phase-03-allow-egress-flag, security-002] restore_saved_config() rehydrates CLI_ALLOW_EGRESS by jq-joining the ai.sandbox.config label''s allow_egress JSON array with "|" then splitting on "|" before per-entry validation. A directly-tampered label (requires the same access needed to write the label field at all, so no privilege is actually gained) with a JSON array element embedding a literal "|" can produce a different set of validated entries than the JSON array''s actual elements, since the join/split round-trip isn''t count-preserving. Low severity (attacker could get the identical result by just writing the entry directly), but this delimiter-confusion pattern is shared with the pre-existing saved_marketplaces/saved_plugins handling it was modeled on, so any fix belongs at the shared-pattern level (e.g. re-split and compare element counts, or a NUL-delimited join) not allow-egress-specific.'
-    - title: 'Minor process note: the task doc''s own Metada'
-      id: Oe6b
-      date: "2026-07-14"
-      tags:
-        - type:conflict
-        - priority:unspecified
-        - effort:unspecified
-        - plan/phase:doc-updates
-      text: '[phase-02-doc-updates/001-update-architecture-docs.md] Minor process note: the task doc''s own Metadata lines named role_doc: architect-cloud.md and task-procedure: update-architecture-docs/SKILL.md, differing from the architect-backend.md role and implement-task-only skill chain actually dispatched. The agent additionally consulted the task-doc-named update-architecture-docs/SKILL.md procedure on its own initiative since the task doc''s own Purpose and scope named it. No impact on output quality, but worth checking whether task-doc authoring and dispatch role-derivation are drifting apart for this task type.'
     - title: Observed ./bin/ai-sandbox.sh start <name> pro
       id: UoDr
       date: "2026-07-18"
