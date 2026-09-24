@@ -938,14 +938,19 @@ elif [ "${CMD}" == "delete" ]; then
     # declared in the base compose file, not gated behind an overlay -- so it
     # is removed unconditionally here; previously this volume was never
     # removed by delete/clean at all, leaking one per deleted instance.
-    docker volume rm "${COMPOSE_PROJECT}_firewall-handshake" 2>/dev/null || true
+    # Both stdout and stderr are suppressed here (task
+    # phase-01-github-cidr-hardening/005): on success, `docker volume rm`
+    # prints the removed volume's name to stdout, not just stderr, and that
+    # name was leaking into this command's own semantic output (observed as
+    # followup olny -- see docker_proxy_dropped_profile_spec.sh).
+    docker volume rm "${COMPOSE_PROJECT}_firewall-handshake" >/dev/null 2>&1 || true
     # playground-overlay (docker/docker-compose.static-playground.yaml) only
     # exists when the (restored -- delete triggers restore_saved_config())
     # STATIC_PLAYGROUND value is true. This discards any unsynced
     # container-side playground edits by design, matching plain
     # `docker compose down` expectations.
     if [ "${STATIC_PLAYGROUND:-false}" = "true" ]; then
-        docker volume rm "${COMPOSE_PROJECT}_playground-overlay" 2>/dev/null || true
+        docker volume rm "${COMPOSE_PROJECT}_playground-overlay" >/dev/null 2>&1 || true
     fi
     # Mirror-mode credential state (phase-08), in the same targeted, explicit
     # style as the volume removals above: this instance's credential artifact
@@ -964,13 +969,19 @@ elif [ "${CMD}" == "clean" ]; then
         confirm_stop_running "stop and delete the running sandbox" || exit 1
     fi
     docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} down
-    # See the `delete` arm above for why these are targeted rather than `down -v`.
-    docker volume rm "${COMPOSE_PROJECT}_firewall-handshake" 2>/dev/null || true
+    # See the `delete` arm above for why these are targeted rather than
+    # `down -v`, and for why stdout is suppressed alongside stderr here (task
+    # phase-01-github-cidr-hardening/005: `docker volume rm`'s success output
+    # is not "no output on success", it is "removed-name on stdout").
+    docker volume rm "${COMPOSE_PROJECT}_firewall-handshake" >/dev/null 2>&1 || true
     if [ "${STATIC_PLAYGROUND:-false}" = "true" ]; then
-        docker volume rm "${COMPOSE_PROJECT}_playground-overlay" 2>/dev/null || true
+        docker volume rm "${COMPOSE_PROJECT}_playground-overlay" >/dev/null 2>&1 || true
     fi
     # Remove the container by its explicit name in case compose down left it.
-    docker rm -f "$(sandbox_container_name)" 2>/dev/null || true
+    # `docker rm -f` has the same success-prints-the-name-to-stdout behavior
+    # as `docker volume rm` above, so it gets the same stdout+stderr
+    # suppression (task phase-01-github-cidr-hardening/005).
+    docker rm -f "$(sandbox_container_name)" >/dev/null 2>&1 || true
     # See the `delete` arm above. Placed after the explicit `docker rm -f` so
     # this instance's own container is definitely gone before the
     # cross-instance "is anyone else still bound over the shared mount point"

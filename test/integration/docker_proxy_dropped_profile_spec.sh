@@ -63,7 +63,25 @@ PROFILE_YAML
     When call delete_docker_td_capdrop
     The status should be success
     The stderr should include "dropping restored profile '${CUSTOM_PROFILE_NAME}'"
-    The output should include "deleted"
+    # No stdout confirmation-text assertion here (task
+    # phase-01-github-cidr-hardening/005, followup olny): QUIET is
+    # unconditionally 1 for `delete` (src/utils.sh's own default, never
+    # overridden for this verb -- see test/unit/ai_sandbox_spec.sh's
+    # "command dispatch" Describe blocks, which document this same
+    # established behavior for delete/stop/clean), so the qecho'd "Sandbox
+    # ... deleted." line never prints and asserting on it was never actually
+    # exercising this test's regression target. "The output should equal
+    # ''" instead positively asserts the fix this task made: `docker volume
+    # rm`/`docker rm -f` used to leak the removed resource's name onto
+    # stdout on success (unredirected stdout, only stderr suppressed), which
+    # is exactly the "ai-sandbox-docker-td-capdrop_firewall-handshake"
+    # string this assertion used to observe instead of "deleted". The "no
+    # hard-abort" regression this task doc's title names is covered by "The
+    # status should be success" and the stderr assertion above (a hard-abort
+    # would exit non-zero and never reach the profile-drop warning); the
+    # deeper "did teardown actually happen" regression coverage is the next
+    # two `It` blocks below (no leftover container or network).
+    The output should equal ""
   End
 
   It 'leaves no container (main or sidecar) for the project (regression: this task -- capability loss on profile drop previously orphaned the sidecar)'
