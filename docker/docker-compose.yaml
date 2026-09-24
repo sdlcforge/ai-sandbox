@@ -297,10 +297,11 @@ services:
       # docker/init-firewall.sh section 2 re-validates and applies each
       # entry alongside its unconditional 140.82.112.0/20 floor; empty/unset
       # means "floor only" (today's behavior). Host-side resolution
-      # (plan/phase-03-github-egress-robustness/002-*, GitHub's
-      # api.github.com/meta with a cache and vendored-snapshot fallback) is
-      # not wired yet -- this variable is the contract that task builds
-      # against; see plan/notes/github-egress-design.md.
+      # (plan/phase-03-github-egress-robustness/002-*) is now wired: src/index.sh's
+      # AI_SANDBOX_GITHUB_CIDRS export phase supplies this value host-side via
+      # src/github-ranges.sh's resolution chain (cache -> live fetch against
+      # GitHub's api.github.com/meta -> stale cache -> vendored snapshot);
+      # see plan/notes/github-egress-design.md.
       #
       # Deliberately declared ONLY here, on firewall-init, NOT on the
       # ai-sandbox service above (unlike AI_SANDBOX_MARKETPLACES/
