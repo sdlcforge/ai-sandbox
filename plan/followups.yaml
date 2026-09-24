@@ -390,3 +390,11 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Checked the context-note lead about docker_proxy_start_drift_spec.sh sharing this root cause: it passed cleanly in isolation (3 examples, 0 failures) and already avoids the qecho/QUIET pitfall via a documented workaround. No fix made there (out of scope); recording as a lead result, not resolved or dismissed.'
+    - title: --quiet leaks docker-check output to stdout
+      id: ma7T
+      date: "2026-09-24"
+      tags:
+        - type:bug
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Restored/narrowed (2026-09-24, github-cidr-hardening task 005): the docker_proxy_dropped_profile_spec.sh:66 sub-case of this followup (the delete "deleted" text assertion) is now RESOLVED — task 005 root-caused it as docker volume rm/docker rm -f leaking their resource name to stdout on success (not just qecho/QUIET suppression) and fixed it by redirecting stdout on all 5 affected call sites in src/index.sh, updating the assertion to expect empty output. The broader, original issue is NOT resolved: under --quiet, several user-exec/root-exec invocations still print "Checking docker is running... confirmed." to stdout (src/utils.sh:~42 area), causing failures in test/integration/container_spec.sh (sandbox-volumes status, Bun, User UID, Firewall rules, SSH agent forwarding, DEVCONTAINER env, Config isolation) and similar failures in lifecycle_spec.sh, clean_container_spec.sh, and docker_proxy_spec.sh. This general docker-running-check stdout leak still needs its own fix, separate from the docker-rm leak task 005 addressed. Original followup ID was Trit (removed and re-filed here to reflect the partial resolution).'
