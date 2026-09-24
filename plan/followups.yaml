@@ -786,16 +786,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: docs/next-steps.md's '1-2s' firewall-apply figure is task 001's text; measured now as median 296ms/max 394ms from container start
-    - title: Residual, pre-existing and owned by Phase 1 t
-      id: owWq
-      date: "2026-09-23"
-      tags:
-        - type:ambiguity
-        - plan/phase:fail-closed-boot-ordering
-        - plan/slug:decided-followups
-        - priority:unspecified
-        - effort:unspecified
-      text: 'Residual, pre-existing and owned by Phase 1 task 003: a raw docker exec is still possible while 03 waits (up to the timeout) and during the ~3s shutdown grace after a failure; this change does not widen it'
     - title: 'Residual by design: stages that sort before 0'
       id: bETH
       date: "2026-09-23"
