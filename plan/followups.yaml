@@ -569,16 +569,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Unprompted observation on the untouched playground overlay: a stat-reported uid on one playground file drifted from 0 to the host uid between two checks with no reown command having touched it - consistent with already-documented virtiofs/overlayfs guest attribute-cache non-determinism (plan/notes/config-overlay-uid-root-cause.md), not a defect introduced by this change. Informational only, no action requested.'
-    - title: 'IMPORTANT for task 003''s dispatch: a second s'
-      id: 0euH
-      date: "2026-09-06"
-      tags:
-        - type:ambiguity
-        - plan/phase:mirror-mode-credentials
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: 'IMPORTANT for task 003''s dispatch: a second safety gate is needed on removal beyond checking the marker - the marker attests ai-sandbox CREATED the file, not that its current content is disposable. Between creation and teardown the user may run claude on the host, writing a real credential to that exact path. Teardown must also require the mount point file is still empty (zero bytes) before removing it, and should read the mountpoint path from the marker rather than re-deriving it from a possibly-different HOME.'
     - title: 'Pre-existing, unrelated to this task: 7 faili'
       id: Bw8c
       date: "2026-09-06"
