@@ -34,6 +34,10 @@ shellspec test/unit/ai_sandbox_spec.sh -e 'pattern' # one example
 
 `make test.integration` runs `./bin/ai-sandbox.sh status --test-check` first. If host-side claude or plugin-worker processes are detected, it prints `Preflight checks failed; test not run.` and exits. Clear with `ai-sandbox kill-local-ai` or set `AI_SANDBOX_SKIP_PLUGIN_CHECK=1` to bypass. In the common case, `make test.integration` first stages an isolated `HOME` (`test/integration/support/stage-home.sh`), so the preflight normally passes regardless of a live host `claude` session — see `docs/architecture.md`'s "Mount-aware `--test-check`" section for the mechanism.
 
+`make qa` is not a reliable single pass/fail gate: `make` halts at the first failing prerequisite before reaching `lint`/`test.unit`, so a lint failure hides whatever `test.unit` would have reported. Run `make lint` and `make test.unit` (and, where relevant, targeted `make test.integration`/`shellspec` invocations) as separate invocations when validating a change, rather than relying on `make qa`'s exit code alone.
+
+`test/integration/clean_container_spec.sh` needs a genuine interactive terminal with real host Keychain access — its credential-injection assertions cannot be positively validated from a dispatched coding-agent's `Bash`-tool session, since that session's permission classifier denies the direct Keychain reads `ensure_clean_slate_credentials()` (`src/credentials.sh`) needs. A failure of just this file from an agent session is expected, not necessarily a regression.
+
 ## Conventions
 
 - Edit `src/` modules, not `bin/ai-sandbox.sh`. Run `make build` after edits.

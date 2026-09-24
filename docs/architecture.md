@@ -1173,10 +1173,29 @@ covers the host half that drives it.
   running the image without that compose file. Nothing survives cleanup of
   the shim process itself, so the pid file's lifecycle is host-driven
   (removed only when a signal was actually forwarded) plus an opportunistic
-  in-shim prune once the directory holds more than 64 entries — see
-  `plan/notes/exec-signal-forwarding-design.md` for the full lifecycle and
-  the sticky-bit rationale (a `user-exec` shim can't prune a `root-exec`
-  leftover and vice versa).
+  in-shim prune once the directory holds more than 64 entries — a `user-exec`
+  shim can't prune a `root-exec` leftover and vice versa, since each runs
+  under a different uid against the same sticky-bit (`1777`) directory.
+- **With no trailing command at all, the shim itself refuses rather than
+  running nothing.** `sandbox-exec-shim` prints `sandbox-exec-shim: no
+  command given` and exits `2`. This is a user-visible behavior change from
+  the pre-shim transport: a bare `user-exec`/`root-exec` with no command used
+  to fail with `docker compose exec`'s own arity error instead — different
+  text, different exit code. Anything scripting against `user-exec`'s exit
+  status for this edge case should expect `2`, not `docker compose exec`'s
+  former error.
+- **A simpler, rejected alternative: pid discovery via `/proc/*/environ`.**
+  Marking the target invocation with an env var and finding its pid by
+  scanning `/proc/*/environ` for that marker was measured at ~48ms and would
+  have needed no shim, no tmpfs, no pid file, and no image rebuild to adopt.
+  It was rejected because the discovery exec must run as the same user as
+  the target process — `/proc/<pid>/environ` is readable only by that uid (or
+  root with `CAP_SYS_PTRACE`, which this container does not grant by
+  default) — so `root-exec` targeting a root-owned process couldn't be
+  discovered from a `user-exec`-privileged prober, and vice versa. The shim
+  approach has no such asymmetry: it always records its own pid as whichever
+  user it was invoked as. The `/proc/*/environ` approach remains a valid
+  option to revisit if `CAP_SYS_PTRACE` is ever granted for other reasons.
 - `docker/Dockerfile.base` also carries `LABEL ai.sandbox.exec-shim="2"`.
   The host reads this with a single `docker inspect` (~15ms) to detect a
   container still running a pre-shim image before relying on the shim,
@@ -1311,9 +1330,8 @@ for that launch shape; SIGHUP and the PTY case are unaffected. This is
 documented rather than warned about, because a warning would fire on every
 backgrounded invocation regardless of whether anyone ever sends SIGINT.
 
-`plan/notes/exec-signal-forwarding-design.md` carries the probe-by-probe
-empirical basis for every decision above, including the measured cost (+9ms on
-the happy path) and the alternatives that were rejected.
+The measured cost of the whole shim/forwarding mechanism, relative to a bare
+unshimmed `docker compose exec`, is +9ms on the happy path.
 
 ### SSH agent forwarding is decoupled from the host path
 
@@ -1361,8 +1379,8 @@ hard requirement, not an implementation detail: Claude Code's `invalid_grant`
 handler wipes the *losing* credential store to empty the moment two
 independent refreshers share one refresh token, so the container's credential
 must be a genuinely separate account from whatever the host is logged in as,
-never a copy of it. `plan/notes/credential-source-decision.md` carries the
-full rationale for requiring a dedicated account.
+never a copy of it — this is the decisive reason a dedicated account is
+required rather than an implementation convenience.
 
 **Where the credential comes from.** The caller supplies a token via
 `AI_SANDBOX_CLAUDE_TOKEN_FILE=<absolute path>` — a regular, readable file
@@ -1566,8 +1584,7 @@ section](../README.md#claude-code-credentials-in-sandbox-mode).
 Every empirical claim above (the `EBUSY` fallback, the nested-bind
 verification, the `CLAUDE_SECURESTORAGE_CONFIG_DIR` relocation scope, the
 refresh-token collision hazard) was established against Claude Code 2.1.261
-specifically; `plan/notes/claude-code-credential-resolution.md` carries the
-full probe-by-probe empirical basis.
+specifically — re-verify against any future Claude Code version bump.
 
 ### Config persistence and restore
 
