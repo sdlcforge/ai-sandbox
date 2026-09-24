@@ -210,16 +210,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: make test.integration does not exit 0 as a whole - not new or caused by this task, already tracked in followup AQag (stale CLI grammar vs current dispatch grammar in docker_proxy_spec.sh/clean_container_spec.sh/lifecycle_spec.sh). The new spec's own contribution is fully green.
-    - title: 'New data point for followup AQag''s family of '
-      id: W4df
-      date: "2026-09-06"
-      tags:
-        - type:ambiguity
-        - plan/phase:profile-declared-mounts
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: 'New data point for followup AQag''s family of issues: network_allow_spec.sh''s two ''user-exec --profile .../--add-marketplace ...'' examples now fail with ''sandbox-exec-shim: exec: --profile: not found'' - the spec file is unmodified from phase-03, but its invocation shape places --profile/--add-marketplace AFTER user-exec, which phase 5''s new argv-passthrough boundary now correctly treats as opaque passthrough to the inner command rather than ai-sandbox''s own flags (the old, buggy pre-phase-5 behavior this test apparently relied on). The fix is moving these flags before user-exec in the test''s own invocation - same stale-CLI-grammar category AQag already covers for three other files, just not previously observed for this one.'
     - title: SECOND, DISTINCT GAP found and verified, deli
       id: e2zY
       date: "2026-09-06"
