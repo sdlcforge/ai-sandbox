@@ -35,7 +35,7 @@ phases:
           slug: distinguish-github-cache-write-failure
           title: Distinguish GitHub Cache-Write Failure From Cache Miss
           path: phase-01-github-cidr-hardening/003-distinguish-github-cache-write-failure.md
-          done: false
+          done: true
           tier: sonnet-med
           digest: Replaced resolve_github_cidrs()'s discarded cache-write status with an explicit check; on failure it now emits one qecho warning before continuing with the freshly-fetched value and returning 0. Added a unit test forcing the write to fail during a successful fetch. Confirmed single production call site. All validation passed.
           git:
