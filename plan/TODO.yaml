@@ -54,6 +54,16 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 2
+          slug: source-github-ranges-from-meta
+          title: Source GitHub Ranges From Meta
+          path: phase-03-github-egress-robustness/002-source-github-ranges-from-meta.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 4
       slug: doc-updates
       title: Documentation Updates
