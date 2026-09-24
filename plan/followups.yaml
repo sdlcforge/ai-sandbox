@@ -330,16 +330,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Deliberately not covered (outside this task''s Requirements): the user-exec-with-no-trailing-command edge case (shim now yields ''no command given''/exit 2) - confirmed expected per task 004 but not asserted anywhere in the suite.'
-    - title: Two of the eight new integration hardening te
-      id: VAEO
-      date: "2026-09-05"
-      tags:
-        - type:ambiguity
-        - plan/phase:exec-transport-fidelity
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: Two of the eight new integration hardening test cases (read-wrong-starttime, read-foreign-uid) do not discriminate against the base commit for an unrelated reason (base helper's single-variable read already treats the two-field record as malformed) - still meaningful as regression guards against a future implementation that records the binding but doesn't check it, but flagged for honesty since the task's Validation asked for tests that fail pre-hardening.
     - title: Full make test.integration was not run; targe
       id: eWd2
       date: "2026-09-05"
