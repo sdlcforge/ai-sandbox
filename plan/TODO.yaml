@@ -5,6 +5,7 @@ phases:
     - number: 1
       slug: github-cidr-hardening
       title: GitHub CIDR Egress Hardening
+      diff_base: 0079b6181d860f5ccaca05d1c2e662f4a7f4722b
       tasks:
         - number: 1
           slug: tighten-github-cidr-validation-floor
