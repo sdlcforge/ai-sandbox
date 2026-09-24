@@ -47,7 +47,7 @@ phases:
           slug: batch-github-cidr-rules-via-iptables-restore
           title: Batch GitHub CIDR Rules Via Iptables-Restore
           path: phase-01-github-cidr-hardening/004-batch-github-cidr-rules-via-iptables-restore.md
-          done: false
+          done: true
           tier: sonnet-high
           digest: 'Replaced docker/init-firewall.sh''s per-entry iptables -A loop over non-floor GitHub CIDR entries with a single batched iptables-restore --noflush payload appended to STAGE_OUTPUT, preserving floor rules and skipping the restore call when there are no non-floor entries. Full live validation executed: unit suite (747 examples), required integration specs (75 examples, 0 failures across two runs), and full make test.integration (288 examples) with no new failures (3 non-clean_container_spec.sh failures confirmed pre-existing via A/B re-run). Measured ~24% reduction in firewall-init sidecar duration at 78 non-floor entries.'
           git:
