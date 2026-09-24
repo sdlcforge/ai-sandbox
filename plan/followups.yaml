@@ -330,16 +330,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Deliberately not covered (outside this task''s Requirements): the user-exec-with-no-trailing-command edge case (shim now yields ''no command given''/exit 2) - confirmed expected per task 004 but not asserted anywhere in the suite.'
-    - title: Full make test.integration was not run; targe
-      id: eWd2
-      date: "2026-09-05"
-      tags:
-        - type:ambiguity
-        - plan/phase:exec-transport-fidelity
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: Full make test.integration was not run; targeted exec-transport and argv_passthrough_spec.sh subsets were run against a real live container per the task's own validation wording.
     - title: 'IMPORTANT for task 003''s dispatch: both this '
       id: vALj
       date: "2026-09-05"
