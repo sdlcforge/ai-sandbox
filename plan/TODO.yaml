@@ -46,3 +46,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 5
+          slug: investigate-dropped-profile-delete-output-flake
+          title: Investigate Dropped-Profile Delete Output Flake
+          path: phase-01-github-cidr-hardening/005-investigate-dropped-profile-delete-output-flake.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
