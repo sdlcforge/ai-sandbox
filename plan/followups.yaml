@@ -339,16 +339,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'test/integration/docker_proxy_dropped_profile_spec.sh:62 (''succeeds (no hard-abort, task 002) when deleting with no --profile flag against the now-unresolvable profile'') fails in the full make test.integration run: ''The output should include "deleted"'' got ''ai-sandbox-docker-td-capdrop_firewall-handshake'' instead. Outside this task''s in-scope and verify-only lists, not stale grammar, doesn''t match vqQr or 9bYu. Undiagnosed beyond this observation; recommend routing to a new or existing followup.'
-    - title: KMrt's incidental coverage (185.199.108.0/22,
-      id: ciX4
-      date: "2026-09-24"
-      tags:
-        - type:ambiguity
-        - plan/phase:github-egress-robustness
-        - plan/slug:lifecycle-egress-fixes
-        - priority:unspecified
-        - effort:unspecified
-      text: KMrt's incidental coverage (185.199.108.0/22, raw.githubusercontent.com/*.githubassets.com) is now live in practice, not just theoretical, since this task is the first to wire a production AI_SANDBOX_GITHUB_CIDRS value. KMrt's own open question (which subdomains are actually needed) remains unresolved; not decided by this task.
     - title: GitHub CIDR /8 prefix floor too permissive
       id: l27x
       date: "2026-09-24"
