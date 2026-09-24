@@ -399,3 +399,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'test/integration/docker_proxy_dropped_profile_spec.sh:62 (''succeeds (no hard-abort, task 002) when deleting with no --profile flag against the now-unresolvable profile'') fails in the full make test.integration run: ''The output should include "deleted"'' got ''ai-sandbox-docker-td-capdrop_firewall-handshake'' instead. Outside this task''s in-scope and verify-only lists, not stale grammar, doesn''t match vqQr or 9bYu. Undiagnosed beyond this observation; recommend routing to a new or existing followup.'
+    - title: docs/architecture.md's 'Rule shape' section s
+      id: Wjzc
+      date: "2026-09-24"
+      tags:
+        - type:ambiguity
+        - plan/phase:github-egress-robustness
+        - plan/slug:lifecycle-egress-fixes
+        - priority:unspecified
+        - effort:unspecified
+      text: docs/architecture.md's 'Rule shape' section still describes GitHub as matched by its singular stable CIDR, literally true today since AI_SANDBOX_GITHUB_CIDRS is empty by default until task 002 lands; not task-caused drift, left untouched, but flagged as a likely follow-up once task 002 populates the variable by default.
