@@ -256,14 +256,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: make qa cannot serve as a single pass/fail gate today since make halts at the first failing prerequisite before reaching lint/test.unit (Makefile fragments are generated, not in this task's scope to change) — worth tracking so future phase-closeout validation tasks know to verify make lint and make test.unit as separate invocations instead of relying on make qa's exit code alone.
-    - title: delete leaks firewall-handshake volume
-      id: M8ya
-      date: "2026-09-04"
-      tags:
-        - type:bug
-        - priority:unspecified
-        - effort:unspecified
-      text: '`ai-sandbox <name> delete` leaks the `<project>_firewall-handshake` Docker volume despite the delete path explicitly running `docker volume rm` for it. Reproduced on two independently-created instances during the flow-claude-ai-sandbox plan''s research (2026-09-04). `delete` should not be assumed to be complete teardown until this is fixed. Independent of that plan''s own scope.'
     - title: github.com IP outside hardcoded allow-list
       id: vqQr
       date: "2026-09-04"
