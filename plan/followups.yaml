@@ -259,16 +259,6 @@ items:
         - cross-repo/origin:flow
         - effort:unspecified
       text: '[src/, bin/ai-sandbox.sh] Three small, independently-reproduced leftovers, each observed on every instance across a long verification pass. (a) <name> delete removes the container, network, and _firewall-handshake volume cleanly, but leaves ~/.cache/ai-sandbox/<instance>/ behind holding a 141-byte docker-compose.generated.yaml; every consumer ends up removing it by hand. (b) instances ls renders a spurious blank-named exited row for each "...-firewall-init-1" sidecar, so the instance count a reader sees is wrong. (c) <name> start prints Recreate / Recreated and genuinely recreates the container rather than restarting the stopped one, even with no configuration change requested -- which means there is no true "restart" verb on this CLI at all, and a caller that expects start to be a no-op against a running instance silently loses whatever was inside it.'
-    - title: 'Pre-existing, out of scope: github.com resolv'
-      id: BC7Q
-      date: "2026-09-23"
-      tags:
-        - type:ambiguity
-        - plan/phase:fail-closed-boot-ordering
-        - plan/slug:decided-followups
-        - priority:unspecified
-        - effort:unspecified
-      text: 'Pre-existing, out of scope: github.com resolves to Azure IPs outside allow-listed 140.82.112.0/20 ~25% of the time causing intermittent GitHub HTTPS/SSH failures - likely needs a followup for the GitHub CIDR set'
     - title: '[pre-existing, outside this plan] src/tool-ve'
       id: C35w
       date: "2026-09-23"
