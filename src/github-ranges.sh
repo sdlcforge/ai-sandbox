@@ -105,9 +105,18 @@ function _github_ranges_is_valid_entry() {
 # the function returns 1 (Requirement 2: "a source whose result is empty
 # after validation or over the cap counts as failed, and resolution falls
 # through to the next source").
+#
+# Dedup is a linear scan over the (bounded, <=GITHUB_RANGES_MAX_ENTRIES + 1)
+# `out` array rather than an associative-array membership test: this file
+# runs host-side, where CLAUDE.md/src/utils.sh's existing macOS-stock-
+# bash-3.2 floor applies (unlike docker/init-firewall.sh's own
+# _resolve_github_cidrs(), which runs inside the Linux sidecar's modern bash
+# and can use `local -A`) -- bash 3.2 has no associative arrays at all.
+# docs/ai-sandbox-profiles-spec.md's declared-mounts dedup check establishes
+# the same "bounded entry count -> plain array, linear scan, deliberate
+# O(n^2)" precedent this function follows.
 function _github_ranges_validate_source() {
-    local line
-    local -A seen=()
+    local line seen already
     local -a out=()
     while IFS= read -r line || [ -n "${line}" ]; do
         line="${line%$'\r'}"
@@ -115,10 +124,14 @@ function _github_ranges_validate_source() {
             ''|'#'*) continue ;;
         esac
         _github_ranges_is_valid_entry "${line}" || continue
-        if [ -n "${seen["${line}"]:-}" ]; then
-            continue
-        fi
-        seen["${line}"]=1
+        already=0
+        for seen in "${out[@]+"${out[@]}"}"; do
+            if [ "${seen}" = "${line}" ]; then
+                already=1
+                break
+            fi
+        done
+        [ "${already}" -eq 1 ] && continue
         out+=("${line}")
     done
     [ "${#out[@]}" -gt 0 ] || return 1

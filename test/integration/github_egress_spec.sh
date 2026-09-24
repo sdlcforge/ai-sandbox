@@ -28,7 +28,7 @@ Describe 'GitHub egress via published meta ranges (AI_SANDBOX_GITHUB_CIDRS)' int
       __SOURCED__=1
       # shellcheck disable=SC1091 # path is the just-built rollup, checked by the same `make lint` invocation
       source "$PWD/bin/ai-sandbox.sh"
-      PROJECT_ROOT="$PWD"
+      export PROJECT_ROOT="$PWD"
       resolve_github_cidrs
     )
   }
