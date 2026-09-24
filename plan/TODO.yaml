@@ -35,7 +35,7 @@ phases:
             branch: plan/lifecycle-egress-fixes-02-001
             commit:
                 - 67b5739
-            merge: null
+            merge: 11bf6ab7227424b387016d568ca455bc1d53134c
     - number: 3
       slug: github-egress-robustness
       title: GitHub Egress Robustness
