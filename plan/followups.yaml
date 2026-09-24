@@ -339,16 +339,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'test/integration/docker_proxy_dropped_profile_spec.sh:62 (''succeeds (no hard-abort, task 002) when deleting with no --profile flag against the now-unresolvable profile'') fails in the full make test.integration run: ''The output should include "deleted"'' got ''ai-sandbox-docker-td-capdrop_firewall-handshake'' instead. Outside this task''s in-scope and verify-only lists, not stale grammar, doesn''t match vqQr or 9bYu. Undiagnosed beyond this observation; recommend routing to a new or existing followup.'
-    - title: Per plan/notes/github-egress-design.md's scop
-      id: Hy03
-      date: "2026-09-24"
-      tags:
-        - type:ambiguity
-        - plan/phase:github-egress-robustness
-        - plan/slug:lifecycle-egress-fixes
-        - priority:unspecified
-        - effort:unspecified
-      text: Per plan/notes/github-egress-design.md's scope notes, once task 002 supplies GitHub's actual published range set, the union will incidentally include 185.199.108.0/22 (raw.githubusercontent.com / *.githubassets.com), bearing on open followup KMrt. Not affected by this task specifically since it populates no production values, but relevant once task 002 lands.
     - title: KMrt's incidental coverage (185.199.108.0/22,
       id: ciX4
       date: "2026-09-24"
