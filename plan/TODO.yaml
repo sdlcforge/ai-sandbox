@@ -23,6 +23,7 @@ phases:
           path: phase-01-github-cidr-hardening/002-align-github-cidr-entry-caps.md
           done: false
           tier: sonnet-med
+          digest: Changed GITHUB_RANGES_MAX_ENTRIES from 256 to 255 so floor+host-list never exceeds GITHUB_CIDRS_MAX_ENTRIES=256; added two boundary unit tests; confirmed via ad hoc check.
           git:
             branch: plan/github-cidr-hardening-01-002
             commit:
