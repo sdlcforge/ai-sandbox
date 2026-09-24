@@ -99,6 +99,32 @@ MOCK
     The contents of file "$(cache_file)" should not include '10.1.1.1/32'
   End
 
+  It 'cache-write failure during a successful fetch warns once but still returns the fetched value'
+    # Point XDG_CACHE_HOME at a path whose parent component is a plain file
+    # (not a directory), so _github_ranges_write_cache()'s `mkdir -p
+    # "${cache_dir}"` fails deterministically -- task
+    # phase-01-github-cidr-hardening/003's chosen failure mode -- without
+    # relying on chmod-based unwritable-directory tricks that can behave
+    # inconsistently for a root/CI user.
+    CACHE_BLOCKER="${WORK_DIR}/cache-blocker"
+    touch "${CACHE_BLOCKER}"
+    export XDG_CACHE_HOME="${CACHE_BLOCKER}/nested"
+    export QUIET=0
+    When call resolve_github_cidrs
+    The status should be success
+    # qecho() (src/utils.sh) prints to stdout, not stderr -- matching this
+    # module's existing "could not fetch" qecho call a few lines above the
+    # one this task adds -- so the warning shares this call's stdout with
+    # the resolved value itself; assert both are present via `include`
+    # rather than an exact `eq`, since a real caller only ever captures
+    # this combined stream (see resolve_github_cidrs()'s only call site,
+    # src/index.sh's `AI_SANDBOX_GITHUB_CIDRS="$(resolve_github_cidrs)"`).
+    The output should include '172.182.252.133/32'
+    The output should include 'could not write the GitHub ranges cache directory'
+    The output should include 'not being honored'
+    The path "$(cache_file)" should not be exist
+  End
+
   It 'fetch failure falls back to the stale cache'
     mkdir -p "$(dirname "$(cache_file)")"
     printf '%s\n' '10.2.2.2/32' > "$(cache_file)"

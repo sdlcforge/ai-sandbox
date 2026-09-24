@@ -124,3 +124,52 @@ invocation.
   the code path this task modifies.
 - `plan/plan-summary-lifecycle-egress-fixes.md` — followup `dFNK`'s original
   text.
+
+## Status
+
+- **Outcome:** succeeded
+- **Date:** 2026-09-24
+- **Summary:** `resolve_github_cidrs()`'s live-fetch branch now checks
+  `_github_ranges_write_cache()`'s return status instead of discarding it
+  with `|| true`. On a cache-write failure it emits one `qecho` line naming
+  the cache directory, that writes to it are failing, and that the TTL is
+  not being honored — then continues exactly as today: the freshly-fetched
+  value is still printed and the function still returns 0. No change to
+  `_github_ranges_write_cache()` itself, resolution order, or any other
+  pass/fail branch's output.
+- **Call-site confirmation (Requirement 2 / Validation's last bullet):**
+  `resolve_github_cidrs()` (`src/github-ranges.sh`) has exactly one
+  production call site, `src/index.sh:798`
+  (`AI_SANDBOX_GITHUB_CIDRS="$(resolve_github_cidrs)"`), gated to
+  `create`/`start`/`enter`/`up`/`fix-ssh` — matching the module header
+  exactly. (`docker/init-firewall.sh`'s `_resolve_github_cidrs()` is a
+  distinct, separate sidecar-side function with a different name/contract,
+  not a second call site of this function; a test-only call exists in
+  `test/integration/github_egress_spec.sh`.) So "once per invocation" is
+  in fact "once" in practice, and no persisted "already warned" marker was
+  added.
+- **Validation:**
+  - `make lint` — passed.
+  - `make build` (dependencies already installed) — passed.
+  - `shellspec test/unit/github_ranges_resolver_spec.sh` — passed, 9
+    examples including the new cache-write-failure test.
+  - `make test.unit` — passed, 744 examples, 0 failures.
+  - Manual check (`QUIET=0`, `XDG_CACHE_HOME` pointed at a path whose
+    parent is a plain file so `mkdir -p` fails deterministically): exactly
+    one warning line appeared, the resolved value was still printed, and
+    the function returned exit status 0.
+- **Affected files:** `src/github-ranges.sh`,
+  `test/unit/github_ranges_resolver_spec.sh`.
+- **Note on the warning's stream:** `qecho()` (`src/utils.sh`) writes to
+  stdout, not stderr, and this function's only call site captures its
+  stdout via command substitution
+  (`AI_SANDBOX_GITHUB_CIDRS="$(resolve_github_cidrs)"`). This is
+  pre-existing behavior shared by this function's other `qecho` call (the
+  "could not fetch" message a few lines above the one this task adds), not
+  something introduced here, and today it is unreachable in practice
+  because `create`/`start`/`enter`/`up`/`fix-ssh` always run with
+  `QUIET=1` (no CLI flag currently sets `QUIET=0` for those commands — see
+  `src/options.sh`'s Phase 5 QUIET default). Flagged for the manager's
+  awareness in case a future `--verbose`-style flag ever sets `QUIET=0` for
+  these commands, since at that point either `qecho` call's output would
+  land inside `AI_SANDBOX_GITHUB_CIDRS` itself.
