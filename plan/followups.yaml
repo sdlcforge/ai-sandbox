@@ -459,3 +459,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: '[phase-03-github-egress-robustness, correctness review] docker/init-firewall.sh''s GITHUB_CIDRS_MAX_ENTRIES=256 counts the floor CIDR as one of the 256 (applied_count starts at 1 for the floor), while src/github-ranges.sh''s GITHUB_RANGES_MAX_ENTRIES=256 caps only the host-resolved list before the floor is added. A host source that validates to exactly 256 distinct entries would present the sidecar with floor+256=257 total entries; the sidecar''s own cap then silently drops the 256th host entry even though src/github-ranges.sh reported success. Not reachable today since GitHub''s actual published set (~78 entries) is far below either cap, and a dropped entry still degrades safely (narrower egress, not wider). Optional: set GITHUB_RANGES_MAX_ENTRIES to one less than GITHUB_CIDRS_MAX_ENTRIES (e.g. 255), or note in both files'' comments that the two caps are deliberately independent and the sidecar''s is binding. Not required by either task''s stated Requirements.'
+    - title: GitHub CIDR loop uses per-entry iptables
+      id: 6xcX
+      date: "2026-09-24"
+      tags:
+        - plan/phase:phase-03-github-egress-robustness
+        - plan/slug:lifecycle-egress-fixes
+        - type:optimization
+        - priority:unspecified
+        - effort:unspecified
+      text: '[phase-03-github-egress-robustness, efficiency review] docker/init-firewall.sh''s new loop over _resolve_github_cidrs()''s output issues three individual `iptables -A` invocations (SSH/HTTPS/HTTP) per non-floor entry, bounded at up to GITHUB_CIDRS_MAX_ENTRIES=256 (typical live-fetched size ~78-94) -- i.e. up to ~768 separate iptables subprocess calls, each acquiring the netfilter table lock, on every firewall-init sidecar boot (which reruns on every idempotent start/enter/create/up/fix-ssh). This script''s existing per-entry-loop precedents (proxy.golang.org, registry.npmjs.org) iterate over getent-resolved IPs, typically single digits -- an order of magnitude smaller. Recommendation: build the additional GitHub rules as part of the existing atomic iptables-restore payload this script already uses for its baseline commit, rather than a loop of individual iptables -A calls, to avoid O(n) process forks and lock acquisitions scaling with the externally-controlled, up-to-256-entry range list size on every sidecar boot. Not benchmarked; actual latency impact on firewall-init boot time is an estimate based on typical iptables subprocess-spawn cost.'
