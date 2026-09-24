@@ -91,5 +91,6 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/github-cidr-hardening-02-001
-            commit: []
+            commit:
+                - 4bc3008
             merge: null
