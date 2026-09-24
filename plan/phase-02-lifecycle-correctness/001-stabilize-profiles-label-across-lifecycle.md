@@ -10,7 +10,7 @@ Fix followup `9bYu`, corroborated by `5bp3` item (c): a config-unchanged bare `s
 
 No standard Flow skill covers this. Follow the Procedure below.
 
-Files expected to change: `src/options.sh`, `src/index.sh`, `src/utils.sh`, `docker/docker-compose.yaml` (comment only), `test/unit/ai_sandbox_spec.sh`, and one new `test/integration/*_spec.sh`. Out of scope: followup `5bp3` items (a) and (b), `M8ya` (sibling task 002), and any change to the `ai.sandbox.config` record schema.
+Files expected to change: `src/options.sh`, `src/index.sh`, `src/utils.sh`, `docker/docker-compose.yaml` (comment only), `test/unit/ai_sandbox_spec.sh`, and one new `test/integration/*_spec.sh`. Out of scope: followup `5bp3` items (a) and (b), `M8ya` (dropped from this plan as not reproducible; see `plan/notes/current-state-verification.md`), and any change to the `ai.sandbox.config` record schema.
 
 ## Requirements
 
@@ -20,6 +20,12 @@ Files expected to change: `src/options.sh`, `src/index.sh`, `src/utils.sh`, `doc
    - Run a bare `<name> start` while it is running, then again after `<name> stop`.
    - Confirm the label diff, the config-hash change, and Compose's "Recreate"/"Recreated" output.
    - Verify the current line numbers directly; the followup's line references may be stale.
+   - Planning already reproduced this once, against current source, with `--profile base --profile docker --mode static`:
+     - container ID `2c0d455e` became `d372623c`;
+     - the label `base,docker` became `''`;
+     - "Recreate"/"Recreated" appeared for both `ai-sandbox` and `firewall-init`.
+
+     Re-run it in your worktree to establish your own before/after baseline.
 2. **Label value must be stable.** The `ai.sandbox.profiles` label must render the same value on `create` and on every later command for which `restore_saved_config()` rehydrated `PROFILES`.
    - Recommended direction: stop deriving `SANDBOX_PROFILES` only for `create` in `parse_options()`. Instead derive it in `src/index.sh` from the effective `PROFILES` array, comma-joined, **after** `restore_saved_config()` runs and before compose-file assembly, for every command.
    - Keep the exact comma-join format `create` produces today, so already-created instances compare equal.
@@ -38,7 +44,7 @@ Files expected to change: `src/options.sh`, `src/index.sh`, `src/utils.sh`, `doc
 5. **Stale comment.** The `ai.sandbox.profiles` comment in `docker/docker-compose.yaml` currently claims "subsequent `start` invocations read this label to reconstruct the PROFILES array". Restoration actually comes from `ai.sandbox.config`. Correct it to describe what the label is now: a display/identity label read by `list_instances()` for `ls` and compared by `running_config_matches()`.
 6. **Handshake reset interplay.** `should_reset_firewall_handshake()` (`src/utils.sh`) assumes "running and matching" means `up -d` won't recreate `ai-sandbox`. Confirm that after this fix the assumption holds again for the profile-created case, and that a mismatch now correctly both prompts and resets.
 7. **Tests.**
-   - Unit (`test/unit/ai_sandbox_spec.sh`), added next to the existing `running_config_matches`/`restore_saved_config()` `Describe` blocks rather than at file end, so parallel sibling task 002 merges cleanly:
+   - Unit (`test/unit/ai_sandbox_spec.sh`), added next to the existing `running_config_matches`/`restore_saved_config()` `Describe` blocks rather than at file end:
      - `running_config_matches()` returns 1 when only `ai.sandbox.profiles` differs;
      - it returns 0 when it matches;
      - a container lacking the label compares equal to an empty `SANDBOX_PROFILES`;

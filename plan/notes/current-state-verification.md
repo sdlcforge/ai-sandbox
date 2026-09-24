@@ -40,11 +40,14 @@ A repo-wide sweep (`grep -nE '(user-exec|root-exec) +-'` plus a bare-`status` gr
 ## M8ya: delete leaks the handshake volume
 
 - The `delete` arm (`src/index.sh`, around lines 879-914) and the `clean` arm (around lines 916-935) both run `docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} down`, then `docker volume rm "${COMPOSE_PROJECT}_firewall-handshake" 2>/dev/null || true`. `COMPOSE_PROJECT="ai-sandbox-${SANDBOX_NAME}"` (around line 691). The volume is declared as a bare `firewall-handshake:` key (`docker/docker-compose.yaml`, around line 329) with no explicit `name:`, so the expected Docker name is `ai-sandbox-<name>_firewall-handshake`. `reset_firewall_handshake()` (`src/utils.sh`, around line 1551) derives the identical name.
-- Reading the source doesn't reveal the root cause. The `2>/dev/null || true` hides whatever `volume rm` reports. Followup 5bp3(a) records a different verification pass where `delete` removed the volume cleanly, so the leak is probably conditional. Candidate hypotheses, none verified:
-  1. `docker compose down` exits nonzero under `set -euo pipefail`, so the script aborts before reaching `volume rm`.
-  2. A container still references the volume after `down`, so `volume rm` fails with "volume is in use" and the error is swallowed. Possible holders: a compose-project container not declared by this invocation's `COMPOSE_FILES`, since `down` runs without `--remove-orphans`; or a lingering `reset_firewall_handshake()` throwaway container.
-  3. The expected and actual volume names differ, for example through Compose project-name normalization.
-  4. A timing race between container removal and `volume rm`.
+- **History.** The explicit `volume rm` was added by commit `1876bb0`, "Remove orphaned firewall-handshake volume on delete/clean", on 2026-07-29. That predates M8ya's filing (commit `e21d1d4`, 2026-09-04). Followup 5bp3(a), filed later, observed `delete` removing the volume cleanly.
+- **Live verification (2026-09-23).** Current plan-branch source was rolled up into a scratch tree with a staged HOME; neither checkout's generated `bin/` was touched. Two create → delete cycles were run:
+  1. `instances create <n> --mode static`, then `<n> delete --yes`. The volume was removed.
+  2. `instances create <n> --profile base --profile docker --mode static`, then a bare `<n> start` (which triggered the 9bYu recreate), then `<n> stop`, then `<n> delete --yes`. The volume, both networks, and all containers were removed.
+
+  **Conclusion: M8ya does not reproduce against current source, so it was dropped from this plan.**
+- **Unexplained post-fix orphan.** One orphaned volume on the planning host, `ai-sandbox-flow-research-tmp2_firewall-handshake`, was created 2026-09-05, after the fix, and has no containers. The most likely explanation is a stale generated `bin/ai-sandbox.sh`: the project-root build was observed seven `src/` commits behind at planning time. Removal by some path other than `ai-sandbox delete` is also possible. It can't be attributed conclusively. Four other orphans on the host (`docker-proxy-88221-1`, `multi-capability-93938-1`, `web-search-4091-1`, `web-search-98855-1`) all predate the fix (2026-07-26). One more, `plugin-install-81846-3`, still has its exited containers, so it is not a leak.
+- **Live 9bYu reproduction as a byproduct of cycle 2.** After `create` the container ID was `2c0d455e` and `ai.sandbox.profiles` was `base,docker`. After a bare `start` the ID was `d372623c`, the label was `''`, and Compose printed "Recreate"/"Recreated" for both `ai-sandbox` and `firewall-init`.
 
 ## Implication for Phase 1 validation
 
