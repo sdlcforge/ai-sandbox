@@ -97,6 +97,35 @@ labels, and `reset_firewall_handshake()`; docker-socket-proxy name
 resolution; the unchanged nonce/token handshake; and keeping the
 privileged holder out of the agent's reach.
 
+## Boot-ordering gate only covers `docker/rootfs`
+
+### Problem
+
+The egress-firewall boot-ordering gate (`require-egress-firewall`, enforced on
+every `cont-init.d` stage sorting after `03-init-firewall` — see
+[the egress firewall section](architecture.md#egress-firewall-default-deny-enforced-by-a-privilege-isolated-sidecar))
+is verified only by a static test-suite scan of `docker/rootfs/etc/cont-init.d`
+(`test/unit/cont_init_firewall_gate_spec.sh`). A `cont-init.d` stage added
+*outside* `docker/rootfs` — for example by a derived or capability image that
+`COPY`s in its own stage sorting after `03` — is invisible to that scan and so
+is never checked for the gate at build time, and nothing enforces the gate on
+it at runtime either. Such a stage would run with open egress during a
+sidecar failure, exactly the window the gate exists to close for every stage
+this project ships itself.
+
+### Current mitigation
+
+None. No such stage exists in the codebase today, so this is a structural,
+defense-in-depth gap rather than an active vulnerability.
+
+### Proposed solution
+
+Either auto-inject the gate call at image build time for every `cont-init.d`
+script sorting after `03`, regardless of which layer added it, or add a
+`Dockerfile` `RUN` assertion that fails the build when an ungated stage is
+present in the final image. Revisit if a derived/capability image ever adds
+its own `cont-init.d` stage.
+
 ## Architecture mismatch in plugin binaries
 
 ### Problem
