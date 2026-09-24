@@ -349,16 +349,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Task 005 has three hard integration-test harness constraints that would otherwise produce false failures: (1) `ai-sandbox ... user-exec ... &` from a non-interactive shell inherits SIGINT as SIG_IGN and can never be trapped - tests must use `set -m` or a PTY; (2) a pgrp-signal test needs the wrapper to actually be a group leader; (3) forwarded SIGQUIT does not terminate zsh -c consistently (SIGHUP yields 1 under a PTY, 129 without) - assert delivery/no-orphans, not a specific disposition. Carrying this forward into task 005''s dispatch.'
-    - title: A materially simpler alternative (discovering
-      id: Xb53
-      date: "2026-09-05"
-      tags:
-        - type:ambiguity
-        - plan/phase:exec-transport-fidelity
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: A materially simpler alternative (discovering pid via /proc/*/environ with an env marker, needing no shim/tmpfs/pid-file/rebuild) was measured (~48ms) but not adopted because it requires the discovery exec to run as the same user as the target (no CAP_SYS_PTRACE by default) - documented in the note's appendix as a scope option, not an open question; the shim remains the normative contract.
     - title: 'Incidental: this host''s cached ai-sandbox ima'
       id: Kvl8
       date: "2026-09-05"
