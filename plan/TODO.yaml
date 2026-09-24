@@ -15,7 +15,8 @@ phases:
           tier: sonnet-med
           git:
             branch: plan/github-cidr-hardening-01-001
-            commit: []
+            commit:
+                - 5983e1c
             merge: null
         - number: 2
           slug: align-github-cidr-entry-caps
