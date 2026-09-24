@@ -290,6 +290,33 @@ services:
       # init-firewall.sh only ever runs here, in the sidecar (same rationale
       # as AI_SANDBOX_NETWORK_ALLOW/AI_SANDBOX_CAPABILITIES below).
       - AI_SANDBOX_ALLOW_EGRESS=${AI_SANDBOX_ALLOW_EGRESS:-}
+      # GitHub-published IPv4 ranges (followup vqQr, corroborated by BC7Q;
+      # plan/phase-03-github-egress-robustness/
+      # 001-firewall-consume-github-range-list.md), '|'-joined -- same
+      # convention as AI_SANDBOX_MARKETPLACES/AI_SANDBOX_NETWORK_ALLOW above.
+      # docker/init-firewall.sh section 2 re-validates and applies each
+      # entry alongside its unconditional 140.82.112.0/20 floor; empty/unset
+      # means "floor only" (today's behavior). Host-side resolution
+      # (plan/phase-03-github-egress-robustness/002-*, GitHub's
+      # api.github.com/meta with a cache and vendored-snapshot fallback) is
+      # not wired yet -- this variable is the contract that task builds
+      # against; see plan/notes/github-egress-design.md.
+      #
+      # Deliberately declared ONLY here, on firewall-init, NOT on the
+      # ai-sandbox service above (unlike AI_SANDBOX_MARKETPLACES/
+      # AI_SANDBOX_NETWORK_ALLOW/AI_SANDBOX_ALLOW_EGRESS/
+      # AI_SANDBOX_CAPABILITIES, which are declared on both for consistency
+      # even though only the sidecar's copy is functionally consumed): this
+      # list is expected to change independently of any other config (a
+      # cache refresh or an upstream meta update), and the ai-sandbox
+      # service's own Compose config-hash would change with it, silently
+      # triggering `docker compose up`'s recreate-on-config-change behavior
+      # and tearing down the user's running container -- the exact 9bYu bug
+      # class. firewall-init is already a one-shot sidecar `up -d` reruns on
+      # every idempotent start/enter, so refreshing only its environment is
+      # harmless; docker/init-firewall.sh (the only consumer) only ever runs
+      # there anyway.
+      - AI_SANDBOX_GITHUB_CIDRS=${AI_SANDBOX_GITHUB_CIDRS:-}
       # No AI_SANDBOX_ADD_HOST here (phase-01-review-fixes/003): confirmed
       # (two independent review passes) that docker/init-firewall.sh -- the
       # only script that runs in this sidecar -- never reads it; see that
