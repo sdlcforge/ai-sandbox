@@ -220,16 +220,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Deliberately not covered (outside this task''s Requirements): the user-exec-with-no-trailing-command edge case (shim now yields ''no command given''/exit 2) - confirmed expected per task 004 but not asserted anywhere in the suite.'
-    - title: 'Minor, unfixed edge case: if jq fails after v'
-      id: 0gsl
-      date: "2026-09-06"
-      tags:
-        - type:ambiguity
-        - plan/phase:mirror-mode-credentials
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: 'Minor, unfixed edge case: if jq fails after validation, the artifact would already have been truncated by the shell redirection. Practically unreachable (inputs are validated, --argjson is program-controlled) but flagged as a real if remote edge on a live bind source.'
     - title: 'Pre-existing, unrelated to this task: 7 faili'
       id: Bw8c
       date: "2026-09-06"
