@@ -130,15 +130,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: '[Follow-on from tZrJ''s cleanup, resolved 2026-07-22] docker/init-firewall.sh''s dead leading-dot/bare github web-asset allow-list entries (.github.com, githubusercontent.com/.githubusercontent.com, githubassets.com/.githubassets.com, .anthropic.com) have been removed since they were permanently non-functional (iptables -d has no wildcard syntax; the bare domains have no DNS record of their own). Whether ai-sandbox''s traffic actually needs egress to github''s web/asset subdomains (e.g. raw.githubusercontent.com, github.githubassets.com, *.github.com beyond the CIDR-covered git/web IPs) -- and if so, the correct explicit host list to allow -- is still undetermined. This is a judgment call requiring knowledge of what the sandboxed environment''s traffic profile actually touches, not a mechanical fix. (docker/init-firewall.sh)'
-    - title: '[phase-01-anthropic-egress-fix/001-adopt-anth'
-      id: RJoS
-      date: "2026-07-23"
-      tags:
-        - type:ambiguity
-        - plan/phase:anthropic-egress-fix
-        - priority:unspecified
-        - effort:unspecified
-      text: '[phase-01-anthropic-egress-fix/001-adopt-anthropic-cidr-rule.md] make test.integration must be re-run in a clean environment (no live host claude/claude-mem processes) before this task''s api.anthropic.com reachability assertion and the full Firewall rules block are considered fully validated end-to-end.'
     - title: 'Generated-file manual edit: make/60-test.inte'
       id: ZTNl
       date: "2026-07-26"
