@@ -290,16 +290,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Pre-existing defect (predates this plan, since at least ecbf143): src/index.sh''s unrecognized-verb fall-through to docker compose never passes ${CMD} itself, so e.g. ''ai-sandbox <name> logs -f'' produces a dangling ''-f'' with no subcommand, and ''ai-sandbox <name> up'' produces no subcommand at all. Not touched by this task (out of file scope), but directly relevant to task 004''s integration round-trip coverage of the unrecognized-verb leg, which will hit it.'
-    - title: Task 005 has three hard integration-test harn
-      id: m3mX
-      date: "2026-09-05"
-      tags:
-        - type:ambiguity
-        - plan/phase:exec-transport-fidelity
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: 'Task 005 has three hard integration-test harness constraints that would otherwise produce false failures: (1) `ai-sandbox ... user-exec ... &` from a non-interactive shell inherits SIGINT as SIG_IGN and can never be trapped - tests must use `set -m` or a PTY; (2) a pgrp-signal test needs the wrapper to actually be a group leader; (3) forwarded SIGQUIT does not terminate zsh -c consistently (SIGHUP yields 1 under a PTY, 129 without) - assert delivery/no-orphans, not a specific disposition. Carrying this forward into task 005''s dispatch.'
     - title: 'Incidental: this host''s cached ai-sandbox ima'
       id: Kvl8
       date: "2026-09-05"
