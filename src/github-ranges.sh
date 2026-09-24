@@ -251,7 +251,20 @@ function resolve_github_cidrs() {
     # write an invalid or oversized fetch result to the cache."
     if fetched="$(_github_ranges_fetch_meta)"; then
         if validated="$(printf '%s\n' "${fetched}" | _github_ranges_validate_source)"; then
-            _github_ranges_write_cache "${cache_file}" "${validated}" || true
+            # A cache-write failure (unwritable cache dir, mktemp/mv failure
+            # -- see _github_ranges_write_cache() above) must never block
+            # returning the value this call already resolved (task
+            # phase-01-github-cidr-hardening/003's "never fails" contract),
+            # so the fetched/validated value is still printed and this
+            # function still returns 0 below either way. But silently
+            # discarding the write's own status (as the prior `|| true` did)
+            # meant a persistently-unwritable cache dir converted this
+            # function's "network cost bounded by the TTL" into "network
+            # cost scales with caller frequency" with no visible symptom --
+            # surface it once via qecho, per invocation, instead.
+            if ! _github_ranges_write_cache "${cache_file}" "${validated}"; then
+                qecho "ai-sandbox: could not write the GitHub ranges cache directory (${cache_dir}); writes to it are failing, so the ${ttl}s cache TTL is not being honored and every invocation will re-fetch from GitHub's API until this is fixed"
+            fi
             printf '%s' "${validated}" | tr '\n' '|'
             return 0
         fi
