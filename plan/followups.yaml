@@ -154,14 +154,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Per Requirement 3 (document the accepted limitation): two concurrent make test.integration runs will serialize (bounded ~180s wait) on these two files specifically — an accepted, intentional trade-off, not a regression, and not a complete instance of success criterion (b) for these two files. Visible for task 6''s full-suite live-run assessment.'
-    - title: github.com IP outside hardcoded allow-list
-      id: vqQr
-      date: "2026-09-04"
-      tags:
-        - type:bug
-        - priority:unspecified
-        - effort:unspecified
-      text: On at least this host, `github.com` resolves to an IP (e.g. 172.182.252.133) outside ai-sandbox's hardcoded GitHub allow-range (140.82.112.0/20), so all GitHub traffic is blocked by default until the user manually adds `github.com`/its resolved IP to `network.allow`. The hardcoded range should either be widened, or (better) the firewall should resolve and allow the `github.com` hostname dynamically like other `network.allow` hostname entries rather than relying on a static IP range. Found during flow-claude-ai-sandbox plan's research (2026-09-04); independent of that plan's own scope.
     - title: static-playground overlay UID defect
       id: XZgW
       date: "2026-09-04"
