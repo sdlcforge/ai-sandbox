@@ -290,16 +290,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Pre-existing defect (predates this plan, since at least ecbf143): src/index.sh''s unrecognized-verb fall-through to docker compose never passes ${CMD} itself, so e.g. ''ai-sandbox <name> logs -f'' produces a dangling ''-f'' with no subcommand, and ''ai-sandbox <name> up'' produces no subcommand at all. Not touched by this task (out of file scope), but directly relevant to task 004''s integration round-trip coverage of the unrecognized-verb leg, which will hit it.'
-    - title: This task edited test/integration/argv_passth
-      id: ihW6
-      date: "2026-09-05"
-      tags:
-        - type:ambiguity
-        - plan/phase:exec-transport-fidelity
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: This task edited test/integration/argv_passthrough_spec.sh's 'claude --help' assertion (re-expressed to check stderr contains 'claude' + exit 127, since the shim now intercepts the OCI exec and changes which layer reports 'not found') but could not verify this against a live container (none exists on this host) - task 005 should confirm this assertion on its first real-container run, since task 005 is the integration-test task that will actually build and run against a live image.
     - title: While iterating, a shellspec --focus invocati
       id: zcfP
       date: "2026-09-05"
