@@ -11,11 +11,13 @@ phases:
           slug: modernize-stale-integration-spec-grammar
           title: Modernize Stale Integration Spec Grammar
           path: phase-01-test-grammar-hygiene/001-modernize-stale-integration-spec-grammar.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: Rewrote the three stale-grammar integration specs to current CLI grammar (prescan '--quiet name user-exec' form, config flags dropped not moved, status->detail). All three pass live; both verify-only files confirmed (lifecycle_spec.sh green, clean_container_spec.sh grammar valid with documented Keychain-limitation failures). Repo-wide sweep found no further stale-grammar hits. build/lint/test.unit green. One out-of-scope full-suite anomaly (docker_proxy_dropped_profile_spec.sh) diagnosed and flagged, not fixed.
           git:
-            branch: null
-            commit: []
+            branch: plan/lifecycle-egress-fixes-01-001
+            commit:
+                - 3cf87d5
             merge: null
     - number: 2
       slug: lifecycle-correctness
