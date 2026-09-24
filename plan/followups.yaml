@@ -103,15 +103,6 @@ items:
         - effort:unspecified
         - plan/phase:allow-egress-flag
       text: '[phase-review, phase-03-allow-egress-flag, security-002] restore_saved_config() rehydrates CLI_ALLOW_EGRESS by jq-joining the ai.sandbox.config label''s allow_egress JSON array with "|" then splitting on "|" before per-entry validation. A directly-tampered label (requires the same access needed to write the label field at all, so no privilege is actually gained) with a JSON array element embedding a literal "|" can produce a different set of validated entries than the JSON array''s actual elements, since the join/split round-trip isn''t count-preserving. Low severity (attacker could get the identical result by just writing the entry directly), but this delimiter-confusion pattern is shared with the pre-existing saved_marketplaces/saved_plugins handling it was modeled on, so any fix belongs at the shared-pattern level (e.g. re-split and compare element counts, or a NUL-delimited join) not allow-egress-specific.'
-    - title: One transient failure observed in the new spe
-      id: r3Q2
-      date: "2026-07-14"
-      tags:
-        - type:bug
-        - priority:unspecified
-        - effort:unspecified
-        - plan/phase:playground-isolation
-      text: '[phase-01-playground-isolation/005-integration-test.md] One transient failure observed in the new spec''s overlay-fstype assertion during a single heavily-loaded full-suite make test.integration run; not reproduced in 3 isolated reruns before/after. Likely a rare race/resource-contention issue in Task 002''s 06-overlay-playground cont-init mount under heavy concurrent load, or sandbox-environment flakiness. Recommend treating as a follow-up monitoring item rather than a defect in the test.'
     - title: static_playground shares label-poison risk
       id: p9cI
       date: "2026-07-14"
