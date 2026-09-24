@@ -489,16 +489,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Stale line references found in sibling task docs (not caused by this task, drift from phases 5/6): task 004 cites src/utils.sh:840-862 for running_config_matches() - now at 1195-1238; task 003 cites test/unit/ai_sandbox_spec.sh:3039+/~2987-3150 for generate_volume_override() describes - now at 3879-4010+ (plus a second block in test/unit/plugin_preflight_spec.sh:66+); task 006 cites README.md ''around line 110'' - now at 146. Will be corrected in each task''s dispatch context.'
-    - title: 'Deliberate, documented limitation: ai.sandbox'
-      id: EU72
-      date: "2026-09-05"
-      tags:
-        - type:ambiguity
-        - plan/phase:profile-declared-mounts
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: 'Deliberate, documented limitation: ai.sandbox.mounts carries only the declared mounts: set, so drift from the other three sources (a new ~/.<plugin> dir, a hand-edited volume-maps, a changed file:// path) stays outside container identity - unchanged from today''s behavior, now explicitly scoped. Candidate followup if broader identity coverage is wanted later; not required by this phase.'
     - title: Hand-off input for task 006 / the flow-side p
       id: IK8y
       date: "2026-09-05"
