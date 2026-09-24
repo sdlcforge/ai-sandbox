@@ -56,3 +56,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 6
+          slug: document-github-subdomain-egress-coverage
+          title: Document GitHub Subdomain Egress Coverage
+          path: phase-01-github-cidr-hardening/006-document-github-subdomain-egress-coverage.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
