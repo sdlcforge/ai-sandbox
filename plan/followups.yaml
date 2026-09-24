@@ -290,16 +290,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Pre-existing defect (predates this plan, since at least ecbf143): src/index.sh''s unrecognized-verb fall-through to docker compose never passes ${CMD} itself, so e.g. ''ai-sandbox <name> logs -f'' produces a dangling ''-f'' with no subcommand, and ''ai-sandbox <name> up'' produces no subcommand at all. Not touched by this task (out of file scope), but directly relevant to task 004''s integration round-trip coverage of the unrecognized-verb leg, which will hit it.'
-    - title: Requirement 3's premise in task 004 is empiri
-      id: x1LQ
-      date: "2026-09-05"
-      tags:
-        - type:ambiguity
-        - plan/phase:exec-transport-fidelity
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: 'Requirement 3''s premise in task 004 is empirically false: docker CLI puts the host terminal in raw mode during an exec, so a terminal Ctrl-C never reaches the host launcher''s trap at all - gating out-of-band SIGINT on a TTY check would buy nothing and would break the case flow-claude needs (supervisor cancelling a sandboxed session). Task 004''s requirement bullet 4 needs re-reading against the design note before implementation - carrying this forward into task 004''s dispatch.'
     - title: 'Task 003''s scope grows by one line: LABEL ai.'
       id: Z7po
       date: "2026-09-05"
