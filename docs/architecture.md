@@ -550,8 +550,15 @@ snapshot (`docker/github-meta-ipv4.txt`) shipped in the repo. Every
 entry from every source — live-fetched, cached, or vendored — is validated
 as well-formed IPv4 or IPv4 CIDR before use, and `docker/init-firewall.sh`
 re-validates each entry it receives a second time and applies the same
-three port rules (22, 443, 80) to the staging chain for each distinct,
-validated, non-floor entry, exactly as it already does for the floor CIDR.
+three port rules (22, 443, 80) to the staging chain for the floor CIDR and
+every distinct, validated, non-floor entry alike — same ports, same
+`ACCEPT` behavior, same relative ordering. The floor's three rules still
+land via an ordinary `iptables -A` call; the non-floor entries, whose count
+is externally controlled and can reach into the hundreds, are instead
+appended in a single batched `iptables-restore --noflush` payload rather
+than a per-entry `iptables -A` loop, for performance (see "Build in staging
+chains" below) — a mechanism difference only, not a rule-shape difference:
+the rules it produces are unchanged in shape, ordering, and semantics.
 Resolution is never fatal and never blocks `start`/`create`: a failure at
 any stage simply falls through to the next source, and a boot with none of
 them reachable still gets the `140.82.112.0/20` floor. Every other
@@ -608,7 +615,14 @@ rebuild, on every boot and on every sidecar re-run). Instead:
   best-effort `|| true` behave exactly as before — but to unreferenced
   staging chains (`AIS_STAGE_OUTPUT`, `AIS_STAGE_WEB_SEARCH`, …), while the
   baseline (first boot) or the previous full ruleset (re-run) keeps
-  governing traffic.
+  governing traffic. GitHub's non-floor CIDR entries (see "GitHub's range
+  list" above) are the one named exception to that ordinary-`iptables -A`
+  pattern: since that list's size is externally controlled and can reach
+  into the hundreds, those entries are appended to `AIS_STAGE_OUTPUT` in a
+  single batched `iptables-restore --noflush` payload instead, avoiding
+  hundreds of subprocess forks on every sidecar boot. The GitHub floor CIDR
+  and every other allow-list block in the file are unaffected and still use
+  ordinary `iptables -A`.
 - **Promote atomically.** The staged chains are read back, renamed to
   `OUTPUT` / `AI_SANDBOX_*`, and committed as the whole filter table in one
   `iptables-restore` call. The image's iptables uses the `nf_tables`
