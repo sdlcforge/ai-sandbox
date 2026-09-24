@@ -61,7 +61,8 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/lifecycle-egress-fixes-03-002
-            commit: []
+            commit:
+                - b0c753e
             merge: null
     - number: 4
       slug: doc-updates
