@@ -63,7 +63,8 @@ phases:
           tier: sonnet-med
           git:
             branch: plan/github-cidr-hardening-01-005
-            commit: []
+            commit:
+                - 06c6e48
             merge: null
         - number: 6
           slug: document-github-subdomain-egress-coverage
