@@ -39,7 +39,8 @@ phases:
           tier: sonnet-med
           git:
             branch: plan/github-cidr-hardening-01-003
-            commit: []
+            commit:
+                - 8391fc5
             merge: null
         - number: 4
           slug: batch-github-cidr-rules-via-iptables-restore
