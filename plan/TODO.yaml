@@ -22,6 +22,7 @@ phases:
     - number: 2
       slug: lifecycle-correctness
       title: Lifecycle Correctness
+      diff_base: 152d3134aff7634ec340ad5204e164cae4496895
       tasks:
         - number: 1
           slug: stabilize-profiles-label-across-lifecycle
