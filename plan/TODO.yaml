@@ -25,7 +25,8 @@ phases:
           tier: sonnet-med
           git:
             branch: plan/github-cidr-hardening-01-002
-            commit: []
+            commit:
+                - 5d0cd31
             merge: null
         - number: 3
           slug: distinguish-github-cache-write-failure
