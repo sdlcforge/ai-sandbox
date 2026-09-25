@@ -309,3 +309,11 @@ items:
         - priority:low
         - effort:unspecified
       text: '[research finding, start-restart-idempotency plan, root-cause-investigation.md] is_build_stale''s staleness check compares source-file mtimes against the image''s own docker inspect .Created timestamp. Once any active profile YAML (or docker/ file) is newer than the first build, EVERY subsequent `start` rebuilds -- because a fully cache-hit BuildKit rebuild does not bump `.Created`, so the mtime comparison keeps finding the image "stale" forever, not just once. This is mostly harmless (a cache-hit rebuild is fast) but means `ensure_image` never stops re-triggering a build after that point. The real risk: if the build cache is ever pruned, that perpetual rebuild produces a NEW image ID, which is a genuine composition change and correctly recreates the container -- but the recreate then looks unrelated to anything the user did (no CLI flag or profile change), which is confusing without this context. Consider tracking build inputs with a content hash / marker rather than a one-shot mtime-vs-.Created comparison, or otherwise breaking the perpetual-restale loop once a cache-hit rebuild confirms no real change.'
+    - title: network.allow label doc mismatch
+      id: 80fo
+      date: "2026-09-25"
+      tags:
+        - type:ambiguity
+        - priority:low
+        - effort:unspecified
+      text: '[research finding, start-restart-idempotency plan, root-cause-investigation.md] docs/ai-sandbox-profiles-spec.md states that a profile''s `network.allow` entries carry their own `ai.sandbox.*` container label, but no such label actually exists in the codebase -- confirmed live: a `network.allow` edit changes Compose''s config-hash and silently recreates the container (see followup on host-side drift-detection gaps), but there is no `ai.sandbox.network-allow`-style label for running_config_matches() (or any comparison) to check against, unlike other config dimensions that follow the documented triad pattern (environment: entry / ai.sandbox.<field> label / running_config_matches() comparison). Either add the missing label (and wire it into the comparison, likely as part of fixing the broader drift-detection gap) or correct the spec doc to stop claiming it exists.'
