@@ -5,7 +5,17 @@ phases:
     - number: 1
       slug: stopped-start-idempotency
       title: Stopped-Container Start Idempotency
-      tasks: []
+      tasks:
+        - number: 1
+          slug: stopped-start-identity-specs
+          title: Stopped Start Identity Specs
+          path: phase-01-stopped-start-idempotency/001-stopped-start-identity-specs.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 2
       slug: ssh-socket-pinning
       title: SSH Socket Pinning
