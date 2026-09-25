@@ -5,6 +5,7 @@ phases:
     - number: 1
       slug: quiet-wiring
       title: Quiet Mode Wiring and Stdout Leaks
+      diff_base: ffc5fa3c2b3b7a00de04d26d117ff6e73072afdf
       tasks:
         - number: 1
           slug: fix-quiet-default-wiring
