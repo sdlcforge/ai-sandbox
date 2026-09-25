@@ -1,0 +1,8 @@
+slug: quiet-mode-mount-guard
+version: 1
+title: ""
+phases:
+    - number: 1
+      slug: quiet-wiring
+      title: Quiet Mode Wiring and Stdout Leaks
+      tasks: []
