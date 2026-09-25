@@ -44,7 +44,8 @@ phases:
           tier: sonnet-med
           git:
             branch: plan/quiet-mode-mount-guard-02-001
-            commit: []
+            commit:
+                - 3d1cca3
             merge: null
     - number: 3
       slug: doc-updates
