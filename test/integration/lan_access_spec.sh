@@ -60,11 +60,12 @@ Describe 'lan-access capability (--profile lan-access)' integration
     It 'exports AI_SANDBOX_LAN_CIDR matching the host-side computed LAN CIDR'
       Skip if 'host-side LAN CIDR detection did not resolve on this test runner (nothing to compare against)' [ -z "${expected_lan_cidr}" ]
       When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec zsh -c 'echo $AI_SANDBOX_LAN_CIDR'
-      # 'include' (not 'equal'/'eq'): --quiet does not suppress user-exec's
-      # own "Checking docker is running... confirmed." preamble line, which
-      # precedes the echoed value in the captured multi-line stdout -- same
-      # pre-existing behavior web_search_spec.sh's public_host test documents.
-      The output should include "${expected_lan_cidr}"
+      # Exact match: phase-01/002's end-to-end --quiet stdout audit confirmed
+      # user-exec's stdout under --quiet is exactly the forwarded command's
+      # own output, with nothing prepended -- see exec_transport_spec.sh's
+      # dedicated regression assertion. The echoed CIDR is deterministic
+      # here, so 'equal' is the precise assertion rather than 'include'.
+      The output should equal "${expected_lan_cidr}"
       The status should be success
     End
 
