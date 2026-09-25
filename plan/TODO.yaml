@@ -59,6 +59,7 @@ phases:
           path: phase-03-doc-updates/001-update-architecture-docs.md
           done: false
           tier: sonnet-high
+          digest: 'Reviewed all four target docs (docs/ai-sandbox-profiles-spec.md, docs/architecture.md, CLAUDE.md, README.md) against phase 01 and phase 02''s landed changes. Three were already accurate and needed no edit — phase 02''s task already updated the spec''s reserved-destination section consistently everywhere it''s summarized, and architecture.md/README.md made no claims phase 01 contradicted. Made one edit: CLAUDE.md''s Conventions line renamed the pre-restructure verb `status` to the current verb `detail`, matching the now-working Phase 5 QUIET default. No structural gaps or cross-file contradictions found.'
           git:
             branch: plan/quiet-mode-mount-guard-03-001
             commit:
