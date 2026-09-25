@@ -310,16 +310,6 @@ items:
         - plan/slug:decided-followups
         - effort:unspecified
       text: '[minor+suggestion, phase-02 gate re-run, within an already-accepted residual] Two optional hardenings for wait_for_container_ready()''s marker-freshness check (src/utils.sh), both within the explicitly-accepted in-container-root-forgery residual (docs/architecture.md, "Binding the marker to this boot" - see the 2026-09-23 correction describing the actual scope): (1) the mtime comparison follows symlinks and accepts a future-dated marker, letting a single in-container-root forgery persist across multiple later lifecycles rather than just the boot that planted it - cheap reader-side hardening: reject non-regular-file markers (`[ -f "$2" ] && [ ! -L "$2" ]`) and add an upper bound (`marker_epoch <= now`); have 12-mark-boot-complete rm -f a planted symlink before writing instead of following it. A more thorough but scope-changing fix would bind the marker by content (container ID) rather than mtime, but that requires changing the marker producer, which task 005 explicitly scoped out - would need a decision if pursued. (2) Both timestamps are truncated to whole seconds, so an undetected recreate starting within the same wall-clock second as the old boot''s marker write is not caught (narrow window, requires a concurrent launcher invocation) - GNU date/stat support sub-second precision if this is ever tightened; the content-binding fix in (1) would remove this too. Neither is reachable by anyone without root inside the container already, and egress stays default-deny once the sidecar''s baseline commits regardless.'
-    - title: GitHub CIDR loop uses per-entry iptables
-      id: 6xcX
-      date: "2026-09-24"
-      tags:
-        - plan/phase:phase-03-github-egress-robustness
-        - plan/slug:lifecycle-egress-fixes
-        - type:optimization
-        - priority:unspecified
-        - effort:unspecified
-      text: '[phase-03-github-egress-robustness, efficiency review] docker/init-firewall.sh''s new loop over _resolve_github_cidrs()''s output issues three individual `iptables -A` invocations (SSH/HTTPS/HTTP) per non-floor entry, bounded at up to GITHUB_CIDRS_MAX_ENTRIES=256 (typical live-fetched size ~78-94) -- i.e. up to ~768 separate iptables subprocess calls, each acquiring the netfilter table lock, on every firewall-init sidecar boot (which reruns on every idempotent start/enter/create/up/fix-ssh). This script''s existing per-entry-loop precedents (proxy.golang.org, registry.npmjs.org) iterate over getent-resolved IPs, typically single digits -- an order of magnitude smaller. Recommendation: build the additional GitHub rules as part of the existing atomic iptables-restore payload this script already uses for its baseline commit, rather than a loop of individual iptables -A calls, to avoid O(n) process forks and lock acquisitions scaling with the externally-controlled, up-to-256-entry range list size on every sidecar boot. Not benchmarked; actual latency impact on firewall-init boot time is an estimate based on typical iptables subprocess-spawn cost.'
     - title: Cache-write failure not distinguished
       id: dFNK
       date: "2026-09-24"
