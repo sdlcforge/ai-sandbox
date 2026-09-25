@@ -397,13 +397,20 @@ esac
 
 # 1. Make sure the namespace is closed before anything else happens (a no-op
 # re-commit when the sidecar's --baseline call already did it, and skipped
-# when the full ruleset is live), then reset the staging chains. The mangle
-# table is flushed as before; it holds no rules of ours and never accepts or
-# drops anything, so flushing it opens nothing. The NAT table is deliberately
-# left untouched (see note below) -- this script only needs to restrict the
-# filter table's OUTPUT chain (see the "only OUTPUT needs restricting" note
-# after section 7).
+# when the full ruleset is live), then reset the staging chains. Both
+# families are baseline-closed here, independent of whether the caller
+# already ran `--baseline` first (today, only init-firewall-sidecar.sh does):
+# this is the one place the header's "closed before anything else happens"
+# invariant is actually enforced for a full run, so it must not rely on the
+# caller's own sequencing. IPv6 is skipped when `ip6tables` itself is
+# unavailable, matching the --baseline case arm above. The mangle table is
+# flushed as before; it holds no rules of ours and never accepts or drops
+# anything, so flushing it opens nothing. The NAT table is deliberately left
+# untouched (see note below) -- this script only needs to restrict the filter
+# table's OUTPUT chain (see the "only OUTPUT needs restricting" note after
+# section 7).
 _apply_baseline_v4
+if command -v ip6tables > /dev/null 2>&1; then _apply_baseline_v6; fi
 _reset_staging_chains
 iptables -t mangle -F                  # Flush all rules in the mangle table
 iptables -t mangle -X                  # Delete all user-defined chains in mangle table
