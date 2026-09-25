@@ -59,9 +59,12 @@ Describe 'web-search capability (--profile web-search)' integration
       # A real 3-digit HTTP status (as opposed to curl's '000' no-connection
       # sentinel) proves the TLS handshake and HTTP round-trip both
       # completed -- true reachability, not just "curl didn't error". Glob
-      # wildcards on both ends: `user-exec`'s own "Checking docker is
-      # running... confirmed." preamble line precedes the curl output in the
-      # captured multi-line stdout.
+      # wildcards on both ends rather than an exact match: this is a live
+      # network probe, and curl's own '-w' output isn't otherwise
+      # constrained here (phase-01/002's end-to-end --quiet stdout audit
+      # confirmed user-exec's stdout under --quiet is exactly the forwarded
+      # command's own output, with nothing prepended -- see
+      # exec_transport_spec.sh's dedicated regression assertion).
       The output should match pattern '*[1-5][0-9][0-9]*'
     End
 

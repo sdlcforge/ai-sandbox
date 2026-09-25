@@ -137,6 +137,20 @@ Describe 'exec transport fidelity (phase-06-exec-transport-fidelity)' integratio
     End
   End
 
+  Describe '--quiet stdout is exactly the forwarded command output (phase-01-quiet-wiring/002 regression)'
+    # Dedicated positive regression assertion for followup ma7T: confirms
+    # `--quiet <name> user-exec <cmd>` stdout equals the forwarded command's
+    # own output exactly, with nothing ai-sandbox itself prepends (e.g. no
+    # "Checking docker is running... confirmed." preamble). Established via
+    # phase-01/002's end-to-end --quiet stdout audit against a real instance;
+    # this example locks that finding in as ongoing regression coverage.
+    It 'echoes exactly the forwarded output and nothing else'
+      When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec zsh -c 'echo hi'
+      The output should equal 'hi'
+      The status should be success
+    End
+  End
+
   Describe 'TERM forwarding across the four exec-shaped verbs'
     # Task 002: every exec-shaped verb must show the caller's real terminal
     # capabilities inside the container instead of Docker's 8-colour default.

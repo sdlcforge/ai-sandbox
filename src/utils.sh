@@ -1,10 +1,18 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2086 # we want word splitting for 'COMPOSE_FILES'
 
-export QUIET=1 # default — overridden by parse_options
+# Reset (never inherit) rather than default to 1: a caller-exported QUIET
+# (e.g. QUIET=0 or QUIET=yes in the invoking shell) must not leak into
+# ai-sandbox's own verbosity decision. Still exported so it is visible to
+# every sourced module and to `set -u` reads before parse_options runs.
+# parse_options() Phase 5 (src/options.sh) is what actually decides the
+# default (QUIET=0 for `detail`, QUIET=1 otherwise) once it sees this empty.
+export QUIET=
 
+# Treats empty, unset, or non-numeric QUIET as quiet (fail-safe default),
+# and works under `set -u` since ${QUIET:-1} always yields a value.
 function qecho() {
-    if [ ${QUIET} -eq 0 ]; then echo "$@"; fi
+    if [ "${QUIET:-1}" = "0" ]; then echo "$@"; fi
 }
 
 # Returns the container name for the current SANDBOX_NAME.
@@ -57,7 +65,7 @@ function download_tool() {
     local file=$2
     if [ ! -f "${TOOL_CACHE_DIR}/${file}" ]; then
         qecho "Downloading ${file}..."
-        if [ ${QUIET} -eq 0 ]; then
+        if [ "${QUIET:-1}" = "0" ]; then
             curl -f -SL "${url}" -o "${TOOL_CACHE_DIR}"/"${file}"
         else
             curl --progress-bar -f -SL "${url}" -o "${TOOL_CACHE_DIR}"/"${file}"
@@ -1526,10 +1534,28 @@ function is_build_stale() {
 function ensure_image() {
     if ! docker image inspect "${AI_SANDBOX_IMAGE_TAG}" >/dev/null 2>&1; then
         qecho "Image not found, building..."
-        do_build
+        # do_build()'s own `docker compose build` prints its buildkit
+        # progress straight to stdout with no QUIET awareness of its own
+        # (confirmed via a live `start --quiet` stdout capture during the
+        # phase-01/002 end-to-end audit: an is_build_stale rebuild leaked
+        # the full multi-KB progress transcript onto stdout under --quiet).
+        # Redirected at this call site, same pattern as the `docker volume
+        # rm`/`docker rm -f` fix in src/index.sh's delete/clean arms, but
+        # QUIET-conditional here rather than unconditional: unlike those
+        # commands' pure-noise success output, build progress is genuinely
+        # useful, so it still shows under verbose (QUIET=0).
+        if [ "${QUIET:-1}" = "0" ]; then
+            do_build
+        else
+            do_build >/dev/null
+        fi
     elif is_build_stale; then
         qecho "Build inputs changed since last build, rebuilding..."
-        do_build
+        if [ "${QUIET:-1}" = "0" ]; then
+            do_build
+        else
+            do_build >/dev/null
+        fi
     fi
 }
 
@@ -1553,7 +1579,10 @@ function do_clean_images() {
     if [ -n "${IMAGES}" ]; then
         # shellcheck disable=SC2086 # intentional word-splitting across image tags
         docker image rm -f ${IMAGES} >/dev/null 2>&1 || true
-        if [ "${QUIET}" -ne 0 ]; then
+        # Same robust verbose test as qecho/download_tool: treats empty,
+        # unset, or non-numeric QUIET as quiet (fail-safe default), and
+        # works under `set -u`.
+        if [ "${QUIET:-1}" = "0" ]; then
             echo "deleted images:"
             # shellcheck disable=SC2086 # same as above
             printf '  %s\n' ${IMAGES}

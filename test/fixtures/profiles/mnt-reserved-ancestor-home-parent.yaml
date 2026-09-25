@@ -1,0 +1,8 @@
+metadata:
+  name: mnt-reserved-ancestor-home-parent
+  version: "1.0.0"
+mounts:
+  # "${HOME}/.." (the parent of HOME, after normalization) is also a strict
+  # ancestor of the reserved "${HOME}/.claude" and "${HOME}/.config".
+  - src: mnt-data/seed.txt
+    dst: "${HOME}/.."

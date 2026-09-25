@@ -99,6 +99,17 @@ const SCALAR_FIELDS = ['mode', 'setup_script'];
 // silently replace container-internal machinery because ${GENERATED_COMPOSE}
 // is appended to COMPOSE_FILES after every base/overlay file (see
 // docs/ai-sandbox-profiles-spec.md's "Reserved and skipped destinations").
+//
+// A declared mount that is a strict ANCESTOR of one of these (or of one of
+// the two host-identity destinations below) is also rejected as an exact
+// destination — never its other descendants. Docker applies nested binds
+// parent before child, so a profile mounting e.g. "/run" would get its host
+// directory bound first, and ai-sandbox's own reserved child mountpoints
+// (such as /run/ai-sandbox/ssh-auth.sock) would then be created *inside*
+// that host-controlled directory — a persistent, host-visible foothold in
+// the reserved namespace. The rejected-ancestor set is derived from this
+// list (see reservedDestinationBelowAncestor()), not hard-coded, so a future
+// reserved prefix automatically brings its own ancestors with it.
 const RESERVED_MOUNT_PREFIXES = [
   '/run/ai-sandbox',
   '/mnt/ai-sandbox',
@@ -108,7 +119,10 @@ const RESERVED_MOUNT_PREFIXES = [
 ];
 // The two host-identity mounts are reserved only as exact destinations —
 // a strict subpath (e.g. ${HOME}/.claude/plugins/x) nests normally and is a
-// legitimate thing to want, per the same spec section.
+// legitimate thing to want, per the same spec section. They are hoisted into
+// homeReservedExactDestinations() below (rather than left inline in
+// isReservedContainerPath()) so the at-or-under check and the ancestor check
+// share one list and cannot drift apart.
 
 // Directory symlinks the container's base image ships (docker/Dockerfile.base:
 // FROM ubuntu:latest, plus the standard Debian/Ubuntu base-files FHS layout),
@@ -420,20 +434,63 @@ function resolveContainerAliases(dst) {
   return dst;
 }
 
-function isReservedContainerPath(p) {
+// The two host-identity destinations, reserved as exact destinations only
+// (see RESERVED_MOUNT_PREFIXES's comment above for why this is hoisted out
+// rather than inlined separately into each of the checks below).
+function homeReservedExactDestinations() {
   const home = os.homedir();
-  if (p === `${home}/.claude` || p === `${home}/.config`) return true;
+  return [`${home}/.claude`, `${home}/.config`];
+}
+
+// Every destination reserved as an exact point: RESERVED_MOUNT_PREFIXES
+// (also reserved "at or under") plus the two home destinations above
+// (reserved as exact only). This is the set reservedDestinationBelowAncestor()
+// tests ancestry against, so the ancestor rule is always derived from — and
+// never drifts from — the same list the at-or-under check uses.
+function allReservedDestinations() {
+  return RESERVED_MOUNT_PREFIXES.concat(homeReservedExactDestinations());
+}
+
+function isReservedContainerPath(p) {
+  if (homeReservedExactDestinations().includes(p)) return true;
   return RESERVED_MOUNT_PREFIXES.some((prefix) => p === prefix || p.startsWith(`${prefix}/`));
 }
 
-// Returns the reserved destination `dst` would actually claim inside the
-// container — `dst` itself, or the path a base-image symlink resolves it to —
-// or null when it claims none. Both forms are checked so the rule holds
-// whether RESERVED_MOUNT_PREFIXES lists a canonical path or an alias of one.
+// Returns the reserved destination `p` is a strict ancestor of (e.g. "/run"
+// is a strict ancestor of the reserved "/run/ai-sandbox"), or null when `p`
+// is not a strict ancestor of any reserved destination. "/" is treated as an
+// ancestor of every reserved destination (they are all non-root absolute
+// paths), since the ordinary `${anc}/` prefix test can never match against
+// the root's own trailing slash.
+function reservedDestinationBelowAncestor(p) {
+  for (const reserved of allReservedDestinations()) {
+    if (p === '/' ? reserved !== '/' : reserved.startsWith(`${p}/`)) return reserved;
+  }
+  return null;
+}
+
+// Returns { reserved, via, ancestor } describing how `dst` claims a reserved
+// destination, or null when it claims none:
+//   - `reserved` is the reserved destination claimed or whose ancestor `dst`
+//     is.
+//   - `via` is the path that actually matched — `dst` itself, or the path a
+//     base-image symlink resolves it to.
+//   - `ancestor` is true when `dst` (or its alias-resolved form) is a strict
+//     ancestor of `reserved`, rather than being at or under it.
+// Both the literal `dst` and its alias-resolved form are checked so the rule
+// holds whether RESERVED_MOUNT_PREFIXES lists a canonical path or an alias of
+// one, and whether the match is at-or-under or a strict ancestor.
 function reservedMountDestination(dst) {
-  if (isReservedContainerPath(dst)) return dst;
+  if (isReservedContainerPath(dst)) return { reserved: dst, via: dst, ancestor: false };
+  const literalAncestor = reservedDestinationBelowAncestor(dst);
+  if (literalAncestor !== null) return { reserved: literalAncestor, via: dst, ancestor: true };
+
   const resolved = resolveContainerAliases(dst);
-  if (resolved !== dst && isReservedContainerPath(resolved)) return resolved;
+  if (resolved !== dst) {
+    if (isReservedContainerPath(resolved)) return { reserved: resolved, via: resolved, ancestor: false };
+    const resolvedAncestor = reservedDestinationBelowAncestor(resolved);
+    if (resolvedAncestor !== null) return { reserved: resolvedAncestor, via: resolved, ancestor: true };
+  }
   return null;
 }
 
@@ -466,7 +523,15 @@ function resolveMountEntry(entry, name, file, dir) {
   const reserved = reservedMountDestination(dst);
   if (reserved !== null) {
     const via =
-      reserved === dst ? '' : `: the container's base image resolves it to "${reserved}"`;
+      reserved.via === dst ? '' : `: the container's base image resolves it to "${reserved.via}"`;
+    if (reserved.ancestor) {
+      die(
+        `profile "${name}" (${file}): mounts entry (src="${entry.src}") declares dst "${dst}", a ` +
+          `strict ancestor of reserved destination "${reserved.reserved}"${via} — mounting there ` +
+          `would place ai-sandbox's internal mountpoints inside the declared host directory, so it ` +
+          `cannot be claimed by a declared mount`
+      );
+    }
     die(
       `profile "${name}" (${file}): mounts entry (src="${entry.src}") targets reserved destination ` +
         `"${dst}"${via}, which is managed internally by ai-sandbox and cannot be claimed by a ` +

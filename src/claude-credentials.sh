@@ -548,12 +548,14 @@ function resolve_claude_credentials_dimension() {
 # The one case that talks: the dimension was restored but the artifact is gone.
 # The container is about to start unauthenticated, which the user cannot
 # otherwise discover until `claude` says "Not logged in" inside it, so this is
-# said on stderr rather than through qecho (src/utils.sh exports QUIET=1
-# unconditionally, so a qecho notice would be invisible in exactly the case it
-# exists for). Said once, here -- the only place a container is actually about
-# to start -- rather than from resolve_claude_credentials_dimension() above,
-# which also runs for `detail`, `stop`, `delete` and every other command with
-# no container to authenticate.
+# said on stderr rather than through qecho (this only runs for verbs that
+# actually start a container, none of which is `detail`, so parse_options()
+# Phase 5 (src/options.sh) has already defaulted QUIET to 1 here -- a qecho
+# notice would be invisible in exactly the case it exists for). Said once,
+# here -- the only place a container is actually about to start -- rather
+# than from resolve_claude_credentials_dimension() above, which also runs
+# for `detail`, `stop`, `delete` and every other command with no container
+# to authenticate.
 function adopt_restored_claude_credentials() {
     if [ -n "${AI_SANDBOX_CLAUDE_CREDENTIALS_FILE:-}" ]; then
         return 0
@@ -793,9 +795,11 @@ function remove_claude_credentials_state() {
 # does not use the credential mounted for it, with nothing on screen to say
 # why. One line of stderr here is cheap next to that debugging session.
 #
-# Deliberately not qecho: QUIET=1 is src/utils.sh's unconditional default, and
-# a warning nobody sees is not a warning. Silent unless BOTH are present, so
-# it adds no noise to any existing invocation.
+# Deliberately not qecho: this only runs for verbs that actually start a
+# container, none of which is `detail`, so parse_options() Phase 5
+# (src/options.sh) has already defaulted QUIET to 1 here, and a warning
+# nobody sees is not a warning. Silent unless BOTH are present, so it adds no
+# noise to any existing invocation.
 function warn_anthropic_api_key_precedence() {
     if [ -z "${AI_SANDBOX_CLAUDE_CREDENTIALS_FILE:-}" ]; then
         return 0

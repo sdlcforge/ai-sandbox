@@ -102,14 +102,13 @@ PROFILE_YAML
     When call start_docker_td_startdrift
     The status should be success
     The stderr should include "dropping restored profile '${CUSTOM_PROFILE_NAME}'"
-    # Not asserting further on stdout content: unrelated tool-cache/preflight
-    # noise leaks onto stdout here regardless of --quiet -- the same
-    # pre-existing qecho()/QUIET inversion bug docker_proxy_teardown_spec.sh's
-    # "fix-ssh preserves Docker capability" Describe already calls out (see
-    # the 2026-07-10-fix-quiet-stdout-leak-and-stat branch), not something
-    # this task touches. `The output should be present` only satisfies
-    # ShellSpec's own unasserted-stdout warning-as-failure gate.
-    The output should be present
+    # Exact-match empty: phase-01/002's end-to-end --quiet stdout audit
+    # confirmed `start --quiet` stdout is empty, including on the
+    # ensure_image()-triggered rebuild path this drift scenario can hit --
+    # that path's own build-progress leak was a real (b)-class bug this task
+    # fixed (src/utils.sh's ensure_image() now redirects do_build()'s stdout
+    # under --quiet). Nothing else prints here under --quiet.
+    The output should equal ''
   End
 
   It 'still has the persisted docker-proxy label true on the recreated container (regression: capability must survive the drift)'

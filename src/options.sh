@@ -396,7 +396,7 @@ function parse_options() {
                NO_ISOLATE_CONFIG STATIC_PLAYGROUND CONFIG_FLAGS_PROVIDED AUTO_YES ENTER_AFTER_CREATE \
                STATUS_JSON STATUS_TEST_CHECK QUIET \
                CLI_MARKETPLACES CLI_PLUGINS CLI_ENABLE_ALL CLEAN_SLATE CLI_ALLOW_EGRESS CLI_ADD_HOST
-        if [ -z "${QUIET}" ]; then
+        if [ -z "${QUIET:-}" ]; then
             QUIET=1
         fi
         export QUIET
@@ -946,7 +946,7 @@ function parse_options() {
     # its final, persisted value -- see that function's own comment.
 
     # --- Phase 5: QUIET default ---
-    if [ -z "${QUIET}" ]; then
+    if [ -z "${QUIET:-}" ]; then
         if [ "${CMD}" = "detail" ] \
             && [ "${STATUS_JSON}" != "true" ] \
             && [ "${STATUS_TEST_CHECK}" != "true" ]; then

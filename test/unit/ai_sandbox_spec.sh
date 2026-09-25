@@ -562,6 +562,33 @@ Describe 'ai-sandbox.sh'
     End
   End
 
+  Describe 'do_clean_images()'
+    It 'prints nothing when QUIET=1 (regression: inverted QUIET check)'
+      QUIET=1
+      docker() {
+        case "$1" in
+          images) printf 'ai-sandbox:latest\n' ;;
+          image) [ "$2" = "rm" ] && return 0 ;;
+        esac
+      }
+      When call do_clean_images
+      The output should eq ''
+    End
+
+    It 'prints the deleted-images listing when QUIET=0 (verbose)'
+      QUIET=0
+      docker() {
+        case "$1" in
+          images) printf 'ai-sandbox:latest\n' ;;
+          image) [ "$2" = "rm" ] && return 0 ;;
+        esac
+      }
+      When call do_clean_images
+      The output should include 'deleted images:'
+      The output should include 'ai-sandbox:latest'
+    End
+  End
+
   Describe 'sandbox_container_name()'
     It 'returns ai-sandbox-<name> for the current SANDBOX_NAME'
       SANDBOX_NAME=mybox
@@ -3368,6 +3395,82 @@ Describe 'ai-sandbox.sh'
       When call parse_options mybox attach
       The variable SANDBOX_NAME should eq mybox
       The variable CMD should eq attach
+    End
+  End
+
+  Describe 'QUIET real source-time default (regression: vDYY)'
+    # Every Phase-5 example above pre-clears QUIET (`QUIET=` or `QUIET=0`)
+    # before calling parse_options against this spec file's own top-level
+    # `Include`d state (line 6 above). That pre-clear is exactly why those
+    # examples never caught vDYY: src/utils.sh's source-time `export
+    # QUIET=1` set QUIET to a non-empty value before parse_options() Phase 5
+    # ever ran, so Phase 5's `[ -z "${QUIET}" ]` guard silently never fired
+    # and QUIET stayed 1 for every command, including `detail`. The two
+    # examples below call parse_options directly, with no pre-clear at all,
+    # so they see exactly the value this spec's own `Include` produced --
+    # the real source-time default, not a synthetic one.
+    #
+    # Resolves the name as an existing instance (see stub_name_as_instance()
+    # in the 'parse_options()' Describe block above, whose scope doesn't
+    # reach here -- this is the same one-line stub, inlined).
+    docker() {
+      if [ "$1" = "ps" ]; then echo "ai-sandbox-quiettest"; fi
+      return 0
+    }
+
+    It 'detail yields QUIET=0 from the real, un-pre-cleared source-time default (fails pre-fix: source-time export QUIET=1 masks Phase 5)'
+      When call parse_options quiettest detail
+      The variable QUIET should eq 0
+    End
+
+    It 'a non-detail verb yields QUIET=1 from the real, un-pre-cleared source-time default'
+      When call parse_options quiettest stop
+      The variable QUIET should eq 1
+    End
+
+    # Proving the caller-environment-does-not-leak-in half of vDYY (Requirement
+    # 2) needs QUIET=0 present in the environment *before* the script's own
+    # source-time reset runs -- which this spec file's own `Include` (line 6)
+    # already ran, once, before any example body executes. Drive the real
+    # built bin/ai-sandbox.sh as an actual subprocess instead (same technique
+    # as the "command dispatch" Describe blocks elsewhere in this file), so
+    # QUIET=0 genuinely predates the script's own source-time line. `stop`'s
+    # qecho'd "stopped (container preserved)" confirmation line is the
+    # observable: it only prints when QUIET is (still) 0, so its absence
+    # positively proves the caller's QUIET=0 did not survive into Phase 5.
+    Describe 'an exported caller QUIET does not leak into a non-detail verb, end to end'
+      setup() {
+        LEAKQUIET_WORK_DIR="$(mktemp -d)"
+        LEAKQUIET_MOCK_BIN="${LEAKQUIET_WORK_DIR}/mockbin"
+        mkdir -p "${LEAKQUIET_MOCK_BIN}"
+        cat > "${LEAKQUIET_MOCK_BIN}/docker" <<'MOCK_DOCKER'
+#!/bin/bash
+case "$1" in
+  info) exit 0 ;;
+  ps) echo "ai-sandbox-leakquiettest"; exit 0 ;;
+  # No running (or existing) container -- is_container_running() sees this
+  # as "not running" and skips the confirm_stop_running() prompt gate.
+  inspect) exit 1 ;;
+  compose) exit 0 ;;
+  *) exit 0 ;;
+esac
+MOCK_DOCKER
+        chmod +x "${LEAKQUIET_MOCK_BIN}/docker"
+        export PATH="${LEAKQUIET_MOCK_BIN}:${PATH}"
+        export AI_SANDBOX_SKIP_PLUGIN_CHECK=1
+      }
+      cleanup() {
+        rm -rf "${LEAKQUIET_WORK_DIR}"
+      }
+      Before 'setup'
+      After 'cleanup'
+
+      It 'stop stays silent (QUIET=1) even when the caller exported QUIET=0'
+        export QUIET=0
+        When run script "$PWD/bin/ai-sandbox.sh" leakquiettest stop
+        The status should be success
+        The output should eq ''
+      End
     End
   End
 
@@ -7200,11 +7303,12 @@ time.sleep(30)
 
     # Deliberately asserts only on stderr, the recorded docker argv, and host
     # filesystem state -- never on the script's stdout. The per-instance
-    # informational lines all go through qecho(), which is silenced by the
-    # QUIET=1 default that src/utils.sh exports unconditionally, so a stdout
-    # assertion here would be testing the logging default rather than the
-    # behavior under test. (The pre-existing dispatch blocks above do assert
-    # on qecho output and currently fail for exactly that reason; that is a
+    # informational lines all go through qecho(), which is silenced because
+    # this verb (fix-ssh) is not `detail`, so parse_options() Phase 5
+    # (src/options.sh) defaults QUIET to 1 -- a stdout assertion here would
+    # therefore be testing the logging default rather than the behavior
+    # under test. (The pre-existing dispatch blocks above do assert on
+    # qecho output and currently fail for exactly that reason; that is a
     # separate, pre-existing issue.)
     It 'warns that the token is ignored, writes no artifact, and leaves clean-slate mode unchanged'
       When run script "$PWD/bin/ai-sandbox.sh" cleantoktest fix-ssh
@@ -7641,9 +7745,11 @@ time.sleep(30)
     End
 
     It 'says once, on stderr, that the container will start unauthenticated when the restored artifact is gone'
-      # On stderr rather than through qecho: QUIET=1 is the unconditional
-      # default, and this is the one thing the user cannot otherwise discover
-      # until `claude` says "Not logged in" inside the container.
+      # On stderr rather than through qecho: this call site only runs for
+      # verbs that actually start a container, none of which is `detail`, so
+      # parse_options() Phase 5 (src/options.sh) defaults QUIET to 1 there,
+      # and this is the one thing the user cannot otherwise discover until
+      # `claude` says "Not logged in" inside the container.
       CLAUDE_CREDENTIALS_ARTIFACT_MISSING=true
       adopt_then_report() {
         adopt_restored_claude_credentials || return 1
@@ -7990,8 +8096,8 @@ time.sleep(30)
     #
     # Assertions are on stderr, the recorded docker argv, and host filesystem
     # state only -- never on stdout, whose per-instance informational lines
-    # all go through qecho() and are silenced by src/utils.sh's unconditional
-    # QUIET=1 default.
+    # all go through qecho() and are silenced because fix-ssh is not `detail`,
+    # so parse_options() Phase 5 (src/options.sh) defaults QUIET to 1.
     setup() {
       MIRRORCRED_WORK_DIR="$(mktemp -d)"
       export XDG_CACHE_HOME="${MIRRORCRED_WORK_DIR}/cache"

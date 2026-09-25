@@ -1,0 +1,8 @@
+metadata:
+  name: mnt-ancestor-ok-var-lock
+  version: "1.0.0"
+mounts:
+  # "/var/lock" resolves to "/run/lock", which is not a strict ancestor of any
+  # reserved destination -- must stay allowed.
+  - src: mnt-data/seed.txt
+    dst: /var/lock

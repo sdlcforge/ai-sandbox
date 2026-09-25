@@ -1,0 +1,7 @@
+metadata:
+  name: mnt-reserved-ancestor-root
+  version: "1.0.0"
+mounts:
+  # "/" is a strict ancestor of every reserved destination.
+  - src: mnt-data/seed.txt
+    dst: /
