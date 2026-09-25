@@ -272,11 +272,18 @@ function _render_status_human() {
     #   3. Neither present -- no container, or no mounts of any kind:
     #      nothing is printed, exactly as before this feature.
     if [ -n "${mounts_state_json}" ]; then
-        local _eff_count _drop_count
-        _eff_count="$(printf '%s' "${mounts_state_json}" | jq '.effective | length')"
-        _drop_count="$(printf '%s' "${mounts_state_json}" | jq '.dropped | length')"
+        # Rows extracted once per section (followup F81L: was four jq spawns
+        # over the same in-memory JSON -- two `... | length` gating calls
+        # plus these two `-r` row-extraction calls -- now two). The gating
+        # booleans below are derived from whether the already-extracted TSV
+        # is non-empty, rather than a separate `jq '... | length'` spawn.
+        local _eff_rows _drop_rows
+        _eff_rows="$(printf '%s' "${mounts_state_json}" \
+            | jq -r '.effective[] | [.src, .dst, (.read_only | tostring), .source] | @tsv')"
+        _drop_rows="$(printf '%s' "${mounts_state_json}" \
+            | jq -r '.dropped[] | [.src, .dst, (.read_only | tostring), .source, .reason, (.winner.source // ""), (.winner.src // "")] | @tsv')"
 
-        if [ "${_eff_count}" -gt 0 ]; then
+        if [ -n "${_eff_rows}" ]; then
             echo
             echo "Mounts:"
             local _m_src _m_dst _m_ro _m_source _m_mode
@@ -284,11 +291,10 @@ function _render_status_human() {
                 [ -z "${_m_src}" ] && continue
                 [ "${_m_ro}" = "true" ] && _m_mode=ro || _m_mode=rw
                 echo "  ${_m_src} -> ${_m_dst} (${_m_mode}) [${_m_source}]"
-            done < <(printf '%s' "${mounts_state_json}" \
-                | jq -r '.effective[] | [.src, .dst, (.read_only | tostring), .source] | @tsv')
+            done <<< "${_eff_rows}"
         fi
 
-        if [ "${_drop_count}" -gt 0 ]; then
+        if [ -n "${_drop_rows}" ]; then
             echo
             echo "Dropped mounts:"
             local _d_src _d_dst _d_ro _d_source _d_reason _d_wsource _d_wsrc _d_mode _d_line
@@ -300,8 +306,7 @@ function _render_status_human() {
                     _d_line="${_d_line} (kept ${_d_wsource} '${_d_wsrc}')"
                 fi
                 echo "${_d_line}"
-            done < <(printf '%s' "${mounts_state_json}" \
-                | jq -r '.dropped[] | [.src, .dst, (.read_only | tostring), .source, .reason, (.winner.source // ""), (.winner.src // "")] | @tsv')
+            done <<< "${_drop_rows}"
         fi
     elif [ -n "${mounts_label}" ]; then
         echo

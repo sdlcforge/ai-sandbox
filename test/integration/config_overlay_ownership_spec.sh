@@ -92,34 +92,19 @@ Describe 'Config overlay ownership' integration
     ./bin/ai-sandbox.sh --quiet "${instance_name}" root-exec "$@"
   }
 
-  # `docker compose up -d` (invoked by `instances create`) can return before
-  # 02-overlay-config's cont-init stage has finished mounting *and* chowning
-  # -- findmnt would report `overlay` as soon as the mount lands, which is
-  # strictly before the chown pass completes. Poll instead on the actual
-  # ownership outcome (bounded, 15 attempts / 1s sleep, matching
-  # static_playground_spec.sh's wait_for_playground_overlay() /
-  # flow_tools_provision_spec.sh's wait_for_marker_lines()) so every
-  # ownership assertion below is never racing boot. `stat` needs no read
-  # permission on the target itself (only search permission on its parent
-  # directories), so this is safe to poll even while the file is still
-  # root-owned pre-chown. `</dev/null`: this is a bare user_exec call made
-  # outside a `When`, and ShellSpec's executor reads test code from a pipe on
-  # stdin that `docker compose exec` would otherwise inherit and consume.
-  wait_for_config_overlay_ownership() {
-    local _attempt _seen_uid
-    for _attempt in $(seq 1 15); do
-      _seen_uid="$(user_exec zsh -c "stat -c '%u' \"\$HOME/.config/${probe_dir_name}/${probe_600_file}\"" 2>/dev/null </dev/null)"
-      [ "${_seen_uid}" = "${host_uid}" ] && return 0
-      sleep 1
-    done
-    echo "wait_for_config_overlay_ownership: the 0600 fixture never stat'ed as host uid ${host_uid} (last saw '${_seen_uid}')" >&2
-    return 1
-  }
+  # A bounded readiness poll used to sit here (followup 6QWU): `docker
+  # compose up -d` alone can return before 02-overlay-config's cont-init
+  # stage finishes mounting *and* chowning, so the ownership assertions below
+  # would otherwise race boot. That workaround is now redundant -- `create_instance`
+  # (`instances create`) itself blocks on wait_for_container_ready()
+  # (src/create.sh, src/utils.sh) until the whole cont-init.d chain,
+  # including 02-overlay-config, has completed before returning, so by the
+  # time BeforeAll 'create_instance' below finishes, the chown pass is
+  # already done. No replacement poll is needed here.
 
   BeforeAll 'cleanup_host_probe'
   BeforeAll 'create_host_fixtures'
   BeforeAll 'create_instance'
-  BeforeAll 'wait_for_config_overlay_ownership'
   BeforeAll 'cleanup_host_write_probe'
   AfterAll 'cleanup_host_write_probe'
   AfterAll 'delete_instance'
@@ -201,8 +186,10 @@ Describe 'Config overlay ownership' integration
       # it doesn't stay behind as a genuine block-allocated file in the
       # overlay upper and contaminate the "upper is free of copied-up file
       # data" checks the reown group re-runs below. Bare user_exec call
-      # outside a When -- needs </dev/null for the same reason as the
-      # readiness poll above.
+      # outside a When -- needs </dev/null since this is a bare call made
+      # outside a `When`, and ShellSpec's executor reads test code from a
+      # pipe on stdin that `docker compose exec` would otherwise inherit and
+      # consume.
       user_exec zsh -c "rm -rf \"\$HOME/.config/${write_probe_dir_name}\"" </dev/null
     End
   End

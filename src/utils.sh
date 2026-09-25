@@ -1683,15 +1683,22 @@ function reset_firewall_handshake() {
 # genuinely wedged boot leaves the caller waiting indefinitely.
 AI_SANDBOX_START_READY_TIMEOUT_DEFAULT=300
 
-# Return 0 if the boot-complete marker at path $2, inside container $1, was
-# written at or after that container's own current-boot StartedAt ($3,
-# already read by the caller via `docker inspect -f '{{.State.StartedAt}}'`
-# so this function needs no docker-inspect round trip of its own), 1
-# otherwise -- including when $3 is empty or either timestamp cannot be
-# read. See wait_for_container_ready() below (security-001, followup task
-# 005) for why this check exists: a bare `test -f` success on the marker
-# only proves SOME boot-complete marker exists on the persistent
-# firewall-handshake volume, not that THIS boot wrote it --
+# Return 0 if the boot-complete marker at path $2 exists inside container $1
+# AND was written at or after that container's own current-boot StartedAt
+# ($3, already read by the caller via
+# `docker inspect -f '{{.State.StartedAt}}'` so this function needs no
+# docker-inspect round trip of its own), 1 otherwise -- including when the
+# marker does not exist, $3 is empty, or either timestamp cannot be read.
+# The existence check is folded into this same function (rather than a
+# separate `test -f` the caller runs first) so wait_for_container_ready()
+# below spends exactly one `docker exec` per poll iteration instead of two --
+# followup HgH0 found the caller's prior separate `test -f` pre-check
+# doubled Docker API round trips for every iteration a stale-but-present
+# marker persisted across (bounded by AI_SANDBOX_START_READY_TIMEOUT).
+# See wait_for_container_ready() below (security-001, followup task
+# 005) for why the freshness half of this check exists: a bare `test -f`
+# success on the marker only proves SOME boot-complete marker exists on the
+# persistent firewall-handshake volume, not that THIS boot wrote it --
 # should_reset_firewall_handshake()'s running_config_matches() check does
 # not see every trigger Docker Compose can use to recreate a container -- a
 # volume-maps edit, a new ~/.<plugin> dot-dir, a changed file:// marketplace
@@ -1714,7 +1721,7 @@ AI_SANDBOX_START_READY_TIMEOUT_DEFAULT=300
 # the added round trips to exactly one: the docker inspect the caller
 # already made, plus this function's own single exec.
 #
-# started_at/marker are passed as $1/$2 to the container's own `sh -c`
+# marker/started_at are passed as $1/$2 to the container's own `sh -c`
 # script, not interpolated into the script string, so they are expanded by
 # the container's shell, never by this one (same pattern
 # reset_firewall_handshake() above uses for marker_dir).
@@ -1723,8 +1730,8 @@ function _boot_complete_marker_is_current() {
     [ -n "${started_at}" ] || return 1
     # shellcheck disable=SC2016 # $1/$2 are expanded by the container's sh, not here
     docker exec -u root "${container}" sh -c \
-        'started_epoch=$(date -d "$1" +%s 2>/dev/null) && marker_epoch=$(stat -c %Y "$2" 2>/dev/null) && [ "${marker_epoch}" -ge "${started_epoch}" ]' \
-        sh "${started_at}" "${marker}" >/dev/null 2>&1
+        'test -f "$1" && marker_epoch=$(stat -c %Y "$1" 2>/dev/null) && started_epoch=$(date -d "$2" +%s 2>/dev/null) && [ "${marker_epoch}" -ge "${started_epoch}" ]' \
+        sh "${marker}" "${started_at}" >/dev/null 2>&1
 }
 
 # Block until THIS boot's cont-init.d chain has finished for the ai-sandbox
@@ -1762,14 +1769,14 @@ function _boot_complete_marker_is_current() {
 # qecho progress line (silent under QUIET) once the wait has run for about a
 # second, so a slow-but-healthy boot does not look hung.
 #
-# Binding the marker to this boot (security-001, followup task 005): the
-# first `test -f` below only proves the marker's presence, not its
-# freshness -- see _boot_complete_marker_is_current()'s header comment above
-# for the full attack this closes. A marker that is present but older than
-# this boot's StartedAt is treated exactly like "not yet present" here (kept
-# polling), never as an immediate failure -- this boot's own
-# 12-mark-boot-complete may still legitimately write a fresh one before the
-# timeout.
+# Binding the marker to this boot (security-001, followup task 005):
+# _boot_complete_marker_is_current() below folds both the existence check
+# and the freshness check into one `docker exec` per iteration (followup
+# HgH0) -- a marker that is absent, present but older than this boot's
+# StartedAt, or whose freshness could not be confirmed is all treated
+# identically here as "not yet ready" (kept polling), never as an immediate
+# failure -- this boot's own 12-mark-boot-complete may still legitimately
+# write a fresh one before the timeout.
 function wait_for_container_ready() {
     local marker_dir="${AI_SANDBOX_FIREWALL_MARKER_DIR:-/var/lib/ai-sandbox-firewall}"
     local marker="${marker_dir}/boot-complete"
@@ -1777,25 +1784,28 @@ function wait_for_container_ready() {
     local container
     container="$(sandbox_container_name)"
     local waited=0 printed_progress=0
-    # Cached once per wait rather than re-fetched on every poll: a given
+    # Fetched unconditionally on the first iteration -- not gated on the
+    # marker's presence -- and cached for the rest of the wait: a given
     # container's own StartedAt cannot change mid-wait, so re-inspecting it
-    # every iteration would add a docker round trip to every poll instead of
-    # only the (common) case where the marker is actually present.
-    # Re-attempted whenever still empty, so a transient docker-inspect
-    # failure on an earlier iteration does not permanently wedge the
-    # freshness check for the rest of this wait.
+    # every iteration would add a docker round trip to every poll for no
+    # benefit. Re-attempted whenever still empty, so a transient
+    # docker-inspect failure on an earlier iteration does not permanently
+    # wedge the freshness check for the rest of this wait. Unconditional
+    # (rather than only once the marker is first seen present) is what lets
+    # _boot_complete_marker_is_current() below fold the existence check into
+    # the same single `docker exec` as the freshness check every iteration
+    # (followup HgH0), instead of this loop spending a separate `docker exec
+    # test -f` first.
     local started_at=""
 
     while true; do
-        if docker exec -u root "${container}" test -f "${marker}" >/dev/null 2>&1; then
-            [ -n "${started_at}" ] || started_at="$(docker inspect -f '{{.State.StartedAt}}' "${container}" 2>/dev/null)"
-            if _boot_complete_marker_is_current "${container}" "${marker}" "${started_at}"; then
-                return 0
-            fi
-            # Marker exists but predates this boot (or its freshness could
-            # not be confirmed) -- fall through and keep polling exactly as
-            # if it were absent, per this function's header comment above.
+        [ -n "${started_at}" ] || started_at="$(docker inspect -f '{{.State.StartedAt}}' "${container}" 2>/dev/null)"
+        if _boot_complete_marker_is_current "${container}" "${marker}" "${started_at}"; then
+            return 0
         fi
+        # Marker absent, present but predates this boot, or its freshness
+        # could not be confirmed -- fall through and keep polling, per this
+        # function's header comment above.
         if ! is_container_running; then
             echo "Error: sandbox '${SANDBOX_NAME:-<name>}' stopped while it was still initializing." >&2
             echo "       This usually means the egress firewall could not be confirmed for this boot. Check 'docker logs ${container}' (or its last lines) for the reason." >&2
