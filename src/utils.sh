@@ -1534,10 +1534,28 @@ function is_build_stale() {
 function ensure_image() {
     if ! docker image inspect "${AI_SANDBOX_IMAGE_TAG}" >/dev/null 2>&1; then
         qecho "Image not found, building..."
-        do_build
+        # do_build()'s own `docker compose build` prints its buildkit
+        # progress straight to stdout with no QUIET awareness of its own
+        # (confirmed via a live `start --quiet` stdout capture during the
+        # phase-01/002 end-to-end audit: an is_build_stale rebuild leaked
+        # the full multi-KB progress transcript onto stdout under --quiet).
+        # Redirected at this call site, same pattern as the `docker volume
+        # rm`/`docker rm -f` fix in src/index.sh's delete/clean arms, but
+        # QUIET-conditional here rather than unconditional: unlike those
+        # commands' pure-noise success output, build progress is genuinely
+        # useful, so it still shows under verbose (QUIET=0).
+        if [ "${QUIET:-1}" = "0" ]; then
+            do_build
+        else
+            do_build >/dev/null
+        fi
     elif is_build_stale; then
         qecho "Build inputs changed since last build, rebuilding..."
-        do_build
+        if [ "${QUIET:-1}" = "0" ]; then
+            do_build
+        else
+            do_build >/dev/null
+        fi
     fi
 }
 
