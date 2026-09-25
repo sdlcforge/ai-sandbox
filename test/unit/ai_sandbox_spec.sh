@@ -562,6 +562,33 @@ Describe 'ai-sandbox.sh'
     End
   End
 
+  Describe 'do_clean_images()'
+    It 'prints nothing when QUIET=1 (regression: inverted QUIET check)'
+      QUIET=1
+      docker() {
+        case "$1" in
+          images) printf 'ai-sandbox:latest\n' ;;
+          image) [ "$2" = "rm" ] && return 0 ;;
+        esac
+      }
+      When call do_clean_images
+      The output should eq ''
+    End
+
+    It 'prints the deleted-images listing when QUIET=0 (verbose)'
+      QUIET=0
+      docker() {
+        case "$1" in
+          images) printf 'ai-sandbox:latest\n' ;;
+          image) [ "$2" = "rm" ] && return 0 ;;
+        esac
+      }
+      When call do_clean_images
+      The output should include 'deleted images:'
+      The output should include 'ai-sandbox:latest'
+    End
+  End
+
   Describe 'sandbox_container_name()'
     It 'returns ai-sandbox-<name> for the current SANDBOX_NAME'
       SANDBOX_NAME=mybox

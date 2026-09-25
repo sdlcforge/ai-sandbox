@@ -1561,7 +1561,10 @@ function do_clean_images() {
     if [ -n "${IMAGES}" ]; then
         # shellcheck disable=SC2086 # intentional word-splitting across image tags
         docker image rm -f ${IMAGES} >/dev/null 2>&1 || true
-        if [ "${QUIET}" -ne 0 ]; then
+        # Same robust verbose test as qecho/download_tool: treats empty,
+        # unset, or non-numeric QUIET as quiet (fail-safe default), and
+        # works under `set -u`.
+        if [ "${QUIET:-1}" = "0" ]; then
             echo "deleted images:"
             # shellcheck disable=SC2086 # same as above
             printf '  %s\n' ${IMAGES}
