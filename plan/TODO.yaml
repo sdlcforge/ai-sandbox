@@ -27,7 +27,8 @@ phases:
           tier: sonnet-med
           git:
             branch: plan/quiet-mode-mount-guard-01-002
-            commit: []
+            commit:
+                - e34441c
             merge: null
     - number: 2
       slug: mount-ancestor-guard
