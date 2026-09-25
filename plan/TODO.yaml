@@ -10,3 +10,7 @@ phases:
       slug: ssh-socket-pinning
       title: SSH Socket Pinning
       tasks: []
+    - number: 3
+      slug: compose-hash-drift-detection
+      title: Compose Hash Drift Detection
+      tasks: []
