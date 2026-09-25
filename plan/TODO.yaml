@@ -54,3 +54,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 2
+          slug: gate-start-enter-on-drift
+          title: Gate Start Enter On Drift
+          path: phase-03-compose-hash-drift-detection/002-gate-start-enter-on-drift.md
+          done: false
+          tier: opus-med
+          git:
+            branch: null
+            commit: []
+            merge: null
