@@ -43,4 +43,14 @@ phases:
     - number: 3
       slug: compose-hash-drift-detection
       title: Compose Hash Drift Detection
-      tasks: []
+      tasks:
+        - number: 1
+          slug: compose-hash-drift-predicate
+          title: Compose Hash Drift Predicate
+          path: phase-03-compose-hash-drift-detection/001-compose-hash-drift-predicate.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
