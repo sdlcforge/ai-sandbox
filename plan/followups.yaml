@@ -134,16 +134,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'The same copy-on-write overlay UID-loss defect fixed for ~/.config in the flow-claude-ai-sandbox plan''s config-overlay-ownership phase also affects --static-playground''s ~/playground overlay, but is out of scope there per that phase''s own scope decision (plan/notes/overlay-fix-scope-decision.md). Measured cost over a realistic ~/playground (25GB, 2.1M files, 2.5M entries): 11m00.9s cold / 3m34.5s warm recursive chown through metacopy=on, vs. 1.5-1.8s for ~/.config (162MB, 6248 files) - roughly 350x. Worse than slow: the cold pass produced 36 ESTALE errors and the warm pass 91,456 I/O errors when concurrent agents churned git worktrees during the persisted-upper test, i.e. metacopy stubs whose lower origin vanished mid-flight. This disqualifies a boot-time (cont-init) fix for --static-playground; if taken up, the recommended shape is a scoped, on-demand `sandbox-volumes`-style verb rather than a boot-time walk. Sizing datum: 214,290 owner-only files under ~/playground vs 64 under ~/.config. Full evidence in the flow-claude-ai-sandbox plan worktree: plan/notes/overlay-ownership-fix-verification.md.'
-    - title: Pre-existing defect (predates this plan, sinc
-      id: edL3
-      date: "2026-09-05"
-      tags:
-        - type:ambiguity
-        - plan/phase:exec-argv-passthrough
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: 'Pre-existing defect (predates this plan, since at least ecbf143): src/index.sh''s unrecognized-verb fall-through to docker compose never passes ${CMD} itself, so e.g. ''ai-sandbox <name> logs -f'' produces a dangling ''-f'' with no subcommand, and ''ai-sandbox <name> up'' produces no subcommand at all. Not touched by this task (out of file scope), but directly relevant to task 004''s integration round-trip coverage of the unrecognized-verb leg, which will hit it.'
     - title: Deliberately not covered (outside this task's
       id: FELG
       date: "2026-09-05"
