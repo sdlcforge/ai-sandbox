@@ -13,6 +13,7 @@ phases:
           path: phase-01-quiet-wiring/001-fix-quiet-default-wiring.md
           done: false
           tier: sonnet-med
+          digest: Fixed vDYY by resetting QUIET to empty at source time instead of unconditionally to 1, so parse_options() Phase 5 is the sole decider of the default (QUIET=0 for detail alone, QUIET=1 otherwise), and hardened qecho()/download_tool() and both -z guards to be nounset-safe and non-inverted. Added 3 new unit regression examples (verified failing pre-fix, passing post-fix) and reworded 6 stale 'unconditional QUIET=1' comments; left do_clean_images()'s inverted check untouched (task 002's scope). Confirmed empirically that the fix changes zero visible output for any command.
           git:
             branch: plan/quiet-mode-mount-guard-01-001
             commit:
