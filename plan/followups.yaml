@@ -63,16 +63,6 @@ items:
         - effort:unspecified
         - plan/phase:firewall-enforcement
       text: '[phase-01-firewall-enforcement, task 007] The nonce/token handshake''s expected-token file (written by 03-init-firewall) itself persists across restarts on the shared firewall-handshake volume, and the sidecar reads it on mere existence rather than a content sync to this exact boot. On a restart, if the sidecar reads the token before the current lifecycle''s 03-init-firewall overwrites a stale leftover value, the sidecar signs the completion marker with the wrong token. This is NOT a security regression (03-init-firewall''s content check correctly rejects the mismatched marker, same fail-closed timeout as always) but can cause a spurious full-timeout startup failure in a narrow restart-timing window. Implementer attempted a "wait for observed change" fix, empirically confirmed it closed this gap (6/6) but regressed Task 007''s own required inverted-race scenario (5/5 failed) — reverted rather than ship a broken fix. A proper fix needs a two-way ack protocol (sidecar acks the token it read; consumer only trusts a marker once the ack is confirmed) — larger design change, out of scope for a same-diff self-fix.'
-    - title: --quiet leaks docker-check output to stdout
-      id: Trit
-      date: "2026-07-10"
-      tags:
-        - type:bug
-        - priority:unspecified
-        - effort:unspecified
-        - plan/phase:fix-dockerfile-path-drift
-        - plan/phase:concurrent-resource-namespacing
-      text: 'Discovered while fixing followup J9mV (Dockerfile PATH drift), confirmed pre-existing on baseline via git stash A/B test -- unrelated to that fix, out of scope for it. Under --quiet, several user-exec/root-exec invocations still print "Checking docker is running... confirmed." to stdout (src/utils.sh:42 area -- qecho -n "Checking docker is running... " followed by an apparently un-guarded echo/print of "confirmed."). This pollutes stdout for tests using exact-match assertions (`The output should eq ...`), causing 10 failures in test/integration/container_spec.sh (sandbox-volumes status, Bun, User UID, Firewall rules, SSH agent forwarding, DEVCONTAINER env, Config isolation) plus similar failures observed in lifecycle_spec.sh, clean_container_spec.sh, and docker_proxy_spec.sh during a full `make test.integration` run. Independently re-confirmed 2026-07-26: docker_proxy_dropped_profile_spec.sh:66 ("The output should include ''deleted''") fails the same way -- delete --quiet''s stdout is correctly suppressed by qecho under --quiet, but the assertion still expects the literal ''deleted'' text. Needs investigation of the docker-running-check and delete/qecho output paths to properly gate all such confirmation text behind QUIET, and update the affected test assertions accordingly.'
     - title: 'Design note: only the disallowed-host probe i'
       id: Qp8z
       date: "2026-07-10"
@@ -109,15 +99,6 @@ items:
         - effort:unspecified
         - plan/phase:add-host-passthrough
       text: '[phase-01-add-host-passthrough/004-host-access-visibility.md] The -u root fix is a correctness fix required for Requirement 2 to function, not optional hardening — worth confirming no other docker-exec-based diagnostic read in this codebase makes the same non-root-default assumption against a root-owned path on the firewall-handshake volume.'
-    - title: Determine real github subdomain coverage
-      id: KMrt
-      date: "2026-07-22"
-      tags:
-        - plan/phase:firewall-enforcement
-        - type:ambiguity
-        - priority:unspecified
-        - effort:unspecified
-      text: '[Follow-on from tZrJ''s cleanup, resolved 2026-07-22] docker/init-firewall.sh''s dead leading-dot/bare github web-asset allow-list entries (.github.com, githubusercontent.com/.githubusercontent.com, githubassets.com/.githubassets.com, .anthropic.com) have been removed since they were permanently non-functional (iptables -d has no wildcard syntax; the bare domains have no DNS record of their own). Whether ai-sandbox''s traffic actually needs egress to github''s web/asset subdomains (e.g. raw.githubusercontent.com, github.githubassets.com, *.github.com beyond the CIDR-covered git/web IPs) -- and if so, the correct explicit host list to allow -- is still undetermined. This is a judgment call requiring knowledge of what the sandboxed environment''s traffic profile actually touches, not a mechanical fix. (docker/init-firewall.sh)'
     - title: 'Generated-file manual edit: make/60-test.inte'
       id: ZTNl
       date: "2026-07-26"
@@ -329,26 +310,6 @@ items:
         - plan/slug:decided-followups
         - effort:unspecified
       text: '[minor+suggestion, phase-02 gate re-run, within an already-accepted residual] Two optional hardenings for wait_for_container_ready()''s marker-freshness check (src/utils.sh), both within the explicitly-accepted in-container-root-forgery residual (docs/architecture.md, "Binding the marker to this boot" - see the 2026-09-23 correction describing the actual scope): (1) the mtime comparison follows symlinks and accepts a future-dated marker, letting a single in-container-root forgery persist across multiple later lifecycles rather than just the boot that planted it - cheap reader-side hardening: reject non-regular-file markers (`[ -f "$2" ] && [ ! -L "$2" ]`) and add an upper bound (`marker_epoch <= now`); have 12-mark-boot-complete rm -f a planted symlink before writing instead of following it. A more thorough but scope-changing fix would bind the marker by content (container ID) rather than mtime, but that requires changing the marker producer, which task 005 explicitly scoped out - would need a decision if pursued. (2) Both timestamps are truncated to whole seconds, so an undetected recreate starting within the same wall-clock second as the old boot''s marker write is not caught (narrow window, requires a concurrent launcher invocation) - GNU date/stat support sub-second precision if this is ever tightened; the content-binding fix in (1) would remove this too. Neither is reachable by anyone without root inside the container already, and egress stays default-deny once the sidecar''s baseline commits regardless.'
-    - title: test/integration/docker_proxy_dropped_profile
-      id: olny
-      date: "2026-09-24"
-      tags:
-        - type:ambiguity
-        - plan/phase:test-grammar-hygiene
-        - plan/slug:lifecycle-egress-fixes
-        - priority:unspecified
-        - effort:unspecified
-      text: 'test/integration/docker_proxy_dropped_profile_spec.sh:62 (''succeeds (no hard-abort, task 002) when deleting with no --profile flag against the now-unresolvable profile'') fails in the full make test.integration run: ''The output should include "deleted"'' got ''ai-sandbox-docker-td-capdrop_firewall-handshake'' instead. Outside this task''s in-scope and verify-only lists, not stale grammar, doesn''t match vqQr or 9bYu. Undiagnosed beyond this observation; recommend routing to a new or existing followup.'
-    - title: KMrt's incidental coverage (185.199.108.0/22,
-      id: ciX4
-      date: "2026-09-24"
-      tags:
-        - type:ambiguity
-        - plan/phase:github-egress-robustness
-        - plan/slug:lifecycle-egress-fixes
-        - priority:unspecified
-        - effort:unspecified
-      text: KMrt's incidental coverage (185.199.108.0/22, raw.githubusercontent.com/*.githubassets.com) is now live in practice, not just theoretical, since this task is the first to wire a production AI_SANDBOX_GITHUB_CIDRS value. KMrt's own open question (which subdomains are actually needed) remains unresolved; not decided by this task.
     - title: GitHub CIDR /8 prefix floor too permissive
       id: l27x
       date: "2026-09-24"
@@ -389,3 +350,51 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: '[phase-03-github-egress-robustness, efficiency review] src/github-ranges.sh''s resolve_github_cidrs() treats "no cache file" and "cache write failed" identically -- both fall through to a live fetch, and a successful fetch''s cache-write result is discarded (`_github_ranges_write_cache ... || true`) with no distinction surfaced to the caller. If the cache directory (${XDG_CACHE_HOME:-$HOME/.cache}/ai-sandbox) is not writable (read-only $HOME, restricted sandbox, permission error, full disk), the cache file never gets created, so every subsequent invocation of create/start/enter/up/fix-ssh repeats the full curl fetch instead of paying it once per AI_SANDBOX_GITHUB_META_TTL_SECS window -- converting "network cost bounded by TTL" into "network cost scales with caller frequency" in this failure mode, on commands (start/enter) that are typically a session''s most frequent. Recommendation: distinguish a cache-write failure from a cache miss (e.g. log once via qecho on write failure, or track a short-lived sentinel) so a persistently-unwritable cache directory doesn''t force a live fetch on every invocation.'
+    - title: 'Pre-existing (not introduced by this task): q'
+      id: DfUj
+      date: "2026-09-24"
+      tags:
+        - type:ambiguity
+        - plan/phase:github-cidr-hardening
+        - plan/slug:github-cidr-hardening
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Pre-existing (not introduced by this task): qecho() writes to stdout, not stderr, and resolve_github_cidrs()''s only call site captures its stdout via command substitution. Both the pre-existing ''could not fetch'' warning and this task''s new cache-write-failure warning would leak into AI_SANDBOX_GITHUB_CIDRS''s value if QUIET were ever 0 for create/start/enter/up/fix-ssh. Currently unreachable (no CLI flag sets QUIET=0 for those commands today), so out of scope for this task; would need a redesign of how this function''s informational output reaches the terminal.'
+    - title: Two pre-existing, unrelated make test.integra
+      id: b9Ke
+      date: "2026-09-24"
+      tags:
+        - type:ambiguity
+        - plan/phase:github-cidr-hardening
+        - plan/slug:github-cidr-hardening
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Two pre-existing, unrelated make test.integration failures beyond the already-known docker_proxy_dropped_profile_spec.sh: docker_proxy_start_drift_spec.sh fails identically against both original and batched-restore versions (likely same root cause task 5 investigates, but task 5''s doc only names the dropped-profile spec explicitly); config_overlay_ownership_spec.sh failed once in the full-suite run but did not reproduce on a targeted re-run — an intermittent flake unrelated to this task''s scope.'
+    - title: 'Pre-existing, cross-cutting: QUIET is uncondi'
+      id: vDYY
+      date: "2026-09-24"
+      tags:
+        - type:ambiguity
+        - plan/phase:github-cidr-hardening
+        - plan/slug:github-cidr-hardening
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Pre-existing, cross-cutting: QUIET is unconditionally 1 for every ai-sandbox command today (src/utils.sh''s source-time default runs before parse_options'' Phase 5 QUIET-default logic ever applies), making the detail-command QUIET=0 branch dead code and contradicting CLAUDE.md''s ''status defaults to verbose (QUIET=0)'' line. Already known/documented elsewhere in the codebase; out of this task''s scope per its own escalation guidance. Flagging in case the manager wants to file it as its own followup.'
+    - title: Checked the context-note lead about docker_pr
+      id: 4ogo
+      date: "2026-09-24"
+      tags:
+        - type:ambiguity
+        - plan/phase:github-cidr-hardening
+        - plan/slug:github-cidr-hardening
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Checked the context-note lead about docker_proxy_start_drift_spec.sh sharing this root cause: it passed cleanly in isolation (3 examples, 0 failures) and already avoids the qecho/QUIET pitfall via a documented workaround. No fix made there (out of scope); recording as a lead result, not resolved or dismissed.'
+    - title: --quiet leaks docker-check output to stdout
+      id: ma7T
+      date: "2026-09-24"
+      tags:
+        - type:bug
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Restored/narrowed (2026-09-24, github-cidr-hardening task 005): the docker_proxy_dropped_profile_spec.sh:66 sub-case of this followup (the delete "deleted" text assertion) is now RESOLVED — task 005 root-caused it as docker volume rm/docker rm -f leaking their resource name to stdout on success (not just qecho/QUIET suppression) and fixed it by redirecting stdout on all 5 affected call sites in src/index.sh, updating the assertion to expect empty output. The broader, original issue is NOT resolved: under --quiet, several user-exec/root-exec invocations still print "Checking docker is running... confirmed." to stdout (src/utils.sh:~42 area), causing failures in test/integration/container_spec.sh (sandbox-volumes status, Bun, User UID, Firewall rules, SSH agent forwarding, DEVCONTAINER env, Config isolation) and similar failures in lifecycle_spec.sh, clean_container_spec.sh, and docker_proxy_spec.sh. This general docker-running-check stdout leak still needs its own fix, separate from the docker-rm leak task 005 addressed. Original followup ID was Trit (removed and re-filed here to reflect the partial resolution).'
