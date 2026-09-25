@@ -163,16 +163,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Deliberately not covered (outside this task''s Requirements): the user-exec-with-no-trailing-command edge case (shim now yields ''no command given''/exit 2) - confirmed expected per task 004 but not asserted anywhere in the suite.'
-    - title: make test.integration does not exit 0 as a wh
-      id: tPCZ
-      date: "2026-09-06"
-      tags:
-        - type:ambiguity
-        - plan/phase:profile-declared-mounts
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: make test.integration does not exit 0 as a whole - not new or caused by this task, already tracked in followup AQag (stale CLI grammar vs current dispatch grammar in docker_proxy_spec.sh/clean_container_spec.sh/lifecycle_spec.sh). The new spec's own contribution is fully green.
     - title: 'Related, minor: src/volume-override.sh''s _vo_'
       id: vZba
       date: "2026-09-06"
