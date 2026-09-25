@@ -64,3 +64,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 3
+          slug: drift-regression-integration-specs
+          title: Drift Regression Integration Specs
+          path: phase-03-compose-hash-drift-detection/003-drift-regression-integration-specs.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
