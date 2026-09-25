@@ -61,5 +61,6 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/quiet-mode-mount-guard-03-001
-            commit: []
+            commit:
+                - fa07c71
             merge: null
