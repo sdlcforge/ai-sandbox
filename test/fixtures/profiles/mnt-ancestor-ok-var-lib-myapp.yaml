@@ -1,0 +1,8 @@
+metadata:
+  name: mnt-ancestor-ok-var-lib-myapp
+  version: "1.0.0"
+mounts:
+  # A sibling of the reserved "/var/lib/ai-sandbox-rw", not an ancestor of it --
+  # must stay allowed.
+  - src: mnt-data/seed.txt
+    dst: /var/lib/myapp

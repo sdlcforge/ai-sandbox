@@ -1,0 +1,7 @@
+metadata:
+  name: mnt-reserved-ancestor-mnt
+  version: "1.0.0"
+mounts:
+  # "/mnt" is a strict ancestor of the reserved "/mnt/ai-sandbox".
+  - src: mnt-data/seed.txt
+    dst: /mnt

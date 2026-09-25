@@ -1,0 +1,8 @@
+metadata:
+  name: mnt-reserved-ancestor-var
+  version: "1.0.0"
+mounts:
+  # "/var" is a strict ancestor of the reserved "/var/lib/ai-sandbox-rw" (and
+  # its siblings).
+  - src: mnt-data/seed.txt
+    dst: /var

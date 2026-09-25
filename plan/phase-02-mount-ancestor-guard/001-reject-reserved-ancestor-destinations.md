@@ -57,3 +57,35 @@ This is novel work; no standard skill covers it. `bin/profile-installer.js` is h
 - After the `bin/profile-installer.js` change and a direct `node` smoke check.
 - After adding fixtures and unit examples.
 - After the spec paragraph update.
+
+## Status
+
+**Outcome:** succeeded (2026-09-25).
+
+Implemented per the Requirements and the scoping decision recorded in `plan/notes/reserved-ancestor-scoping.md`. `reservedMountDestination()` (`bin/profile-installer.js`) now also rejects a `dst` (literal or alias-resolved) that is a strict ancestor of any reserved destination. The rejected-ancestor set is derived from `RESERVED_MOUNT_PREFIXES` plus a new `homeReservedExactDestinations()` helper (hoisting `${HOME}/.claude` and `${HOME}/.config` into one shared list, per Requirement 2), via two new helpers: `allReservedDestinations()` and `reservedDestinationBelowAncestor()`. The ancestor rejection carries a distinct error message (still containing the substring `reserved destination`, naming the declared `dst` and the reserved destination it is an ancestor of, with the existing "resolves it to ..." clause added when the hit came through the alias table).
+
+Added 13 new fixtures under `test/fixtures/profiles/` (`mnt-reserved-ancestor-*` for the 8 rejected cases — `/`, `/run`, `/var/run` (alias), `/var`, `/var/lib`, `/mnt`, `${HOME}`, and the parent of the fixture `${HOME}` via a `${HOME}/..` dst — and `mnt-ancestor-ok-*` for the 5 accepted siblings/descendants: `/run/myapp`, `/var/lib/myapp`, `/mnt/data`, `/var/lock`, `${HOME}/projects`), and 13 corresponding unit examples in `test/unit/profile_installer_spec.sh`'s reserved-destination group. All prior examples in that group still pass unchanged.
+
+Updated `docs/ai-sandbox-profiles-spec.md`'s "Reserved and skipped destinations" section (the "Rejected at validation time" paragraph and the alias paragraph following it) and the `RESERVED_MOUNT_PREFIXES` comment block in `bin/profile-installer.js` to describe the new ancestor rule and its rationale.
+
+**Validation:** `make test.unit` (765 examples, 0 failures), `shellspec test/unit/profile_installer_spec.sh` standalone (65 examples, 0 failures), `make lint` (clean), and the direct `node bin/profile-installer.js --output json <fixture>` checks for every new fixture (all rejected fixtures exit nonzero with `reserved destination` in stderr; all accepted fixtures exit 0 with `"dst":"<declared path>"` in the JSON) — all green. `git diff --stat` touches only `bin/profile-installer.js`, `test/unit/profile_installer_spec.sh`, the new fixtures under `test/fixtures/profiles/`, and `docs/ai-sandbox-profiles-spec.md` (plus this task document); nothing under `src/` changed.
+
+**Affected source files:**
+- `bin/profile-installer.js`
+- `test/unit/profile_installer_spec.sh`
+- `test/fixtures/profiles/mnt-reserved-ancestor-root.yaml`
+- `test/fixtures/profiles/mnt-reserved-ancestor-run.yaml`
+- `test/fixtures/profiles/mnt-reserved-ancestor-var-run.yaml`
+- `test/fixtures/profiles/mnt-reserved-ancestor-var.yaml`
+- `test/fixtures/profiles/mnt-reserved-ancestor-var-lib.yaml`
+- `test/fixtures/profiles/mnt-reserved-ancestor-mnt.yaml`
+- `test/fixtures/profiles/mnt-reserved-ancestor-home.yaml`
+- `test/fixtures/profiles/mnt-reserved-ancestor-home-parent.yaml`
+- `test/fixtures/profiles/mnt-ancestor-ok-run-myapp.yaml`
+- `test/fixtures/profiles/mnt-ancestor-ok-var-lib-myapp.yaml`
+- `test/fixtures/profiles/mnt-ancestor-ok-mnt-data.yaml`
+- `test/fixtures/profiles/mnt-ancestor-ok-var-lock.yaml`
+- `test/fixtures/profiles/mnt-ancestor-ok-home-projects.yaml`
+- `docs/ai-sandbox-profiles-spec.md`
+
+No assumptions in `## Assumptions` were contradicted; both were relied on as stated (Docker's parent-before-child nested-bind ordering, and `${HOME}` parity between host and container).
