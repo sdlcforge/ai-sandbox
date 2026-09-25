@@ -29,4 +29,14 @@ phases:
     - number: 2
       slug: mount-ancestor-guard
       title: Reserved Mount Ancestor Guard
-      tasks: []
+      tasks:
+        - number: 1
+          slug: reject-reserved-ancestor-destinations
+          title: Reject Reserved Ancestor Destinations
+          path: phase-02-mount-ancestor-guard/001-reject-reserved-ancestor-destinations.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
