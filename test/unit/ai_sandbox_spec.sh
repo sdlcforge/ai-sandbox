@@ -5488,6 +5488,27 @@ EOF
       The status should be success
     End
 
+    It 'discovers and records real skills/hooks/agents entries in the written YAML (regression: bgCr/QyPz -- _cp_entries_to_json() nameref bash-3.2 incompatibility)'
+      # The example above only exercises the empty-discovery case, which is
+      # exactly how the `local -n` nameref bug in _cp_entries_to_json()
+      # (bash 4.3+ only, throws under macOS system bash 3.2) went unnoticed:
+      # an empty array still produces a (correct) empty JSON array either
+      # way. Populate real discoverable files here so a profile that
+      # actually has skills/hooks/agents entries is covered too.
+      mkdir -p "${TMPDIR_CP}/.claude/skills" "${TMPDIR_CP}/.claude/hooks" "${TMPDIR_CP}/.claude/agents"
+      touch "${TMPDIR_CP}/.claude/skills/my-skill.md"
+      touch "${TMPDIR_CP}/.claude/hooks/my-hook.sh"
+      touch "${TMPDIR_CP}/.claude/agents/my-agent.md"
+      output_file="${TMPDIR_CP}/populated-profile.yaml"
+      docker() { return 1; }
+      When call profiles_create populated --output "${output_file}"
+      The output should include 'Created profile:'
+      The status should be success
+      The contents of file "${output_file}" should include 'my-skill.md'
+      The contents of file "${output_file}" should include 'my-hook.sh'
+      The contents of file "${output_file}" should include 'my-agent.md'
+    End
+
     It 'errors when the name is missing'
       When run profiles_create "" --output /tmp/nope.yaml
       The status should be failure

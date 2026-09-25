@@ -405,13 +405,21 @@ function profiles_create() {
     mkdir -p "${output_dir}"
 
     # --- Build JSON data structure passed to node / js-yaml ---
-    # Helper: convert a nameref array of "src<TAB>dst" entries to a JSON array.
+    # Helper: convert "src<TAB>dst" entries to a JSON array. Takes the entries
+    # as positional args ($@) rather than an array *name* -- `local -n`
+    # nameref indirection is bash 4.3+ only and throws under macOS system
+    # bash 3.2 (bin/ai-sandbox.sh's shebang target); passing values instead
+    # of array names sidesteps the need for indirection entirely, same as
+    # this file's other bash-3.2 workarounds above (the while-read sort loop
+    # in do_profiles_list() avoiding mapfile/readarray, and the linear-scan
+    # dedup in _profiles_collect_dir() avoiding associative arrays). "$@" is
+    # nounset-safe when empty, so no `${arr[@]+"${arr[@]}"}` guard is needed
+    # here the way it is for direct array expansions elsewhere in this file.
     _cp_entries_to_json() {
-        local -n _arr=$1
         local json="["
         local first=true
         local entry src dst
-        for entry in "${_arr[@]+"${_arr[@]}"}"; do
+        for entry in "$@"; do
             src="${entry%%$'\t'*}"
             dst="${entry##*$'\t'}"
             if [ "${first}" = "true" ]; then
@@ -431,9 +439,9 @@ function profiles_create() {
     }
 
     local skills_json hooks_json agents_json plugins_json
-    skills_json="$(_cp_entries_to_json skill_entries)"
-    hooks_json="$(_cp_entries_to_json hook_entries)"
-    agents_json="$(_cp_entries_to_json agent_entries)"
+    skills_json="$(_cp_entries_to_json "${skill_entries[@]+"${skill_entries[@]}"}")"
+    hooks_json="$(_cp_entries_to_json "${hook_entries[@]+"${hook_entries[@]}"}")"
+    agents_json="$(_cp_entries_to_json "${agent_entries[@]+"${agent_entries[@]}"}")"
 
     # Build plugins JSON array
     plugins_json="["
