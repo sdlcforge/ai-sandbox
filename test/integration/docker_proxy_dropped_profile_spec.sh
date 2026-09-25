@@ -64,11 +64,12 @@ PROFILE_YAML
     The status should be success
     The stderr should include "dropping restored profile '${CUSTOM_PROFILE_NAME}'"
     # No stdout confirmation-text assertion here (task
-    # phase-01-github-cidr-hardening/005, followup olny): QUIET is
-    # unconditionally 1 for `delete` (src/utils.sh's own default, never
-    # overridden for this verb -- see test/unit/ai_sandbox_spec.sh's
-    # "command dispatch" Describe blocks, which document this same
-    # established behavior for delete/stop/clean), so the qecho'd "Sandbox
+    # phase-01-github-cidr-hardening/005, followup olny): the call above
+    # passes `--quiet` explicitly, and even without it `delete` would still
+    # default to QUIET=1 via parse_options() Phase 5 (src/options.sh --
+    # see test/unit/ai_sandbox_spec.sh's "command dispatch" Describe blocks,
+    # which document this same established behavior for delete/stop/clean),
+    # so the qecho'd "Sandbox
     # ... deleted." line never prints and asserting on it was never actually
     # exercising this test's regression target. "The output should equal
     # ''" instead positively asserts the fix this task made: `docker volume

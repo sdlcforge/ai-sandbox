@@ -78,3 +78,81 @@ This is novel work; no standard skill covers it. Work through the Requirements i
 - After the `src/utils.sh` and `src/options.sh` wiring change, with the unit suite green.
 - After adding the vDYY regression examples.
 - After the comment rewording sweep.
+
+## Status
+
+**Outcome:** succeeded. 2026-09-24.
+
+**Wiring change.** `src/utils.sh:4`'s source-time line now resets `QUIET` to
+the empty string (`export QUIET=`, still exported) instead of `export
+QUIET=1`, so Phase 5 of `parse_options()` (`src/options.sh`) is the only
+place that decides the default. Both `-z "${QUIET}"` guards in
+`src/options.sh` (help early-return and Phase 5 proper) are now nounset-safe
+(`-z "${QUIET:-}"`). `qecho()` and `download_tool()` now read QUIET via `[
+"${QUIET:-1}" = "0" ]`, treating empty/unset/non-numeric as quiet.
+`do_clean_images()`'s inverted check (`src/utils.sh`, `do_clean_images`) was
+left untouched, per Requirement 3 (task 002 owns it).
+
+**Validation summary (all green):**
+- `make build`: succeeds.
+- `make lint`: passes (no new shellcheck disables were needed).
+- `make test.unit`: 750 examples, 0 failures (747 pre-existing + 3 new vDYY
+  regression examples), run as its own invocation.
+- Direct probe (sourcing `src/index.sh` with `__SOURCED__=1`, stubbing
+  `docker` so `instance_exists` resolves): `parse_options foo detail` ->
+  `QUIET=0`; `parse_options foo detail --json` -> `QUIET=1`; `parse_options
+  foo user-exec true` -> `QUIET=1`; `parse_options foo stop` -> `QUIET=1`;
+  the same `foo stop` probe with `QUIET=0` exported in the calling
+  environment beforehand still yields `QUIET=1`.
+- `grep -n 'QUIET' src/*.sh | grep -E '\-eq|\-ne'` -> only
+  `src/utils.sh`'s `do_clean_images()` line remains (task 002's scope).
+- `grep -rn 'unconditional' src/ test/ | grep -i quiet` -> no matches.
+
+**vDYY regression coverage (`test/unit/ai_sandbox_spec.sh`, new Describe
+"QUIET real source-time default (regression: vDYY)"):** three new examples
+that do not pre-clear `QUIET`, unlike every pre-existing Phase-5 example.
+Verified failure-then-pass directly: with `src/utils.sh`/`src/options.sh`
+reverted to their pre-fix content (`git show HEAD:...`) and rebuilt, the
+"detail yields QUIET=0" example failed (`expected: 0, got: 1`), the other
+two passed unaffected (neither depends on the bug being present); with the
+fix restored and rebuilt, all three pass. The third example ("an exported
+caller QUIET=0 does not leak into a non-detail verb, end to end") drives the
+real built `bin/ai-sandbox.sh` as a subprocess (`When run script`) with
+`QUIET=0` exported beforehand, because this spec file's own top-level
+`Include` (line 6) already runs the source-time reset once before any
+example body executes, so a same-process re-source would double-source the
+rollup and collide with its `readonly FORWARDING_VERBS` declaration.
+
+**Blast radius (Requirement 7), confirmed empirically.** Ran the built
+`bin/ai-sandbox.sh` twice against a stubbed `docker` (via `PATH`), once as
+plain `detail` (new default `QUIET=0`) and once as `detail --quiet`
+(`QUIET=1`), and diffed stdout/stderr: byte-for-byte identical in both
+streams. `do_status` (`src/status.sh`) prints exclusively via plain
+`echo`/`printf`, never `qecho`, and `src/status.sh`/`src/profiles.sh`
+contain no `qecho` call at all, matching the investigation note's
+prediction. No newly-visible noise; the fix changes no visible output for
+any command.
+
+**Comment rewording (Requirement 6).** Reworded the "unconditional QUIET=1
+default" claims to point at `parse_options()` Phase 5 instead, at:
+`src/claude-credentials.sh` (~551, ~796), `test/unit/ai_sandbox_spec.sh`
+(~7204, ~7644, ~7994), and `test/integration/docker_proxy_dropped_profile_spec.sh`
+(~68, which also now notes the site actually forces `QUIET=1` via an
+explicit `--quiet` flag on top of the Phase-5 default). The task doc's other
+listed sites in `test/unit/ai_sandbox_spec.sh` (~6411, ~6429, ~6438, ~6513,
+~6646) were inspected and found already accurate -- each already cites
+"`parse_options()` Phase 5" rather than claiming an unconditional
+`src/utils.sh` default -- so they were left unchanged.
+
+**Assumptions applied.** Used the detail-only reading of "verbose by
+default" (task doc's own Assumptions section): `src/options.sh`'s own
+header comment states "`detail` is the sole spelling for the status-report
+verb -- there is no remaining alias or normalization step," and nothing in
+the codebase suggests a broader "every command verbose by default" reading
+was ever intended. No evidence for the broader reading was found; the
+narrower fix was implemented as specified.
+
+**Affected files:** `src/utils.sh`, `src/options.sh`,
+`src/claude-credentials.sh`, `test/unit/ai_sandbox_spec.sh`,
+`test/integration/docker_proxy_dropped_profile_spec.sh`,
+`plan/phase-01-quiet-wiring/001-fix-quiet-default-wiring.md` (this file).
