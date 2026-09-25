@@ -1,0 +1,7 @@
+metadata:
+  name: mnt-reserved-ancestor-run
+  version: "1.0.0"
+mounts:
+  # "/run" is a strict ancestor of the reserved "/run/ai-sandbox".
+  - src: mnt-data/seed.txt
+    dst: /run

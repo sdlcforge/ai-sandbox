@@ -1,0 +1,8 @@
+metadata:
+  name: mnt-ancestor-ok-home-projects
+  version: "1.0.0"
+mounts:
+  # A sibling of the reserved "${HOME}/.claude", not an ancestor of it -- must
+  # stay allowed.
+  - src: mnt-data/seed.txt
+    dst: "${HOME}/projects"

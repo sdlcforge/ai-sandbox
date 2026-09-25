@@ -528,6 +528,130 @@ Describe 'bin/profile-installer.js'
       The output should include '.claude/plugins/x'
     End
 
+    It 'rejects a dst of "/", a strict ancestor of every reserved destination'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-reserved-ancestor-root
+      }
+      When run run_from_fixtures
+      The status should be failure
+      The stderr should include 'reserved destination'
+    End
+
+    It 'rejects a dst of "/run", a strict ancestor of the reserved "/run/ai-sandbox"'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-reserved-ancestor-run
+      }
+      When run run_from_fixtures
+      The status should be failure
+      The stderr should include 'reserved destination'
+    End
+
+    It 'rejects a dst of "/var/run", which resolves via alias to "/run", a strict ancestor of the reserved "/run/ai-sandbox"'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-reserved-ancestor-var-run
+      }
+      When run run_from_fixtures
+      The status should be failure
+      The stderr should include 'reserved destination'
+      The stderr should include 'resolves it to "/run"'
+    End
+
+    It 'rejects a dst of "/var", a strict ancestor of the reserved "/var/lib/ai-sandbox-rw"'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-reserved-ancestor-var
+      }
+      When run run_from_fixtures
+      The status should be failure
+      The stderr should include 'reserved destination'
+    End
+
+    It 'rejects a dst of "/var/lib", a strict ancestor of the reserved "/var/lib/ai-sandbox-rw"'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-reserved-ancestor-var-lib
+      }
+      When run run_from_fixtures
+      The status should be failure
+      The stderr should include 'reserved destination'
+    End
+
+    It 'rejects a dst of "/mnt", a strict ancestor of the reserved "/mnt/ai-sandbox"'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-reserved-ancestor-mnt
+      }
+      When run run_from_fixtures
+      The status should be failure
+      The stderr should include 'reserved destination'
+    End
+
+    It 'rejects a dst of "${HOME}", a strict ancestor of the reserved "${HOME}/.claude"'
+      run_from_fixtures() {
+        cd "$fixtures" && HOME="${fixtures}/mnt-home" node "$installer" --output json mnt-reserved-ancestor-home
+      }
+      When run run_from_fixtures
+      The status should be failure
+      The stderr should include 'reserved destination'
+    End
+
+    It 'rejects a dst that is the parent directory of HOME, also a strict ancestor of the reserved "${HOME}/.claude"'
+      run_from_fixtures() {
+        cd "$fixtures" && HOME="${fixtures}/mnt-home" node "$installer" --output json mnt-reserved-ancestor-home-parent
+      }
+      When run run_from_fixtures
+      The status should be failure
+      The stderr should include 'reserved destination'
+    End
+
+    It 'allows a dst of "/run/myapp", a sibling (not ancestor) of the reserved "/run/ai-sandbox"'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-ancestor-ok-run-myapp
+      }
+      When run run_from_fixtures
+      The status should be success
+      The output should include '"dst":"/run/myapp"'
+    End
+
+    It 'allows a dst of "/var/lib/myapp", a sibling (not ancestor) of the reserved "/var/lib/ai-sandbox-rw"'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-ancestor-ok-var-lib-myapp
+      }
+      When run run_from_fixtures
+      The status should be success
+      The output should include '"dst":"/var/lib/myapp"'
+    End
+
+    It 'allows a dst of "/mnt/data", a sibling (not ancestor) of the reserved "/mnt/ai-sandbox"'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-ancestor-ok-mnt-data
+      }
+      When run run_from_fixtures
+      The status should be success
+      The output should include '"dst":"/mnt/data"'
+    End
+
+    It 'allows a dst of "/var/lock", whose alias-resolved form "/run/lock" is not a strict ancestor of any reserved destination'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-ancestor-ok-var-lock
+      }
+      When run run_from_fixtures
+      The status should be success
+      The output should include '"dst":"/var/lock"'
+    End
+
+    It 'allows a dst of "${HOME}/projects", a sibling (not ancestor) of the reserved "${HOME}/.claude"'
+      run_from_fixtures() {
+        cd "$fixtures" && node "$installer" --output json mnt-ancestor-ok-home-projects \
+          | node -e "
+            const d = JSON.parse(require('fs').readFileSync(0,'utf8'));
+            const os = require('os');
+            const expected = os.homedir() + '/projects';
+            process.stdout.write(String(d.mounts.some((m) => m.dst === expected)));
+          "
+      }
+      When call run_from_fixtures
+      The status should be success
+      The output should equal 'true'
+    End
+
     It 'rejects a dst containing a colon'
       run_from_fixtures() {
         cd "$fixtures" && node "$installer" --output json mnt-bad-char-dst

@@ -1,0 +1,8 @@
+metadata:
+  name: mnt-ancestor-ok-run-myapp
+  version: "1.0.0"
+mounts:
+  # A sibling of the reserved "/run/ai-sandbox", not an ancestor of it -- must
+  # stay allowed.
+  - src: mnt-data/seed.txt
+    dst: /run/myapp
