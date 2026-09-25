@@ -43,6 +43,6 @@ shellspec test/unit/ai_sandbox_spec.sh -e 'pattern' # one example
 - Edit `src/` modules, not `bin/ai-sandbox.sh`. Run `make build` after edits.
 - Shellcheck must pass. When disabling a check, include an inline reason comment.
 - `qecho` respects `QUIET` — use it for informational output, plain `echo`/`printf` for errors and output that must always show.
-- `status` defaults to verbose (`QUIET=0`) but goes silent under `--json` or `--test-check`.
+- `detail` defaults to verbose (`QUIET=0`) but goes silent under `--json` or `--test-check`.
 - Plugin-name matching in `plugin-conflicts.sh` is deliberately strict (path component / argv token, not substring) to avoid false positives like env vars such as `CURSOR_WORKSPACE_LABEL=github-toolkit` matching a `github` plugin. Preserve this when extending the check.
 - **Never use `git stash` inside a task worktree.** This repo routinely runs many concurrent `git worktree`s sharing one `.git` directory (e.g. Flow-managed task-agent dispatch). `git stash` operates on a single repo-wide `refs/stash`, not per-worktree, so a `stash`/`pop` in one worktree can silently apply — or be overwritten by — a *different*, concurrently-running worktree's uncommitted WIP. Use direct file Read/Write-based content swaps, or a worktree-local mechanism (e.g. a scratch commit + `reset`), instead.
