@@ -1,10 +1,18 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2086 # we want word splitting for 'COMPOSE_FILES'
 
-export QUIET=1 # default — overridden by parse_options
+# Reset (never inherit) rather than default to 1: a caller-exported QUIET
+# (e.g. QUIET=0 or QUIET=yes in the invoking shell) must not leak into
+# ai-sandbox's own verbosity decision. Still exported so it is visible to
+# every sourced module and to `set -u` reads before parse_options runs.
+# parse_options() Phase 5 (src/options.sh) is what actually decides the
+# default (QUIET=0 for `detail`, QUIET=1 otherwise) once it sees this empty.
+export QUIET=
 
+# Treats empty, unset, or non-numeric QUIET as quiet (fail-safe default),
+# and works under `set -u` since ${QUIET:-1} always yields a value.
 function qecho() {
-    if [ ${QUIET} -eq 0 ]; then echo "$@"; fi
+    if [ "${QUIET:-1}" = "0" ]; then echo "$@"; fi
 }
 
 # Returns the container name for the current SANDBOX_NAME.
@@ -57,7 +65,7 @@ function download_tool() {
     local file=$2
     if [ ! -f "${TOOL_CACHE_DIR}/${file}" ]; then
         qecho "Downloading ${file}..."
-        if [ ${QUIET} -eq 0 ]; then
+        if [ "${QUIET:-1}" = "0" ]; then
             curl -f -SL "${url}" -o "${TOOL_CACHE_DIR}"/"${file}"
         else
             curl --progress-bar -f -SL "${url}" -o "${TOOL_CACHE_DIR}"/"${file}"
