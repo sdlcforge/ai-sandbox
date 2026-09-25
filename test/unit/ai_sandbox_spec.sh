@@ -71,6 +71,60 @@ Describe 'ai-sandbox.sh'
     End
   End
 
+  Describe 'resolve_and_download_tools()'
+    # Followup C35w: a bare `curl ... | jq ...` pipe's `$?` reflects only
+    # jq's exit status (jq exits 0 on the empty stdin a failed curl
+    # produces), so a curl failure used to be silently swallowed rather than
+    # triggering the `|| <fallback-to-cache>` branch. curl/jq are mocked
+    # here to simulate that failure (e.g. a GitHub API rate-limit); the real
+    # download_tool is stubbed out to keep this test network-free.
+    setup() {
+      export TOOL_CACHE_DIR="$(mktemp -d)"
+      export HOST_HOME="$(mktemp -d)"
+      export HOST_ARCH="arm64"
+      touch "${HOST_HOME}/.claude.json"
+      download_tool() { :; }
+      curl() { return 22; }
+      jq() { return 0; }
+    }
+    cleanup() {
+      rm -rf "${TOOL_CACHE_DIR}" "${HOST_HOME}"
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'falls back to the cached version on curl failure, even when the caller has not set pipefail'
+      touch "${TOOL_CACHE_DIR}/bun-install-1.2.3.sh"
+      touch "${TOOL_CACHE_DIR}/git-delta_9.9.9_${HOST_ARCH}.deb"
+      touch "${TOOL_CACHE_DIR}/go9.9.9.linux-${HOST_ARCH}.tar.gz" # upstream go versions already carry the "go" prefix
+      touch "${TOOL_CACHE_DIR}/nvm-install-9.9.9.sh"
+      touch "${TOOL_CACHE_DIR}/zsh-in-docker-9.9.9.sh"
+      touch "${TOOL_CACHE_DIR}/golangci-lint-install-9.9.9.sh"
+      touch "${TOOL_CACHE_DIR}/s6-overlay-noarch-9.9.9.tar.xz"
+      # Simulate a caller that hasn't already enabled pipefail (index.sh
+      # does, but this proves resolve_and_download_tools() no longer
+      # depends on that -- see its own pipefail scoping).
+      set +o pipefail
+      When call resolve_and_download_tools
+      The status should be success
+      The variable BUN_VERSION should eq '1.2.3'
+      The variable GIT_DELTA_VERSION should eq '9.9.9'
+      The variable GO_VERSION should eq 'go9.9.9'
+      The variable NVM_VERSION should eq '9.9.9'
+      The variable ZSH_IN_DOCKER_VERSION should eq '9.9.9'
+      The variable GOLANGCI_LINT_VERSION should eq '9.9.9'
+      The variable S6_OVERLAY_VERSION should eq '9.9.9'
+    End
+
+    It 'fails closed with a clear error when curl fails and no cached fallback exists'
+      set +o pipefail
+      When call resolve_and_download_tools
+      The status should be failure
+      The stderr should include 'could not resolve'
+      The stderr should include 'BUN_VERSION'
+    End
+  End
+
   Describe 'profile_image_suffix()'
     # The suffix now folds in a digest of $HOME (task phase-01/001) so two
     # builds with the same profile composition but a different effective

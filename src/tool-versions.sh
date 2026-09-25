@@ -7,6 +7,23 @@
 # most recent cached version on failure (rate-limit, offline, etc.). Exports the
 # *_VERSION and *_TAR/*_DEB/*_SH names that the Dockerfile build expects.
 function resolve_and_download_tools() {
+    # Scope `pipefail` to this function rather than relying solely on the
+    # caller having already set it (index.sh does, via its own top-level
+    # `set -euo pipefail`, but this file is also sourced/exercised in
+    # isolation -- e.g. by unit tests) -- followup C35w: without pipefail, a
+    # bare `curl ... | jq ...` pipe's `$?` reflects only jq's exit status,
+    # and jq happily exits 0 on the empty stdin a failed curl produces (a
+    # GitHub API rate-limit, a network hiccup, etc.), so the `|| <fallback-
+    # to-cache>` branch below never ran and *_VERSION silently resolved to
+    # an empty string -- a later download then 404s on a bogus URL built
+    # from that empty version. Restored via `shopt -po`/`eval` rather than
+    # bash 4.4's `local -` (which macOS's stock bash 3.2 -- this function
+    # also runs host-side -- rejects outright) so this is a purely local
+    # effect that never leaks pipefail into the caller.
+    local __tv_restore_pipefail
+    __tv_restore_pipefail="$(shopt -po pipefail)"
+    set -o pipefail
+
     BUN_VERSION=$(curl -fsL https://api.github.com/repos/oven-sh/bun/releases/latest | jq -r .name | cut -d' ' -f2 || \
         basename "$(ls -1 "${TOOL_CACHE_DIR}"/bun-install-*.sh | sort -V | tail -n1)" .sh | sed 's/bun-install-//')
     export BUN_VERSION
@@ -28,6 +45,23 @@ function resolve_and_download_tools() {
     S6_OVERLAY_VERSION=$(curl -fsL https://api.github.com/repos/just-containers/s6-overlay/releases/latest | jq -r .tag_name | sed 's/^v//' || \
         basename "$(ls -1 "${TOOL_CACHE_DIR}"/s6-overlay-noarch-*.tar.xz | sort -V | tail -n1)" | sed 's/s6-overlay-noarch-\(.*\)\.tar\.xz/\1/')
     export S6_OVERLAY_VERSION
+
+    # Fail closed rather than silently continuing to download with a bogus
+    # (empty) version: pipefail above makes a curl failure correctly trigger
+    # the cache fallback, but a fresh/never-populated cache (e.g. first run,
+    # hit by a rate-limit before anything was ever cached) has nothing to
+    # fall back to either -- that's a real "we don't know what version to
+    # install" state, not something to paper over with an empty string that
+    # only surfaces as a confusing 404 later.
+    local __tv_version_var
+    for __tv_version_var in BUN_VERSION GIT_DELTA_VERSION GO_VERSION NVM_VERSION \
+        ZSH_IN_DOCKER_VERSION GOLANGCI_LINT_VERSION S6_OVERLAY_VERSION; do
+        if [ -z "${!__tv_version_var}" ]; then
+            echo "ai-sandbox: could not resolve ${__tv_version_var} (GitHub fetch failed and no cached fallback was found in ${TOOL_CACHE_DIR}); refusing to continue with an unknown tool version" 1>&2
+            eval "${__tv_restore_pipefail}"
+            return 1
+        fi
+    done
 
     export S6_NOARCH_TAR=s6-overlay-noarch-${S6_OVERLAY_VERSION}.tar.xz
     # Map HOST_ARCH to s6-overlay naming convention (arm64 -> aarch64)
@@ -51,4 +85,6 @@ function resolve_and_download_tools() {
 
     # Copy .claude.json into build context (Docker COPY can't access files outside context)
     cp ${HOST_HOME}/.claude.json ${TOOL_CACHE_DIR}/.claude.json
+
+    eval "${__tv_restore_pipefail}"
 }
