@@ -42,6 +42,7 @@ phases:
           path: phase-02-mount-ancestor-guard/001-reject-reserved-ancestor-destinations.md
           done: false
           tier: sonnet-med
+          digest: Extended reservedMountDestination() in bin/profile-installer.js to reject a dst (literal or alias-resolved) that is a strict ancestor of any reserved destination, computing the rejected-ancestor set from the existing RESERVED_MOUNT_PREFIXES plus a newly-hoisted home-exact-destinations list so the two checks can't drift apart. Added a distinct ancestor error message (still containing 'reserved destination', naming the declared dst and the reserved destination it would contain, with the alias resolves-to clause preserved) and 13 new fixture profiles plus matching unit examples covering the required rejected set and accepted set. Updated the spec's 'Reserved and skipped destinations' section and the RESERVED_MOUNT_PREFIXES comment block to match. No changes outside the task's declared scope; nothing under src/ touched.
           git:
             branch: plan/quiet-mode-mount-guard-02-001
             commit:
