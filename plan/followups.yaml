@@ -163,16 +163,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Deliberately not covered (outside this task''s Requirements): the user-exec-with-no-trailing-command edge case (shim now yields ''no command given''/exit 2) - confirmed expected per task 004 but not asserted anywhere in the suite.'
-    - title: 'Pre-existing, unrelated to this task: 7 faili'
-      id: Bw8c
-      date: "2026-09-06"
-      tags:
-        - type:ambiguity
-        - plan/phase:mirror-mode-credentials
-        - plan/slug:flow-claude-ai-sandbox
-        - priority:unspecified
-        - effort:unspecified
-      text: 'Pre-existing, unrelated to this task: 7 failing unit examples at this worktree''s start-of-task baseline (assert on qecho stdout suppressed by QUIET=1) - this was cut before a concurrent task''s fix for this exact issue merged; will resolve on the next pull-forward. This task''s own new examples deliberately assert only on stderr/docker-argv/filesystem state so they''re unaffected.'
     - title: make test.integration does not exit 0 as a wh
       id: tPCZ
       date: "2026-09-06"
