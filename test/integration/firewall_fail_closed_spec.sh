@@ -71,10 +71,10 @@ Describe 'firewall fail-closed halt (FCGy, S6_BEHAVIOUR_IF_STAGE2_FAILS=2)' inte
   # build the default composition if none exists yet. Echoes the image ref.
   resolve_ai_sandbox_image() {
     local img
-    img="$(docker images --filter 'reference=ai-sandbox:*' --format '{{.Repository}}:{{.Tag}}' | head -n1)"
+    img="$(docker images --filter 'reference=ai-sandbox:*' --format '{{.CreatedAt}}|{{.Repository}}:{{.Tag}}' | sort -r | head -n1 | cut -d'|' -f2)"
     if [ -z "${img}" ]; then
       AI_SANDBOX_SKIP_PLUGIN_CHECK=1 ./bin/ai-sandbox.sh build --quiet >/dev/null 2>&1 || return 1
-      img="$(docker images --filter 'reference=ai-sandbox:*' --format '{{.Repository}}:{{.Tag}}' | head -n1)"
+      img="$(docker images --filter 'reference=ai-sandbox:*' --format '{{.CreatedAt}}|{{.Repository}}:{{.Tag}}' | sort -r | head -n1 | cut -d'|' -f2)"
     fi
     [ -n "${img}" ] || return 1
     printf '%s\n' "${img}"
