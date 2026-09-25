@@ -19,7 +19,17 @@ phases:
     - number: 2
       slug: ssh-socket-pinning
       title: SSH Socket Pinning
-      tasks: []
+      tasks:
+        - number: 1
+          slug: pin-ssh-bind-source
+          title: Pin SSH Bind Source
+          path: phase-02-ssh-socket-pinning/001-pin-ssh-bind-source.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 3
       slug: compose-hash-drift-detection
       title: Compose Hash Drift Detection
