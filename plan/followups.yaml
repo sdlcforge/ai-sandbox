@@ -310,16 +310,6 @@ items:
         - plan/slug:decided-followups
         - effort:unspecified
       text: '[minor+suggestion, phase-02 gate re-run, within an already-accepted residual] Two optional hardenings for wait_for_container_ready()''s marker-freshness check (src/utils.sh), both within the explicitly-accepted in-container-root-forgery residual (docs/architecture.md, "Binding the marker to this boot" - see the 2026-09-23 correction describing the actual scope): (1) the mtime comparison follows symlinks and accepts a future-dated marker, letting a single in-container-root forgery persist across multiple later lifecycles rather than just the boot that planted it - cheap reader-side hardening: reject non-regular-file markers (`[ -f "$2" ] && [ ! -L "$2" ]`) and add an upper bound (`marker_epoch <= now`); have 12-mark-boot-complete rm -f a planted symlink before writing instead of following it. A more thorough but scope-changing fix would bind the marker by content (container ID) rather than mtime, but that requires changing the marker producer, which task 005 explicitly scoped out - would need a decision if pursued. (2) Both timestamps are truncated to whole seconds, so an undetected recreate starting within the same wall-clock second as the old boot''s marker write is not caught (narrow window, requires a concurrent launcher invocation) - GNU date/stat support sub-second precision if this is ever tightened; the content-binding fix in (1) would remove this too. Neither is reachable by anyone without root inside the container already, and egress stays default-deny once the sidecar''s baseline commits regardless.'
-    - title: Cache-write failure not distinguished
-      id: dFNK
-      date: "2026-09-24"
-      tags:
-        - plan/phase:phase-03-github-egress-robustness
-        - plan/slug:lifecycle-egress-fixes
-        - type:optimization
-        - priority:unspecified
-        - effort:unspecified
-      text: '[phase-03-github-egress-robustness, efficiency review] src/github-ranges.sh''s resolve_github_cidrs() treats "no cache file" and "cache write failed" identically -- both fall through to a live fetch, and a successful fetch''s cache-write result is discarded (`_github_ranges_write_cache ... || true`) with no distinction surfaced to the caller. If the cache directory (${XDG_CACHE_HOME:-$HOME/.cache}/ai-sandbox) is not writable (read-only $HOME, restricted sandbox, permission error, full disk), the cache file never gets created, so every subsequent invocation of create/start/enter/up/fix-ssh repeats the full curl fetch instead of paying it once per AI_SANDBOX_GITHUB_META_TTL_SECS window -- converting "network cost bounded by TTL" into "network cost scales with caller frequency" in this failure mode, on commands (start/enter) that are typically a session''s most frequent. Recommendation: distinguish a cache-write failure from a cache miss (e.g. log once via qecho on write failure, or track a short-lived sentinel) so a persistently-unwritable cache directory doesn''t force a live fetch on every invocation.'
     - title: 'Pre-existing (not introduced by this task): q'
       id: DfUj
       date: "2026-09-24"
