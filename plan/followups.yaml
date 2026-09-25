@@ -310,16 +310,6 @@ items:
         - plan/slug:decided-followups
         - effort:unspecified
       text: '[minor+suggestion, phase-02 gate re-run, within an already-accepted residual] Two optional hardenings for wait_for_container_ready()''s marker-freshness check (src/utils.sh), both within the explicitly-accepted in-container-root-forgery residual (docs/architecture.md, "Binding the marker to this boot" - see the 2026-09-23 correction describing the actual scope): (1) the mtime comparison follows symlinks and accepts a future-dated marker, letting a single in-container-root forgery persist across multiple later lifecycles rather than just the boot that planted it - cheap reader-side hardening: reject non-regular-file markers (`[ -f "$2" ] && [ ! -L "$2" ]`) and add an upper bound (`marker_epoch <= now`); have 12-mark-boot-complete rm -f a planted symlink before writing instead of following it. A more thorough but scope-changing fix would bind the marker by content (container ID) rather than mtime, but that requires changing the marker producer, which task 005 explicitly scoped out - would need a decision if pursued. (2) Both timestamps are truncated to whole seconds, so an undetected recreate starting within the same wall-clock second as the old boot''s marker write is not caught (narrow window, requires a concurrent launcher invocation) - GNU date/stat support sub-second precision if this is ever tightened; the content-binding fix in (1) would remove this too. Neither is reachable by anyone without root inside the container already, and egress stays default-deny once the sidecar''s baseline commits regardless.'
-    - title: GitHub CIDR entry-cap semantics inconsistent
-      id: qcAD
-      date: "2026-09-24"
-      tags:
-        - plan/phase:phase-03-github-egress-robustness
-        - plan/slug:lifecycle-egress-fixes
-        - type:bug
-        - priority:unspecified
-        - effort:unspecified
-      text: '[phase-03-github-egress-robustness, correctness review] docker/init-firewall.sh''s GITHUB_CIDRS_MAX_ENTRIES=256 counts the floor CIDR as one of the 256 (applied_count starts at 1 for the floor), while src/github-ranges.sh''s GITHUB_RANGES_MAX_ENTRIES=256 caps only the host-resolved list before the floor is added. A host source that validates to exactly 256 distinct entries would present the sidecar with floor+256=257 total entries; the sidecar''s own cap then silently drops the 256th host entry even though src/github-ranges.sh reported success. Not reachable today since GitHub''s actual published set (~78 entries) is far below either cap, and a dropped entry still degrades safely (narrower egress, not wider). Optional: set GITHUB_RANGES_MAX_ENTRIES to one less than GITHUB_CIDRS_MAX_ENTRIES (e.g. 255), or note in both files'' comments that the two caps are deliberately independent and the sidecar''s is binding. Not required by either task''s stated Requirements.'
     - title: GitHub CIDR loop uses per-entry iptables
       id: 6xcX
       date: "2026-09-24"
