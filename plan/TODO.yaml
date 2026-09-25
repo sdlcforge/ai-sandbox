@@ -16,3 +16,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 2
+          slug: fix-quiet-stdout-leaks
+          title: Fix Quiet Stdout Leaks
+          path: phase-01-quiet-wiring/002-fix-quiet-stdout-leaks.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
