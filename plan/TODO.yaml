@@ -5,4 +5,14 @@ phases:
     - number: 1
       slug: quiet-wiring
       title: Quiet Mode Wiring and Stdout Leaks
-      tasks: []
+      tasks:
+        - number: 1
+          slug: fix-quiet-default-wiring
+          title: Fix Quiet Default Wiring
+          path: phase-01-quiet-wiring/001-fix-quiet-default-wiring.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
