@@ -962,6 +962,11 @@ elif [ "${CMD}" == "delete" ]; then
     # fails a delete. See src/claude-credentials.sh's teardown header for the
     # full gate list and the cross-instance reasoning.
     remove_claude_credentials_state
+    # Followup 5bp3(a): previously left behind on every delete, holding at
+    # minimum a 141-byte docker-compose.generated.yaml that every consumer
+    # ended up removing by hand. See remove_instance_cache_dir()'s own header
+    # comment (src/utils.sh) for the anonymous-instance guard this relies on.
+    remove_instance_cache_dir
     qecho "Sandbox '${SANDBOX_NAME}' deleted."
 
 elif [ "${CMD}" == "clean" ]; then
@@ -989,6 +994,8 @@ elif [ "${CMD}" == "clean" ]; then
     # so the ordering is belt-and-braces rather than load-bearing -- but the
     # cheapest correct order is the one where the question cannot even come up.
     remove_claude_credentials_state
+    # See the `delete` arm above for the followup 5bp3(a) rationale.
+    remove_instance_cache_dir
     do_clean_images
 else
     # Unrecognized verb -- forwards to `docker compose <word>` untouched.

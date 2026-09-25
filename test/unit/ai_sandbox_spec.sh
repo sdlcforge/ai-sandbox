@@ -6119,6 +6119,38 @@ EOF
       The output should eq ''
       The status should be success
     End
+
+    It 'passes a presence-only ai.sandbox.instance filter, excluding the firewall-init sidecar (regression: followup 5bp3(b))'
+      # docker/scripts/assemble-dockerfile.sh bakes LABEL
+      # ai.sandbox.managed="true" directly into the image, so every
+      # container started from it -- including the firewall-init sidecar,
+      # which declares no labels: block of its own -- carries
+      # ai.sandbox.managed=true and matches the first --filter alone.
+      # ai.sandbox.instance is set only by the ai-sandbox service's own
+      # compose labels: block, so it's the second --filter (presence-only,
+      # no "=value") that actually excludes the sidecar's row. Asserting on
+      # the argv passed to docker, rather than trying to emulate Docker's own
+      # filter semantics in this stub, keeps the test tied to the fix.
+      #
+      # Logged to a file, not a variable: list_instances() pipes docker's
+      # output through `| sort`, which runs the left side of the pipe (and
+      # therefore this docker() stub) in a subshell, so a plain variable
+      # assignment inside it would not survive back to this example.
+      LIST_CALL_LOG="$(mktemp)"
+      docker() {
+        printf '%s\n' "$*" >> "${LIST_CALL_LOG}"
+        if [ "$1" = "ps" ]; then
+          printf 'foo\trunning\tbase\n'
+          return 0
+        fi
+      }
+      When call list_instances
+      The status should be success
+      The output should include 'foo'
+      The contents of file "${LIST_CALL_LOG}" should include '--filter label=ai.sandbox.managed=true'
+      The contents of file "${LIST_CALL_LOG}" should include '--filter label=ai.sandbox.instance'
+      rm -f "${LIST_CALL_LOG}"
+    End
   End
 
   Describe 'ensure_clean_slate_credentials()'
@@ -6851,6 +6883,92 @@ time.sleep(30)
       }
       When call compare_dirs
       The output should eq 'same'
+    End
+  End
+
+  Describe 'instance_cache_dir()'
+    setup() {
+      ICD_ORIG_XDG="${XDG_CACHE_HOME:-}"
+      ICD_ORIG_NAME="${SANDBOX_NAME:-}"
+    }
+    cleanup() {
+      XDG_CACHE_HOME="${ICD_ORIG_XDG}"
+      SANDBOX_NAME="${ICD_ORIG_NAME}"
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'derives the path from XDG_CACHE_HOME and SANDBOX_NAME alone'
+      XDG_CACHE_HOME='/tmp/xdg'
+      SANDBOX_NAME='myinstance'
+      When call instance_cache_dir
+      The output should eq '/tmp/xdg/ai-sandbox/myinstance'
+      The status should be success
+    End
+
+    It 'collapses to the shared cache root for the anonymous (unnamed) instance'
+      # Documents the hazard remove_instance_cache_dir() guards against: an
+      # unguarded `rm -rf` of this path for the anonymous instance would
+      # delete the whole ai-sandbox cache root, not just one instance's data.
+      # (Trailing slash from the empty SANDBOX_NAME segment -- harmless for
+      # `rm -rf`, which is the only real consumer of this exact string.)
+      XDG_CACHE_HOME='/tmp/xdg'
+      SANDBOX_NAME=''
+      When call instance_cache_dir
+      The output should eq '/tmp/xdg/ai-sandbox/'
+      The status should be success
+    End
+  End
+
+  Describe 'remove_instance_cache_dir() (regression: followup 5bp3(a))'
+    setup() {
+      RICD_ORIG_XDG="${XDG_CACHE_HOME:-}"
+      RICD_ORIG_NAME="${SANDBOX_NAME:-}"
+      RICD_CACHE_ROOT="$(mktemp -d)"
+      XDG_CACHE_HOME="${RICD_CACHE_ROOT}"
+    }
+    cleanup() {
+      rm -rf "${RICD_CACHE_ROOT}"
+      XDG_CACHE_HOME="${RICD_ORIG_XDG}"
+      SANDBOX_NAME="${RICD_ORIG_NAME}"
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'removes the named instance''s per-instance cache directory'
+      SANDBOX_NAME='myinstance'
+      mkdir -p "${RICD_CACHE_ROOT}/ai-sandbox/myinstance"
+      printf 'x' > "${RICD_CACHE_ROOT}/ai-sandbox/myinstance/docker-compose.generated.yaml"
+      When call remove_instance_cache_dir
+      The status should be success
+      The path "${RICD_CACHE_ROOT}/ai-sandbox/myinstance" should not be exist
+    End
+
+    It 'does not touch a sibling instance''s cache directory'
+      SANDBOX_NAME='myinstance'
+      mkdir -p "${RICD_CACHE_ROOT}/ai-sandbox/myinstance"
+      mkdir -p "${RICD_CACHE_ROOT}/ai-sandbox/other-instance"
+      printf 'x' > "${RICD_CACHE_ROOT}/ai-sandbox/other-instance/docker-compose.generated.yaml"
+      When call remove_instance_cache_dir
+      The status should be success
+      The path "${RICD_CACHE_ROOT}/ai-sandbox/other-instance" should be exist
+    End
+
+    It 'is a no-op for the anonymous (unnamed) instance, preserving the shared cache root'
+      SANDBOX_NAME=''
+      mkdir -p "${RICD_CACHE_ROOT}/ai-sandbox/other-instance"
+      printf 'x' > "${RICD_CACHE_ROOT}/ai-sandbox/some-tool-cache-file"
+      When call remove_instance_cache_dir
+      The status should be success
+      The path "${RICD_CACHE_ROOT}/ai-sandbox" should be exist
+      The path "${RICD_CACHE_ROOT}/ai-sandbox/other-instance" should be exist
+      The path "${RICD_CACHE_ROOT}/ai-sandbox/some-tool-cache-file" should be exist
+    End
+
+    It 'succeeds when the directory does not exist'
+      SANDBOX_NAME='never-created'
+      When call remove_instance_cache_dir
+      The status should be success
     End
   End
 
@@ -8405,9 +8523,12 @@ time.sleep(30)
       The path "${LIFECYCLE_ARTIFACT}" should not be exist
       The path "${LIFECYCLE_MARKER}" should not be exist
       The path "${LIFECYCLE_MOUNT_POINT}" should not be exist
-      # Out of scope (task doc Assumptions): the per-instance cache directory
-      # itself, and the generated compose file in it, survive.
-      The path "${LIFECYCLE_INSTANCE_DIR}/docker-compose.generated.yaml" should be file
+      # Followup 5bp3(a): the per-instance cache directory (and the
+      # docker-compose.generated.yaml this very invocation regenerates near
+      # the top of src/index.sh, before dispatch) is now removed too --
+      # closing the gap the phase-08/003 task doc's own Assumptions had left
+      # open (see remove_instance_cache_dir(), src/utils.sh).
+      The path "${LIFECYCLE_INSTANCE_DIR}" should not be exist
     End
 
     It 'clean removes the same credential state as delete'
@@ -8417,6 +8538,8 @@ time.sleep(30)
       The path "${LIFECYCLE_ARTIFACT}" should not be exist
       The path "${LIFECYCLE_MARKER}" should not be exist
       The path "${LIFECYCLE_MOUNT_POINT}" should not be exist
+      # Followup 5bp3(a) -- see the `delete` example above.
+      The path "${LIFECYCLE_INSTANCE_DIR}" should not be exist
     End
 
     It 'delete leaves a mount point that has content, even though the marker names it'

@@ -1937,14 +1937,74 @@ function fix_ssh() {
     qecho "Container recreated with SSH_AUTH_SOCK=${SSH_AUTH_SOCK}"
 }
 
+# instance_cache_dir: echo the per-instance host cache directory that holds
+# this instance's generated compose file, mounts-state record, and Claude
+# credential artifact/marker (docker-compose.generated.yaml,
+# mounts-state.json, claude-credentials.json,
+# claude-credentials-mountpoint.created).
+#
+# Derived from SANDBOX_NAME alone -- the same
+# "${XDG_CACHE_HOME:-$HOME/.cache}/ai-sandbox/${SANDBOX_NAME}" expression
+# src/index.sh (GENERATED_COMPOSE / MOUNTS_STATE_FILE) and
+# claude_credentials_artifact_path() / claude_credentials_mount_point_marker_path()
+# (src/claude-credentials.sh) already build independently; this is a display/
+# removal-path helper, not a new source of truth.
+#
+# A caller that intends to `rm -rf` this path MUST guard on a non-empty
+# SANDBOX_NAME first: the anonymous (unnamed) default instance has
+# SANDBOX_NAME="" here, which collapses this expression down to
+# "${XDG_CACHE_HOME:-$HOME/.cache}/ai-sandbox" itself -- the SHARED cache root
+# every named instance's own subdirectory lives under, and where
+# src/tool-versions.sh / src/github-ranges.sh also cache tool downloads and
+# the GitHub IP-range snapshot. This function still echoes that (correct, if
+# dangerous for `rm -rf`) path for a blank SANDBOX_NAME rather than special-
+# casing it -- narrowing to a safe removal is each caller's job, exactly like
+# claude_credentials_artifact_path() above it leaves teardown gating to its
+# own caller.
+function instance_cache_dir() {
+    printf '%s\n' "${XDG_CACHE_HOME:-$HOME/.cache}/ai-sandbox/${SANDBOX_NAME}"
+}
+
+# remove_instance_cache_dir: teardown entry point for `delete`/`clean`
+# (followup 5bp3(a)). Removes instance_cache_dir() -- docker-compose.
+# generated.yaml, mounts-state.json, and any credential artifact/marker
+# remove_claude_credentials_state() didn't already remove -- so a deleted
+# instance stops leaking its per-instance cache directory.
+#
+# Guarded on a non-empty SANDBOX_NAME: see instance_cache_dir()'s own header
+# comment above for why an unguarded `rm -rf` would, for the anonymous
+# (unnamed) default instance, delete the entire shared ai-sandbox cache root
+# -- every other instance's subdirectory and every tool-cache download along
+# with it. A blank SANDBOX_NAME is therefore a silent no-op here, same
+# shape as remove_claude_credentials_state()'s own always-best-effort
+# contract: a failed/skipped cleanup never fails a delete/clean.
+function remove_instance_cache_dir() {
+    [ -n "${SANDBOX_NAME}" ] || return 0
+    rm -rf "$(instance_cache_dir)" 2>/dev/null || true
+    return 0
+}
+
 # Emit tab-separated rows for each managed ai-sandbox container:
 #   name<TAB>state<TAB>profiles
 # Sorted by container name. Uses docker ps -a with label filter.
 # Requires Docker Engine 23+ for the .Label "..." format syntax
 # (Docker Desktop on macOS satisfies this).
+#
+# The second filter (presence-only, no "=value") excludes the firewall-init
+# sidecar (docker/docker-compose.yaml): docker/scripts/assemble-dockerfile.sh
+# bakes `LABEL ai.sandbox.managed="true"` directly into the image itself, so
+# EVERY container started from it -- including firewall-init, which declares
+# no `labels:` block of its own -- carries ai.sandbox.managed=true and matches
+# the first filter alone. ai.sandbox.instance, by contrast, is set only by the
+# ai-sandbox service's own `labels:` block (docker-compose.yaml), never baked
+# into the image, so firewall-init never carries that label key at all (not
+# even empty) and this second filter drops it cleanly. Without it, `ls`
+# rendered one spurious blank-named exited row per instance -- one for each
+# instance's own firewall-init-1 sidecar (followup 5bp3(b)).
 function list_instances() {
     docker ps -a \
         --filter "label=ai.sandbox.managed=true" \
+        --filter "label=ai.sandbox.instance" \
         --format '{{.Label "ai.sandbox.instance"}}\t{{.State}}\t{{.Label "ai.sandbox.profiles"}}' \
         2>/dev/null \
     | sort
