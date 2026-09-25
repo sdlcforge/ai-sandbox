@@ -30,6 +30,16 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 2
+          slug: ssh-rotation-integration-specs
+          title: SSH Rotation Integration Specs
+          path: phase-02-ssh-socket-pinning/002-ssh-rotation-integration-specs.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 3
       slug: compose-hash-drift-detection
       title: Compose Hash Drift Detection
