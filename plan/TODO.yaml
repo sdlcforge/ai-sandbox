@@ -6,3 +6,7 @@ phases:
       slug: stopped-start-idempotency
       title: Stopped-Container Start Idempotency
       tasks: []
+    - number: 2
+      slug: ssh-socket-pinning
+      title: SSH Socket Pinning
+      tasks: []
