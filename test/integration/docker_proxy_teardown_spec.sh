@@ -130,14 +130,13 @@ Describe 'Docker-capable instance teardown (regression: orphaned sidecar bug)' i
     End
 
     It 'still resolves DOCKER_HOST to the socket proxy after the recreate (regression: previously silently lost)'
-      # 'should include', not 'should equal': a preflight "Checking docker is
-      # running... confirmed." line leaks onto stdout regardless of --quiet
-      # here -- a separate, already-tracked pre-existing qecho()/QUIET
-      # inversion bug (out of scope for this task; see the
-      # 2026-07-10-fix-quiet-stdout-leak-and-stat branch), not something this
-      # fix touches.
+      # Exact match: phase-01/002's end-to-end --quiet stdout audit confirmed
+      # user-exec's stdout under --quiet is exactly the forwarded command's
+      # own output, with nothing prepended -- see exec_transport_spec.sh's
+      # dedicated regression assertion. The echoed DOCKER_HOST value is
+      # deterministic here, so 'equal' is the precise assertion.
       When call ./bin/ai-sandbox.sh --quiet docker-td-fixssh user-exec zsh -c 'echo $DOCKER_HOST'
-      The output should include 'tcp://docker-socket-proxy:2375'
+      The output should equal 'tcp://docker-socket-proxy:2375'
       The status should be success
     End
   End
