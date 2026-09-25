@@ -34,6 +34,7 @@ phases:
     - number: 2
       slug: mount-ancestor-guard
       title: Reserved Mount Ancestor Guard
+      diff_base: 152c285b10d4bd551e91ac7522d082167e8f6fed
       tasks:
         - number: 1
           slug: reject-reserved-ancestor-destinations
