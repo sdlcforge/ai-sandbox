@@ -310,16 +310,6 @@ items:
         - plan/slug:decided-followups
         - effort:unspecified
       text: '[minor+suggestion, phase-02 gate re-run, within an already-accepted residual] Two optional hardenings for wait_for_container_ready()''s marker-freshness check (src/utils.sh), both within the explicitly-accepted in-container-root-forgery residual (docs/architecture.md, "Binding the marker to this boot" - see the 2026-09-23 correction describing the actual scope): (1) the mtime comparison follows symlinks and accepts a future-dated marker, letting a single in-container-root forgery persist across multiple later lifecycles rather than just the boot that planted it - cheap reader-side hardening: reject non-regular-file markers (`[ -f "$2" ] && [ ! -L "$2" ]`) and add an upper bound (`marker_epoch <= now`); have 12-mark-boot-complete rm -f a planted symlink before writing instead of following it. A more thorough but scope-changing fix would bind the marker by content (container ID) rather than mtime, but that requires changing the marker producer, which task 005 explicitly scoped out - would need a decision if pursued. (2) Both timestamps are truncated to whole seconds, so an undetected recreate starting within the same wall-clock second as the old boot''s marker write is not caught (narrow window, requires a concurrent launcher invocation) - GNU date/stat support sub-second precision if this is ever tightened; the content-binding fix in (1) would remove this too. Neither is reachable by anyone without root inside the container already, and egress stays default-deny once the sidecar''s baseline commits regardless.'
-    - title: GitHub CIDR /8 prefix floor too permissive
-      id: l27x
-      date: "2026-09-24"
-      tags:
-        - plan/phase:phase-03-github-egress-robustness
-        - plan/slug:lifecycle-egress-fixes
-        - type:security
-        - priority:unspecified
-        - effort:unspecified
-      text: '[phase-03-github-egress-robustness, security review] Both docker/init-firewall.sh''s _is_valid_github_cidr_entry() and src/github-ranges.sh''s _github_ranges_is_valid_entry() reject /0-/7 but accept any prefix /8-/32. A /8 still grants an ACCEPT rule (ports 22/443/80) to 16.7M addresses from a single list entry -- nothing checks that a returned CIDR is plausibly GitHub-owned, only that it''s syntactically valid. A compromised or spoofed (but TLS-trusted) api.github.com/meta response containing one spuriously broad but syntactically valid entry (e.g. "3.0.0.0/8") would pass both host-side and sidecar-side validation, undermining the stated "safety cap against an accidental whole-internet-ish CIDR grant" design goal. Exploitability requires an attacker capable of getting a malicious response accepted by curl''s TLS verification for api.github.com -- a very high bar, hence minor severity. Recommendation: tighten the accepted prefix floor (e.g. /12 or /16), or cross-check each returned entry against a small hardcoded allow-list of GitHub''s known parent blocks/ASNs before accepting anything wider than some threshold. At minimum, document this as an accepted residual risk if /8 is intentional.'
     - title: GitHub CIDR entry-cap semantics inconsistent
       id: qcAD
       date: "2026-09-24"
