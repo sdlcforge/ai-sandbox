@@ -18,7 +18,7 @@ phases:
             branch: plan/quiet-mode-mount-guard-01-001
             commit:
                 - 2bb3e53
-            merge: null
+            merge: ff5f1576d42ee58fd99f03191c942388962a0428
         - number: 2
           slug: fix-quiet-stdout-leaks
           title: Fix Quiet Stdout Leaks
