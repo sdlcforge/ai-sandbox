@@ -58,6 +58,15 @@
 # registry.npmjs.org block (section 2.6) for that reasoning and its gated
 # shape (`_claude_binary_prebaked()`, defined below the other helpers): do not
 # assume the proxy.golang.org block is always the right shape to copy.
+# EXCEPTION: the GitHub CIDR block (section 2) does not follow this
+# per-entry `iptables -A` pattern -- it is the one allow-list block whose
+# entry count is externally controlled (AI_SANDBOX_GITHUB_CIDRS, up to
+# GITHUB_CIDRS_MAX_ENTRIES) and can reach into the hundreds, so it batches
+# its non-floor entries into a single `iptables-restore --noflush` payload
+# instead of forking one `iptables -A` per port per entry. See that block's
+# own comment for the mechanism and why it is safe. Every other block in
+# this file, including any you add, should still follow the `iptables -A`
+# pattern above -- this exception does not generalize.
 set -euo pipefail  # Exit on error, undefined vars, and pipeline failures
 IFS=$'\n\t'        # Stricter word splitting (excludes space to handle filenames safely)
 
@@ -254,13 +263,25 @@ _github_is_octet() {
 
 # Return 0 if $1 is well-formed enough to add to the GitHub allow-list: a
 # dotted-quad IPv4 address (bare, meaning /32) or IPv4 CIDR, every octet
-# 0-255 with no leading zero, and -- for a CIDR -- a prefix of /8-/32.
+# 0-255 with no leading zero, and -- for a CIDR -- a prefix of /16-/32.
 # IPv6 and anything else fails the leading dotted-quad shape check and is
-# rejected. /0-/7 are rejected outright as a safety cap against an
-# accidental whole-internet (or near-whole-internet) grant, per this task's
-# Requirement 3 -- AI_SANDBOX_GITHUB_CIDRS comes from the host (task 002),
-# but this script re-validates every entry anyway, the same defense-in-depth
-# stance src/utils.sh's restore_saved_config() takes toward persisted labels.
+# rejected. /0-/15 are rejected outright as a safety cap against an
+# accidental whole-internet (or large-swath-of-the-internet) grant, per this
+# task's Requirement 3 -- AI_SANDBOX_GITHUB_CIDRS comes from the host (task
+# 002), but this script re-validates every entry anyway, the same
+# defense-in-depth stance src/utils.sh's restore_saved_config() takes toward
+# persisted labels.
+#
+# The floor was tightened from /8 to /16 in
+# plan/phase-01-github-cidr-hardening/001-tighten-github-cidr-validation-floor.md
+# (closing followup l27x): a /8 grants ACCEPT to 16.7M addresses from a
+# single list entry, undermining this very safety-cap goal. GitHub's
+# currently published api.github.com/meta ranges (docker/github-meta-ipv4.txt,
+# the .web/.api/.git union src/github-ranges.sh consumes) never publish
+# anything wider than /20 today, so /16 (65,536 addresses) still accepts
+# every published range with 16x headroom for GitHub to widen a range in the
+# future, while capping worst-case single-entry exposure at 65,536 addresses
+# instead of /8's 16.7M -- a ~256x tightening.
 _is_valid_github_cidr_entry() {
     local entry="$1" addr prefix
     case "${entry}" in
@@ -268,7 +289,7 @@ _is_valid_github_cidr_entry() {
             addr="${entry%%/*}"
             prefix="${entry#*/}"
             [[ "${prefix}" =~ ^[0-9]{1,2}$ ]] || return 1
-            [ "${prefix}" -ge 8 ] && [ "${prefix}" -le 32 ] || return 1
+            [ "${prefix}" -ge 16 ] && [ "${prefix}" -le 32 ] || return 1
             ;;
         *)
             addr="${entry}"
@@ -299,8 +320,8 @@ _is_valid_github_cidr_entry() {
 #     allow-lists.
 #   - Every entry is re-validated here (_is_valid_github_cidr_entry() above)
 #     regardless of any validation the host side already did: well-formed
-#     dotted-quad IPv4, each octet 0-255, and an optional /8-/32 prefix (a
-#     bare address means /32). IPv6 and anything else -- including /0-/7 --
+#     dotted-quad IPv4, each octet 0-255, and an optional /16-/32 prefix (a
+#     bare address means /32). IPv6 and anything else -- including /0-/15 --
 #     is skipped with one `init-firewall.sh:` log line per skipped entry;
 #     this script is IPv4-only (ip6tables keeps its own catch-all DROP,
 #     section 8 below).
@@ -331,7 +352,7 @@ _resolve_github_cidrs() {
     for entry in "${entries[@]}"; do
         [ -n "${entry}" ] || continue
         if ! _is_valid_github_cidr_entry "${entry}"; then
-            echo "init-firewall.sh: AI_SANDBOX_GITHUB_CIDRS entry '${entry}' is not a valid IPv4 address/CIDR (or is IPv6, or narrower than /8); skipping" >&2
+            echo "init-firewall.sh: AI_SANDBOX_GITHUB_CIDRS entry '${entry}' is not a valid IPv4 address/CIDR (or is IPv6, or narrower than /16); skipping" >&2
             continue
         fi
         if [ -n "${seen["${entry}"]:-}" ]; then
@@ -441,16 +462,57 @@ iptables -A "${STAGE_OUTPUT}" -p tcp -d "${GITHUB_FLOOR_CIDR}" --dport 80 -j ACC
 # plan/notes/github-egress-design.md for the full evidence and rejected
 # options. Every distinct, validated, non-floor entry gets the same three
 # port rules as the floor above; _resolve_github_cidrs() already applied the
-# entry cap and floor-dedup, so this loop just consumes its output. No
-# `|| true` needed on the iptables calls: like the floor and Anthropic rules
-# above, every entry here is a literal IP/CIDR that already passed strict
-# validation, never a hostname lookup that can fail to resolve.
+# entry cap and floor-dedup, so this block just consumes its output. No
+# `|| true` needed on the iptables/iptables-restore calls: like the floor and
+# Anthropic rules above, every entry here is a literal IP/CIDR that already
+# passed strict validation, never a hostname lookup that can fail to resolve.
+#
+# PERFORMANCE (followup 6xcX): unlike every other block in this file (see the
+# header's "ADDING A FUTURE ALLOW-LIST ENTRY" exception note), the non-floor
+# entries here are applied via a single batched `iptables-restore --noflush`
+# payload instead of a per-entry `iptables -A` loop. This is the one
+# allow-list block whose entry count is externally controlled
+# (AI_SANDBOX_GITHUB_CIDRS) and capped at GITHUB_CIDRS_MAX_ENTRIES (up to 255
+# non-floor entries, task 002) -- a per-entry loop would fork up to ~765
+# separate iptables subprocesses (3 ports x 255 entries) on every
+# firewall-init boot, and this sidecar reruns on every idempotent
+# start/enter/create/up/fix-ssh, not just create. The payload:
+#   - Declares `*filter` and `COMMIT` but, deliberately, NO
+#     `:${STAGE_OUTPUT} - [0:0]` chain-declaration line -- per
+#     _reset_staging_chains()'s own comment above, declaring a chain under
+#     `--noflush` empties just that chain, which would wipe the floor's three
+#     rules already appended to ${STAGE_OUTPUT} immediately above this block.
+#     Omitting the declaration line and using `--noflush` means this restore
+#     call only appends the `-A` lines it carries; everything already in
+#     ${STAGE_OUTPUT} (the floor) and everything appended to it afterward
+#     (section 2.5 onward) is untouched.
+#   - Is skipped entirely when there are no non-floor entries (the common
+#     case today, until AI_SANDBOX_GITHUB_CIDRS is populated by default) --
+#     avoiding an unnecessary subprocess call rather than invoking
+#     iptables-restore with a payload that carries zero `-A` lines.
+#   - Does not change _promote_staged_chains() (near line 169): that
+#     function's final commit reads the *live* rule state back via
+#     `iptables -S`, which is agnostic to whether a rule was appended via
+#     plain `-A` or via `iptables-restore` -- both leave an identical `-A`
+#     line in that readback. Verified empirically as part of this task (see
+#     this task's Status section).
+declare -a _github_non_floor_cidrs=()
 while IFS= read -r _github_cidr; do
     [ "${_github_cidr}" = "${GITHUB_FLOOR_CIDR}" ] && continue
-    iptables -A "${STAGE_OUTPUT}" -p tcp -d "${_github_cidr}" --dport 22 -j ACCEPT      # Allow SSH to GitHub-published range
-    iptables -A "${STAGE_OUTPUT}" -p tcp -d "${_github_cidr}" --dport 443 -j ACCEPT     # Allow HTTPS to GitHub-published range
-    iptables -A "${STAGE_OUTPUT}" -p tcp -d "${_github_cidr}" --dport 80 -j ACCEPT      # Allow HTTP to GitHub-published range
+    _github_non_floor_cidrs+=("${_github_cidr}")
 done < <(_resolve_github_cidrs)
+if [ "${#_github_non_floor_cidrs[@]}" -gt 0 ]; then
+    {
+        printf '%s\n' '*filter'
+        for _github_cidr in "${_github_non_floor_cidrs[@]}"; do
+            printf -- '-A %s -p tcp -d %s --dport 22 -j ACCEPT\n'  "${STAGE_OUTPUT}" "${_github_cidr}"   # Allow SSH to GitHub-published range
+            printf -- '-A %s -p tcp -d %s --dport 443 -j ACCEPT\n' "${STAGE_OUTPUT}" "${_github_cidr}"   # Allow HTTPS to GitHub-published range
+            printf -- '-A %s -p tcp -d %s --dport 80 -j ACCEPT\n'  "${STAGE_OUTPUT}" "${_github_cidr}"   # Allow HTTP to GitHub-published range
+        done
+        printf '%s\n' 'COMMIT'
+    } | iptables-restore --noflush
+fi
+unset _github_non_floor_cidrs
 #
 # This block previously also carried leading-dot entries (`.github.com`,
 # `.githubusercontent.com`, `.githubassets.com`, `.anthropic.com`) intended to
@@ -462,11 +524,56 @@ done < <(_resolve_github_cidrs)
 # of their own -- only their subdomains (e.g. raw.githubusercontent.com,
 # github.githubassets.com) do. They were `|| true` best-effort no-ops
 # granting zero actual egress, so they have been removed outright rather than
-# left in place. Whether ai-sandbox's traffic actually needs real
-# subdomain/wildcard coverage for github's web/asset domains -- and if so,
-# what the correct replacement host list would be -- remains an open,
-# undecided question; this cleanup does not answer it and no replacement
-# rules are added here.
+# left in place.
+#
+# RESOLVED (followups ciX4/KMrt, plan/phase-01-github-cidr-hardening task 006):
+# whether ai-sandbox's traffic actually needs real subdomain/wildcard coverage
+# for github's web/asset domains is no longer an open question -- investigated
+# and closed as "no action needed", not left stale. GitHub's own published
+# `https://api.github.com/meta` document already lists `185.199.108.0/22`
+# under its `.web` key, and this range is *already* part of the entry set
+# `_resolve_github_cidrs()` above applies whenever `AI_SANDBOX_GITHUB_CIDRS`
+# resolution succeeds (live fetch or the vendored `docker/github-meta-ipv4.txt`
+# fallback both carry it) -- no code change was needed. Re-verified at this
+# task's implementation time (2026-09-24): `dig +short A` for
+# raw.githubusercontent.com, github.githubassets.com,
+# objects.githubusercontent.com, and avatars.githubusercontent.com all
+# resolved exclusively inside the `185.199.108.0-185.199.111.255` block, and
+# RIPE whois for that block (`inetnum: 185.199.108.0 - 185.199.111.255`,
+# `netname: US-GITHUB-20170413`, `org: GitHub, Inc.`) confirms it is GitHub's
+# own dedicated allocation, not a shared CDN edge -- unlike the
+# registry.npmjs.org/Cloudflare situation above (section 2.6), so that
+# gating rationale does not transfer here and no capability gate is needed.
+# Independently, an empirical check of the actual in-container consumer --
+# `docker/rootfs/etc/cont-init.d/10-plugin-setup`'s `claude plugins
+# marketplace add`/`install` calls, the one place this project's own code
+# invokes third-party (Anthropic product) marketplace/plugin machinery under
+# this firewall -- found no traffic to any GitHub web/asset subdomain at all:
+# a real `ai-sandbox` instance was booted with a GitHub-hosted marketplace
+# (`https://github.com/anthropics/claude-plugins-official`) under the live
+# default-deny firewall, and `marketplace add`, `marketplace update`, `plugin
+# update`, and a fresh `plugin install` (confirmed to land real plugin file
+# content, not a metadata stub) were exercised while polling in-container
+# `ss -tn` output. Every observed connection landed on either
+# `140.82.112.0/20` (the existing GitHub floor) or `160.79.104.0/23`
+# (Anthropic's own API range) -- never on `185.199.108.0/22` or any other
+# unlisted host -- so the marketplace/plugin machinery does not appear to need
+# github.githubassets.com/raw.githubusercontent.com-style hosts directly; it
+# reaches GitHub only via ordinary git/web endpoints already inside the floor.
+# (Watching for logged `DROP`s via `dmesg`, this codebase's other established
+# empirical method, was attempted first but proved unusable in this specific
+# Docker-Desktop-for-macOS environment: even a deliberately-blocked
+# `curl https://1.1.1.1` -- confirmed blocked by its own connection timeout --
+# produced no visible kernel log line from a privileged sibling container
+# sharing the same VM kernel, so absence of a DROP line there cannot be used
+# as evidence one way or the other; the `ss -tn` connection-polling method
+# above was used instead and is the one this finding actually rests on.)
+# `src/tool-versions.sh`'s `raw.githubusercontent.com` fetches
+# (`resolve_and_download_tools()`) are a separate, unrelated case: they run
+# host-side during image build, before any container or its firewall exists,
+# so they were never subject to this allow-list in the first place. See
+# docs/architecture.md's "GitHub's range list" subsection for the
+# reader-facing version of this finding.
 #
 # anthropic.com and api.anthropic.com are allow-listed by CIDR
 # (160.79.104.0/23), the same rule shape as GitHub above, for an

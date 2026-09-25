@@ -550,14 +550,51 @@ snapshot (`docker/github-meta-ipv4.txt`) shipped in the repo. Every
 entry from every source — live-fetched, cached, or vendored — is validated
 as well-formed IPv4 or IPv4 CIDR before use, and `docker/init-firewall.sh`
 re-validates each entry it receives a second time and applies the same
-three port rules (22, 443, 80) to the staging chain for each distinct,
-validated, non-floor entry, exactly as it already does for the floor CIDR.
+three port rules (22, 443, 80) to the staging chain for the floor CIDR and
+every distinct, validated, non-floor entry alike — same ports, same
+`ACCEPT` behavior, same relative ordering. The floor's three rules still
+land via an ordinary `iptables -A` call; the non-floor entries, whose count
+is externally controlled and can reach into the hundreds, are instead
+appended in a single batched `iptables-restore --noflush` payload rather
+than a per-entry `iptables -A` loop, for performance (see "Build in staging
+chains" below) — a mechanism difference only, not a rule-shape difference:
+the rules it produces are unchanged in shape, ordering, and semantics.
 Resolution is never fatal and never blocks `start`/`create`: a failure at
 any stage simply falls through to the next source, and a boot with none of
 them reachable still gets the `140.82.112.0/20` floor. Every other
 per-instance command (`detail`, `stop`, `delete`, `clean`, `user-exec`,
 `root-exec`, `attach`, `build`, `ls`) skips resolution entirely and exports
 the variable empty, so those commands never pay the network call.
+
+**GitHub web/asset subdomain coverage (followups `ciX4`/`KMrt`, resolved).**
+Whether ai-sandbox's in-container traffic needs explicit coverage for
+GitHub's web/asset subdomains — `raw.githubusercontent.com`,
+`*.githubassets.com`, `objects.githubusercontent.com`,
+`avatars.githubusercontent.com`, etc. — beyond the git/API CIDR ranges above
+was an open question for a while (`docker/init-firewall.sh`'s former
+"remains an open, undecided question" comment). It is now resolved, with no
+code change required: GitHub's own `https://api.github.com/meta` document
+lists `185.199.108.0/22` under its `.web` key, so `resolve_github_cidrs()`
+already includes it in `AI_SANDBOX_GITHUB_CIDRS` whenever resolution succeeds
+(live fetch or the vendored `docker/github-meta-ipv4.txt` fallback both carry
+it — confirmed present in the vendored snapshot). All four subdomains above
+were independently confirmed (via `dig +short A`) to resolve exclusively
+inside that `/22`, and RIPE whois for the block confirms it is GitHub's own
+dedicated allocation (`netname: US-GITHUB-20170413`, `org: GitHub, Inc.`),
+not a shared CDN edge that would need the `registry.npmjs.org`-style
+capability gate above. Separately, an empirical check of the one in-container
+consumer that could plausibly need these hosts — `10-plugin-setup`'s `claude
+plugins marketplace add`/`install`, which drives Anthropic's own
+marketplace/plugin machinery under this firewall — found it reaches GitHub
+only through ordinary git/web endpoints already inside the `140.82.112.0/20`
+floor; a real instance booted with a GitHub-hosted marketplace, exercised
+through `marketplace add`/`update`, `plugin update`, and a fresh `plugin
+install`, never contacted `185.199.108.0/22` or any other unlisted host.
+`src/tool-versions.sh`'s `raw.githubusercontent.com` fetches
+(`resolve_and_download_tools()`) are unrelated to this question: they run
+host-side during image build, never subject to this firewall. See
+`docker/init-firewall.sh`'s section 2 comment (near the removed leading-dot
+entries) for the full evidence trail.
 
 *When* that ruleset takes effect matters as much as what it contains,
 because a raw `docker exec` into `ai-sandbox` never passes through the
@@ -578,7 +615,14 @@ rebuild, on every boot and on every sidecar re-run). Instead:
   best-effort `|| true` behave exactly as before — but to unreferenced
   staging chains (`AIS_STAGE_OUTPUT`, `AIS_STAGE_WEB_SEARCH`, …), while the
   baseline (first boot) or the previous full ruleset (re-run) keeps
-  governing traffic.
+  governing traffic. GitHub's non-floor CIDR entries (see "GitHub's range
+  list" above) are the one named exception to that ordinary-`iptables -A`
+  pattern: since that list's size is externally controlled and can reach
+  into the hundreds, those entries are appended to `AIS_STAGE_OUTPUT` in a
+  single batched `iptables-restore --noflush` payload instead, avoiding
+  hundreds of subprocess forks on every sidecar boot. The GitHub floor CIDR
+  and every other allow-list block in the file are unaffected and still use
+  ordinary `iptables -A`.
 - **Promote atomically.** The staged chains are read back, renamed to
   `OUTPUT` / `AI_SANDBOX_*`, and committed as the whole filter table in one
   `iptables-restore` call. The image's iptables uses the `nf_tables`
