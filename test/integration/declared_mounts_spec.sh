@@ -67,6 +67,21 @@ Describe 'profile mounts:' integration
   #     optional-src-missing (also before AI_SANDBOX_MOUNTS is built).
   collision_dst='/opt/mounts-test-collision'
   optional_missing_dst='/opt/mounts-test-optional-missing'
+  # Followup IL38: a declared mount whose destination is nested two path
+  # segments below ${HOME} (as opposed to rw_dst/ro_dst above, which sit
+  # under /opt and never touch $HOME at all). Docker auto-creates
+  # ${HOME}/.local and ${HOME}/.local/share as root:root while materializing
+  # this mount's destination, since the container's own init has not yet run
+  # as the host user when Docker's mount setup creates them; this is exactly
+  # the "$HOME/.local/state/... : Permission denied" failure mode the
+  # followup describes. $HOME here (not $HOST_HOME) is deliberate: this spec
+  # process itself runs under the same staged/real HOME the container
+  # mirrors (config_overlay_ownership_spec.sh's host_probe_dir does the
+  # same).
+  nested_host_dir="${mounts_fixture_dir}/nested"
+  nested_dst="${HOME}/.local/share/mount-parent-ownership-test"
+  nested_seed_content="declared-nested-mount-seed-$$"
+  host_uid="$(id -u)"
   mounts_profile='mounts-integration-test'
   # Content seeded on the host side of the read-only mount before the
   # container boots, PID-suffixed like staged_home_named_instance_boot_spec.sh's
@@ -87,8 +102,9 @@ Describe 'profile mounts:' integration
   collision_loser_host_dir="${mounts_fixture_dir}/collision-loser"
 
   setup_mounts_fixtures() {
-    mkdir -p "${rw_host_dir}" "${ro_host_dir}" "${collision_winner_host_dir}" "${collision_loser_host_dir}"
+    mkdir -p "${rw_host_dir}" "${ro_host_dir}" "${collision_winner_host_dir}" "${collision_loser_host_dir}" "${nested_host_dir}"
     printf '%s' "${ro_seed_content}" >"${ro_host_dir}/seed.txt"
+    printf '%s' "${nested_seed_content}" >"${nested_host_dir}/seed.txt"
   }
 
   setup_mounts_profile() {
@@ -112,6 +128,8 @@ mounts:
   - src: ${mounts_fixture_dir}/does-not-exist-optional
     dst: ${optional_missing_dst}
     optional: true
+  - src: ${nested_host_dir}
+    dst: ${nested_dst}
 EOF
   }
 
@@ -200,6 +218,56 @@ EOF
     It 'leaves the read-only mount unaffected by the failed write attempt (host-side file was never created)'
       When call test -e "${ro_host_dir}/should-fail.txt"
       The status should not be success
+    End
+  End
+
+  # Followup IL38: a declared mount landing under $HOME (nested_dst above)
+  # must not leave Docker's auto-created intermediate parent directories
+  # (${HOME}/.local, ${HOME}/.local/share) root-owned -- the concrete
+  # failure mode is that the invoking uid can't create any sibling path
+  # under them (e.g. `mkdir -p ${HOME}/.local/state/...`).
+  Describe 'a declared mount nested under $HOME (followup IL38)'
+    It 'chowns the intermediate parent directory two segments below $HOME to the host user'
+      When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec zsh -c 'stat -c "%u" "$HOME/.local"'
+      The status should be success
+      The output should eq "${host_uid}"
+      The stderr should include 'optional, skipping'
+    End
+
+    It 'chowns the intermediate parent directory one segment below $HOME to the host user'
+      When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec zsh -c 'stat -c "%u" "$HOME/.local/share"'
+      The status should be success
+      The output should eq "${host_uid}"
+      The stderr should include 'optional, skipping'
+    End
+
+    It 'lets the host user create a sibling path under the now-fixed parent (the concrete failure mode this followup fixes)'
+      When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec zsh -c 'mkdir -p "$HOME/.local/state/mount-parent-ownership-test"'
+      The status should be success
+      The stderr should include 'optional, skipping'
+    End
+
+    It 'leaves the mount destination itself untouched: still reflects the host-seeded content via the bind mount'
+      When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec cat "${nested_dst}/seed.txt"
+      The status should be success
+      The output should eq "${nested_seed_content}"
+      The stderr should include 'optional, skipping'
+    End
+
+    It 'stays correct (idempotent, no regression) after an on-demand `sandbox-volumes reown`'
+      # Unlike every other bare pre-command in this file, this invocation's
+      # own stderr is deliberately silenced (2>/dev/null): it re-triggers the
+      # same profile-resolution warnings every invocation against this
+      # instance does (see this file's own "Every invocation below..."
+      # comment), but since it runs outside a `When` block ShellSpec has no
+      # assertion to attribute that stderr to, and flags it as unexpected --
+      # see the immediately following `When call`, which DOES capture and
+      # assert its own copy of the same warnings, for that.
+      ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec sandbox-volumes reown </dev/null 2>/dev/null
+      When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec zsh -c 'stat -c "%u" "$HOME/.local" "$HOME/.local/share"'
+      The status should be success
+      The output should eq "$(printf '%s\n%s' "${host_uid}" "${host_uid}")"
+      The stderr should include 'optional, skipping'
     End
   End
 

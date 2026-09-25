@@ -19,6 +19,14 @@ set -euo pipefail
 
 REGISTRY="${SANDBOX_VOLUMES_REGISTRY:-/etc/ai-sandbox/overlay-volumes.conf}"
 
+# AI_SANDBOX_LIBEXEC_DIR is overridable (same convention as
+# SANDBOX_VOLUMES_REGISTRY above) so a unit test can point this at a
+# repo-checkout copy of the shared library instead of the in-image path,
+# which does not exist on a host running the test suite outside a container.
+LIBEXEC_DIR="${AI_SANDBOX_LIBEXEC_DIR:-/usr/local/libexec/ai-sandbox}"
+# shellcheck source=/dev/null
+source "${LIBEXEC_DIR}/reown-mount-parents.sh"
+
 die() { printf 'sandbox-volumes: %s\n' "$*" >&2; exit 1; }
 
 usage() {
@@ -44,7 +52,12 @@ Commands:
                                      after container boot, which the one-shot
                                      boot pass never saw. With no <path>,
                                      reowns every volume whose overlay is
-                                     mounted metacopy=on and skips the rest.
+                                     mounted metacopy=on and skips the rest,
+                                     and also reowns any root-owned parent
+                                     directory Docker auto-created under
+                                     $HOME for a bind mount landing two or
+                                     more path segments below it (never the
+                                     mount destination itself).
 
 <path> may be an absolute path inside the container, under $HOME, or any
 prefix of a registered volume's container path — it's resolved to the
@@ -283,14 +296,6 @@ cmd_sync() {
 # owning-uid check a mirrored-identity caller (e.g. a credential-file gate)
 # performs is broken for such a file.
 cmd_reown() {
-    if [ "${#VOL_NAMES[@]}" -eq 0 ]; then
-        if [ $# -gt 0 ]; then
-            die "no overlay volumes registered"
-        fi
-        echo "no overlay volumes (running with --no-isolate-config?)" >&2
-        return 0
-    fi
-
     # Computed here, before any sudo escalation below: id -un evaluated on
     # the sudo side would yield root and silently chown the tree to root --
     # the exact defect this phase exists to fix. HOST_USER (image ENV) is
@@ -300,6 +305,9 @@ cmd_reown() {
     owner="${HOST_USER:-$(id -un)}"
 
     if [ $# -gt 0 ]; then
+        if [ "${#VOL_NAMES[@]}" -eq 0 ]; then
+            die "no overlay volumes registered"
+        fi
         local name rel
         IFS=$'\t' read -r name rel < <(resolve_path "$1")
         local cp="${VOL_CP[$name]}"
@@ -322,6 +330,20 @@ cmd_reown() {
         else
             echo "sandbox-volumes: warn: some paths under $target could not be reowned; continuing" >&2
         fi
+        return 0
+    fi
+
+    # Whole-registry reown (followup IL38): the mount-parent pass below is
+    # independent of the overlay registry -- it covers ANY bind mount
+    # landing under $HOME (a profile `mounts:` entry, a volume-maps entry, a
+    # file:// marketplace mount), not just the registered config/playground
+    # overlays -- so it runs even when no overlay volumes are registered
+    # (e.g. --no-isolate-config). $HOME, not HOST_HOME: this script already
+    # runs as the host user (not root), so it is the same path.
+    ai_sandbox_reown_mount_parents "${HOME}" "${owner}" true
+
+    if [ "${#VOL_NAMES[@]}" -eq 0 ]; then
+        echo "no overlay volumes (running with --no-isolate-config?)" >&2
         return 0
     fi
 

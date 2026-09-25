@@ -1,0 +1,35 @@
+#!/command/with-contenv bash
+# shellcheck shell=bash
+# Chown root-owned intermediate parent directories Docker auto-created while
+# setting up a bind mount destination nested under ${HOST_HOME} (followup
+# IL38). See /usr/local/libexec/ai-sandbox/reown-mount-parents.sh for the
+# full rationale and the walk itself; this stage only wires it up with the
+# right home/owner and runs it as root, once, at boot.
+#
+# Runs FIRST among cont-init.d scripts (numeric sort puts "00" ahead of
+# "01-setup-ssh" and everything after it), deliberately ahead of
+# 03-init-firewall: every bind mount's parent directories are materialized
+# by the container runtime before any cont-init script runs at all, so there
+# is no ordering dependency on the mount side, but 05-install-claude,
+# 10-plugin-setup, and 11-flow-tools-provision all write into $HOME as the
+# host user later in boot and must see a traversable path by then. Running
+# this early also means it needs no network access, so -- like
+# 01-setup-ssh and 02-overlay-config -- it does not call
+# /usr/local/libexec/ai-sandbox/require-egress-firewall (that gate is for
+# stages ordered AFTER 03-init-firewall; test/unit/cont_init_firewall_gate_spec.sh
+# enforces this file's exemption is correct only because it sorts before it).
+set -u
+
+[ -n "${HOST_HOME:-}" ] && [ -n "${HOST_USER:-}" ] || exit 0
+
+# AI_SANDBOX_LIBEXEC_DIR is overridable (same convention sandbox-volumes
+# uses for this same library) so a unit test can point this at a
+# repo-checkout copy instead of the in-image path, which does not exist on a
+# host running the test suite outside a container.
+LIBEXEC_DIR="${AI_SANDBOX_LIBEXEC_DIR:-/usr/local/libexec/ai-sandbox}"
+# shellcheck source=/dev/null
+source "${LIBEXEC_DIR}/reown-mount-parents.sh"
+
+ai_sandbox_reown_mount_parents "${HOST_HOME}" "${HOST_USER}"
+
+exit 0
