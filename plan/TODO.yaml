@@ -25,6 +25,7 @@ phases:
           path: phase-01-quiet-wiring/002-fix-quiet-stdout-leaks.md
           done: false
           tier: sonnet-med
+          digest: 'Fixed two real (b)-class --quiet stdout leaks: do_clean_images()''s inverted QUIET check (printed the deleted-image listing under quiet, silent under verbose) and a previously-undiscovered leak in ensure_image()''s stale-image rebuild path, where do_build()''s docker-compose-build progress transcript printed unconditionally to stdout regardless of QUIET. The live end-to-end audit found no check_docker preamble leak, confirming the planning investigation and closing without triggering Requirement 4''s halt condition. Tightened four integration specs'' stale ''preamble leaks'' workarounds to exact-match assertions, added a dedicated positive regression assertion, and triaged the four ma7T suites, classifying every failure/warning as either fixed, pre-existing-and-unrelated, or an expected environmental limitation (network-sandbox egress timeouts; the documented clean_container_spec.sh Keychain limitation).'
           git:
             branch: plan/quiet-mode-mount-guard-01-002
             commit:
