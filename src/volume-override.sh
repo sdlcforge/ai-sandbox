@@ -521,16 +521,31 @@ function generate_volume_override() {
 #       ${GENERATED_COMPOSE}; the caller creates the directory).
 function _vo_write_mounts_state() {
     local out="$1"
-    local i token winner_token
+    local i
 
+    # Followup F81L: previously spawned one `jq -n` per effective entry
+    # inside this loop, then a final `jq -s '.'` to assemble the array (N+1
+    # jq processes for N entries). Now builds the whole array in a single jq
+    # invocation, fed the parallel bash arrays (plus the per-entry source
+    # tokens, precomputed here since _vo_source_token() is a bash function,
+    # not a jq concern) as flat positional args via `--args`: element i's
+    # fields live at offsets 0, n, 2n, 3n so the filter can zip them back
+    # into per-entry objects with `range(0; $n)`.
     local effective_json='[]'
     if [ "${#_VO_WIN_SRC[@]}" -gt 0 ]; then
-        effective_json=$(for ((i = 0; i < ${#_VO_WIN_SRC[@]}; i++)); do
-            token="$(_vo_source_token "${_VO_WIN_LABEL[i]}")"
-            jq -n --arg src "${_VO_WIN_SRC[i]}" --arg dst "${_VO_WIN_DST[i]}" \
-                --argjson read_only "${_VO_WIN_RO[i]}" --arg source "${token}" \
-                '{src:$src, dst:$dst, read_only:$read_only, source:$source}'
-        done | jq -s '.')
+        local _eff_tokens=()
+        for ((i = 0; i < ${#_VO_WIN_SRC[@]}; i++)); do
+            _eff_tokens+=("$(_vo_source_token "${_VO_WIN_LABEL[i]}")")
+        done
+        effective_json="$(jq -n --argjson n "${#_VO_WIN_SRC[@]}" --args '
+            ($ARGS.positional) as $a
+            | [range(0; $n) as $i | {
+                src: $a[$i],
+                dst: $a[$n + $i],
+                read_only: ($a[2*$n + $i] == "true"),
+                source: $a[3*$n + $i]
+              }]
+            ' -- "${_VO_WIN_SRC[@]}" "${_VO_WIN_DST[@]}" "${_VO_WIN_RO[@]}" "${_eff_tokens[@]}")"
     fi
 
     # Emission-layer drops (_vo_record_dropped_mount() above), normalized
@@ -540,26 +555,40 @@ function _vo_write_mounts_state() {
     # attribution has already been flattened out of AI_SANDBOX_MOUNTS (see
     # docs/ai-sandbox-profiles-spec.md, "Transport from the installer to
     # bash").
+    # Same F81L consolidation as the effective-mounts block above: one jq
+    # process instead of one per dropped entry plus a final `jq -s`. The
+    # winner columns carry an empty-string sentinel per entry when that
+    # entry has no winner (_vo_source_token() never itself returns an empty
+    # string, so an empty winner-source-token slot is an unambiguous "no
+    # winner" marker) -- the filter maps that to a JSON `null` winner,
+    # matching the two-branch (`if winner_label ... else ...`) shape the
+    # per-entry loop used to produce explicitly.
     local emission_dropped_json='[]'
     if [ "${#_VO_DROP_SRC[@]}" -gt 0 ]; then
-        emission_dropped_json=$(for ((i = 0; i < ${#_VO_DROP_SRC[@]}; i++)); do
-            token="$(_vo_source_token "${_VO_DROP_LABEL[i]}")"
+        local _drop_tokens=() _drop_wtokens=()
+        for ((i = 0; i < ${#_VO_DROP_SRC[@]}; i++)); do
+            _drop_tokens+=("$(_vo_source_token "${_VO_DROP_LABEL[i]}")")
             if [ -n "${_VO_DROP_WINNER_LABEL[i]}" ]; then
-                winner_token="$(_vo_source_token "${_VO_DROP_WINNER_LABEL[i]}")"
-                jq -n --arg src "${_VO_DROP_SRC[i]}" --arg dst "${_VO_DROP_DST[i]}" \
-                    --argjson read_only "${_VO_DROP_RO[i]}" --arg source "${token}" \
-                    --arg reason "${_VO_DROP_REASON[i]}" \
-                    --arg wsrc "${_VO_DROP_WINNER_SRC[i]}" --arg wsource "${winner_token}" \
-                    '{src:$src, dst:$dst, read_only:$read_only, source:$source, profile:null,
-                      reason:$reason, winner:{source:$wsource, src:$wsrc, profile:null}}'
+                _drop_wtokens+=("$(_vo_source_token "${_VO_DROP_WINNER_LABEL[i]}")")
             else
-                jq -n --arg src "${_VO_DROP_SRC[i]}" --arg dst "${_VO_DROP_DST[i]}" \
-                    --argjson read_only "${_VO_DROP_RO[i]}" --arg source "${token}" \
-                    --arg reason "${_VO_DROP_REASON[i]}" \
-                    '{src:$src, dst:$dst, read_only:$read_only, source:$source, profile:null,
-                      reason:$reason, winner:null}'
+                _drop_wtokens+=('')
             fi
-        done | jq -s '.')
+        done
+        emission_dropped_json="$(jq -n --argjson n "${#_VO_DROP_SRC[@]}" --args '
+            ($ARGS.positional) as $a
+            | [range(0; $n) as $i | {
+                src: $a[$i],
+                dst: $a[$n + $i],
+                read_only: ($a[2*$n + $i] == "true"),
+                source: $a[3*$n + $i],
+                profile: null,
+                reason: $a[4*$n + $i],
+                winner: (if $a[5*$n + $i] == "" then null else
+                    {source: $a[5*$n + $i], src: $a[6*$n + $i], profile: null}
+                  end)
+              }]
+            ' -- "${_VO_DROP_SRC[@]}" "${_VO_DROP_DST[@]}" "${_VO_DROP_RO[@]}" "${_drop_tokens[@]}" \
+                "${_VO_DROP_REASON[@]}" "${_drop_wtokens[@]}" "${_VO_DROP_WINNER_SRC[@]}")"
     fi
 
     # Profile-layer drops (bin/profile-installer.js compose()/

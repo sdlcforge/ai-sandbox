@@ -5943,12 +5943,16 @@ EOF
     # times the loop actually iterated.
     #
     # As of followup task 005 (security-001 hardening), every example whose
-    # `docker()` mock lets the marker's `test -f` succeed must also stub
+    # `docker()` mock lets the marker be seen as present must also stub
     # `docker inspect -f '{{.State.StartedAt}}'` and the `_boot_complete_
-    # marker_is_current()` freshness exec (`docker exec ... sh -c ...`,
-    # distinguishable from the marker's own `test -f` exec by its $5 being
-    # `sh` rather than `test`) or the wait will never see a "fresh" marker
-    # and will poll out the full timeout instead of returning success.
+    # marker_is_current()` combined existence+freshness exec (`docker exec
+    # ... sh -c ...`) or the wait will never see a "fresh" marker and will
+    # poll out the full timeout instead of returning success. Followup HgH0
+    # folded the marker's `test -f` and its freshness check into that single
+    # `sh -c` exec (previously two separate `docker exec` calls per
+    # iteration -- a bare `test -f` plus a distinguishable-by-$5 freshness
+    # exec); `$5` is always `sh` now, since there is no longer a standalone
+    # `test -f` exec to distinguish it from.
     It 'returns success immediately when the marker is already present and fresh (idempotent start/enter)'
       SANDBOX_NAME="test"
       CALL_LOG=""
@@ -5958,8 +5962,7 @@ EOF
           inspect) printf '2024-01-15T10:30:00.000000000Z\n' ;;
           exec)
             case "$5" in
-              test) return 0 ;;
-              sh) return 0 ;;  # marker mtime at/after StartedAt: fresh
+              sh) return 0 ;;  # marker present and mtime at/after StartedAt: fresh
             esac
             ;;
         esac
@@ -5967,7 +5970,8 @@ EOF
       sleep() { CALL_LOG="${CALL_LOG}SLEEP ## "; }
       When call wait_for_container_ready
       The status should be success
-      The variable CALL_LOG should include 'exec -u root ai-sandbox-test test -f /var/lib/ai-sandbox-firewall/boot-complete'
+      The variable CALL_LOG should include 'exec -u root ai-sandbox-test sh -c'
+      The variable CALL_LOG should include '/var/lib/ai-sandbox-firewall/boot-complete'
       # The `docker inspect` StartedAt call itself is invoked via `$(...)`
       # command substitution (wait_for_container_ready()'s own `started_at=
       # "$(docker inspect ...)"`), which forks a subshell -- this mock's
@@ -5976,8 +5980,8 @@ EOF
       # technique, not a production behavior difference: a real `docker`
       # subprocess's stdout is captured by `$(...)` exactly the same either
       # way). Asserting the StartedAt value shows up as an argument to the
-      # freshness exec below is the observable proxy for "inspect ran and
-      # its output was plumbed through".
+      # single existence+freshness exec below is the observable proxy for
+      # "inspect ran and its output was plumbed through".
       The variable CALL_LOG should include '2024-01-15T10:30:00.000000000Z'
       The variable CALL_LOG should include 'stat -c %Y'
       The variable CALL_LOG should not include 'SLEEP'
@@ -5993,7 +5997,6 @@ EOF
           inspect) printf '2024-01-15T10:30:00.000000000Z\n' ;;
           exec)
             case "$5" in
-              test) return 0 ;;
               sh) return 0 ;;
             esac
             ;;
@@ -6001,7 +6004,8 @@ EOF
       }
       When call wait_for_container_ready
       The status should be success
-      The variable CALL_LOG should include 'ai-sandbox-test test -f /custom/marker/dir/boot-complete'
+      The variable CALL_LOG should include 'ai-sandbox-test sh -c'
+      The variable CALL_LOG should include '/custom/marker/dir/boot-complete'
       The variable CALL_LOG should include 'stat -c %Y'
     End
 
@@ -6020,8 +6024,12 @@ EOF
             ;;
           exec)
             case "$5" in
-              test) return 0 ;;  # a marker is present throughout the wait...
-              sh) return 1 ;;    # ...but its mtime is always before StartedAt
+              # The single combined existence+freshness exec (followup HgH0)
+              # always reports "not current" -- indistinguishable, by
+              # design, from the marker being absent outright: a marker
+              # present throughout the wait but whose mtime is always before
+              # StartedAt must poll exactly like a still-missing marker.
+              sh) return 1 ;;
             esac
             ;;
         esac
@@ -6051,12 +6059,11 @@ EOF
             case "$5" in
               # Simulates the security-001 scenario: a Compose recreate
               # running_config_matches() does not detect leaves the
-              # PREVIOUS boot's marker on the volume (test -f succeeds
-              # immediately and throughout), but its mtime only catches up
-              # to this (new) boot's StartedAt on the third freshness
-              # check -- once this boot's own 12-mark-boot-complete has
-              # actually run.
-              test) return 0 ;;
+              # PREVIOUS boot's marker on the volume (present immediately
+              # and throughout), but its mtime only catches up to this
+              # (new) boot's StartedAt on the third combined
+              # existence+freshness check (followup HgH0) -- once this
+              # boot's own 12-mark-boot-complete has actually run.
               sh)
                 attempt=$((attempt + 1))
                 [ "${attempt}" -ge 3 ]
