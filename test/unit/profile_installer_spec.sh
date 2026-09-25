@@ -583,7 +583,7 @@ Describe 'bin/profile-installer.js'
       The stderr should include 'reserved destination'
     End
 
-    It 'rejects a dst of "${HOME}", a strict ancestor of the reserved "${HOME}/.claude"'
+    It 'rejects a dst of HOME, a strict ancestor of the reserved HOME/.claude'
       run_from_fixtures() {
         cd "$fixtures" && HOME="${fixtures}/mnt-home" node "$installer" --output json mnt-reserved-ancestor-home
       }
@@ -592,7 +592,7 @@ Describe 'bin/profile-installer.js'
       The stderr should include 'reserved destination'
     End
 
-    It 'rejects a dst that is the parent directory of HOME, also a strict ancestor of the reserved "${HOME}/.claude"'
+    It 'rejects a dst that is the parent directory of HOME, also a strict ancestor of the reserved HOME/.claude'
       run_from_fixtures() {
         cd "$fixtures" && HOME="${fixtures}/mnt-home" node "$installer" --output json mnt-reserved-ancestor-home-parent
       }
@@ -637,7 +637,7 @@ Describe 'bin/profile-installer.js'
       The output should include '"dst":"/var/lock"'
     End
 
-    It 'allows a dst of "${HOME}/projects", a sibling (not ancestor) of the reserved "${HOME}/.claude"'
+    It 'allows a dst of HOME/projects, a sibling (not ancestor) of the reserved HOME/.claude'
       run_from_fixtures() {
         cd "$fixtures" && node "$installer" --output json mnt-ancestor-ok-home-projects \
           | node -e "
