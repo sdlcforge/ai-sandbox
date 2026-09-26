@@ -5,6 +5,7 @@ phases:
     - number: 1
       slug: stopped-start-idempotency
       title: Stopped-Container Start Idempotency
+      diff_base: e2049308ea5f99aa000201ac75f5173d11fe155c
       tasks:
         - number: 1
           slug: stopped-start-identity-specs
