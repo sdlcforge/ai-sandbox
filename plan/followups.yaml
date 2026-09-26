@@ -345,3 +345,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Observed, out of scope: a handful of unrelated ai-sandbox-* containers/volumes (plugin-install-*, docker-proxy-*, flow-research-*, multi-capability-*, web-search-*) were already present on the host both before and after this task''s runs, presumably leftover from other concurrent/prior spec runs. Not created or touched by this task''s specs; flagging only for visibility since the task doc''s own validation checklist asks to check docker ps -a/docker network ls/docker volume ls.'
+    - title: plan/notes/root-cause-investigation.md docume
+      id: axGE
+      date: "2026-09-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:stopped-start-idempotency
+        - plan/slug:start-restart-idempotency
+        - priority:unspecified
+        - effort:unspecified
+      text: plan/notes/root-cause-investigation.md documents a separate, still-open defect class (host-state inputs — SSH_AUTH_SOCK rotation, ANTHROPIC_API_KEY, volume-maps, plugin dot-dirs, network.allow — silently recreating or bypassing the running-instance consent gate). Explicitly out of this task's scope per the task doc's Purpose and scope; noted here only so it isn't lost.
