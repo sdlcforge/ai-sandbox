@@ -15,7 +15,8 @@ phases:
           tier: sonnet-med
           git:
             branch: plan/start-restart-idempotency-01-001
-            commit: []
+            commit:
+                - 98e5f03
             merge: null
     - number: 2
       slug: ssh-socket-pinning
