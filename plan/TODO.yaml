@@ -13,6 +13,7 @@ phases:
           path: phase-01-stopped-start-idempotency/001-stopped-start-identity-specs.md
           done: false
           tier: sonnet-med
+          digest: Added an integration spec (stopped_start_identity_spec.sh) locking in followup 5bp3(c)'s fix for the default (no-profile) instance case — a bare stop/start keeps the same container .Id and .Created with no Recreate — plus a regression guard that a stopped instance started with a genuine --profile change is still recreated. Extended the existing profiles_label_start_no_recreate_spec.sh to also assert .Created on its stop-then-start example. No src/ change. All validation (build, lint, unit tests, both targeted integration spec runs against a real Docker daemon with the staged HOME) passed clean, with no leftover Docker resources from either spec.
           git:
             branch: plan/start-restart-idempotency-01-001
             commit:
