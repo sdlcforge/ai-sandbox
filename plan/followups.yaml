@@ -325,3 +325,13 @@ items:
         - priority:low
         - effort:unspecified
       text: '[research finding, start-restart-idempotency plan, root-cause-investigation.md] `start`/`enter`/`create` with the host `SSH_AUTH_SOCK` unset fails hard with a raw Docker bind-mount error -- `invalid spec: :/run/ai-sandbox/ssh-auth.sock: empty section between colons` -- rather than a clear ai-sandbox-level error message explaining that an ssh-agent needs to be running (`eval $(ssh-agent) && ssh-add`) on the host first. Low severity (the user''s own ssh-agent is genuinely required, so this isn''t a false failure) but the error is confusing and doesn''t point at the actual remedy the way other preflight checks in this codebase do.'
+    - title: Followup 5bp3(c) is closeable as fixed by com
+      id: pqsS
+      date: "2026-09-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:stopped-start-idempotency
+        - plan/slug:start-restart-idempotency
+        - priority:unspecified
+        - effort:unspecified
+      text: Followup 5bp3(c) is closeable as fixed by commit 67b5739, per plan/notes/root-cause-investigation.md's Q1/Q5 findings (the filed symptom — a bare stop → start with no input change recreating the container — no longer reproduces on current main, and does reproduce on 67b5739^) and now locked in by this task's new spec (default-instance case) plus the pre-existing profiles_label_start_no_recreate_spec.sh (base+mirror case, now also .Created-checked). Per this task's own instructions, plan/followups.yaml was not edited — the manager should remove the item.
