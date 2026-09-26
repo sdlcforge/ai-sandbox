@@ -18,7 +18,7 @@ phases:
             branch: plan/start-restart-idempotency-01-001
             commit:
                 - 98e5f03
-            merge: null
+            merge: 7b549585ea12d2fbb30e491f1add38ae81a958e9
     - number: 2
       slug: ssh-socket-pinning
       title: SSH Socket Pinning
