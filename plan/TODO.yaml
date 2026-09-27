@@ -69,7 +69,7 @@ phases:
           slug: gate-start-enter-on-drift
           title: Gate Start Enter On Drift
           path: phase-03-compose-hash-drift-detection/002-gate-start-enter-on-drift.md
-          done: false
+          done: true
           tier: opus-med
           digest: 'Reordered the start/enter arm to ensure_image -> cleanup -> one drift/state sample -> consent gate -> handshake reset (reusing the sample) -> mode-specific up -d. The gate now covers stopped containers: declining on a running container aborts as before; declining on a stopped container starts it with --no-recreate and prints a not-applied notice; declining on a stopped container whose recorded SSH socket is dead exits 1. Unit specs (832 examples, 0 failures) and a real-Docker pty manual check both pass. Per Requirement 5, the dropped-capability decline edge case was reproduced (not fixed, as instructed) and leaves a real regression: declining a capability-dropping start on a stopped docker-capable instance now leaves the container broken (proxy sidecar removed via --remove-orphans, firewall-init fails, container exits) rather than silently recreating (the old, policy-violating behavior this whole plan exists to close). This needs a user decision before the phase can be considered fully closed.'
           git:
