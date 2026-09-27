@@ -1846,12 +1846,20 @@ function cleanup_stale_container() {
 # SSH agent forwarding helpers.
 #
 # The container uses a stable internal socket path (/run/ai-sandbox/ssh-auth.sock)
-# set in the Dockerfile. docker-compose.yaml bind-mounts the host's current
-# SSH_AUTH_SOCK to that path and records the host value in the
-# ai.sandbox.ssh-auth-sock-host label. When the host agent restarts (logout,
-# reboot, new `eval $(ssh-agent)`), the label will no longer match the current
-# host env — the container's mount is stale and SSH inside the container will
-# fail. We detect this and tell the user to run `ai-sandbox fix-ssh`.
+# set in the Dockerfile. docker-compose.yaml bind-mounts a host socket path to
+# that path and records the bound value in the ai.sandbox.ssh-auth-sock-host
+# label. For an existing container, that bound value is whatever
+# select_ssh_render_source() (below) picks as the render source: the recorded
+# value for a Running container, or for a Stopped container whose recorded
+# socket is still live; otherwise -- no container yet, an empty/missing
+# recorded label, or a Stopped container whose recorded socket has died --
+# it falls back to the live SSH_AUTH_SOCK. See plan/notes/resolved-design.md's
+# "SSH render source selection (phase 2)" table for the full case breakdown.
+# When the host agent restarts (logout, reboot, new `eval $(ssh-agent)`), the
+# recorded label can drift from the current host env — the container's mount
+# is stale and SSH inside the container will fail. warn_if_ssh_mount_stale()
+# (below) detects this, always comparing against the live SSH_AUTH_SOCK, and
+# tells the user to run `ai-sandbox fix-ssh`.
 
 # Return 0 if the socket at $1 is a live SSH agent socket: the path is
 # non-empty, passes `[ -S ]`, and `SSH_AUTH_SOCK="$1" ssh-add -l` does not
