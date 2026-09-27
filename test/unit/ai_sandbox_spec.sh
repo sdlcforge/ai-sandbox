@@ -5372,6 +5372,66 @@ EOF
     End
   End
 
+  Describe 'ssh_socket_is_live()'
+    # A real AF_UNIX socket special file is required for the `[ -S ]` cases --
+    # a bare path string can't fake the filesystem type `test -S` inspects.
+    # `s.close()` immediately after `bind()` leaves the socket file behind
+    # (UNIX domain sockets are filesystem entries; closing the fd does not
+    # unlink the path) without needing a backgrounded listener process --
+    # ssh-add is mocked as a shell function below and never actually
+    # connects, so nothing needs to be listening on it.
+    setup() {
+      SOCKLIVE_DIR="$(mktemp -d)"
+      SOCKLIVE_SOCK="${SOCKLIVE_DIR}/agent.sock"
+      python3 -c "
+import socket
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.bind('${SOCKLIVE_SOCK}')
+s.close()
+"
+      SOCKLIVE_REGULAR_FILE="${SOCKLIVE_DIR}/not-a-socket"
+      : > "${SOCKLIVE_REGULAR_FILE}"
+    }
+    cleanup() { rm -rf "${SOCKLIVE_DIR}"; }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'returns 1 for an empty path'
+      When call ssh_socket_is_live ""
+      The status should be failure
+      The output should eq ''
+      The stderr should eq ''
+    End
+
+    It 'returns 1 for a path that does not exist'
+      When call ssh_socket_is_live "${SOCKLIVE_DIR}/does-not-exist"
+      The status should be failure
+    End
+
+    It 'returns 1 for a regular file'
+      When call ssh_socket_is_live "${SOCKLIVE_REGULAR_FILE}"
+      The status should be failure
+    End
+
+    It 'returns 1 for a socket whose ssh-add -l exits 2 (cannot contact agent)'
+      ssh-add() { return 2; }
+      When call ssh_socket_is_live "${SOCKLIVE_SOCK}"
+      The status should be failure
+    End
+
+    It 'returns 0 for a socket whose ssh-add -l exits 0 (identities present)'
+      ssh-add() { return 0; }
+      When call ssh_socket_is_live "${SOCKLIVE_SOCK}"
+      The status should be success
+    End
+
+    It 'returns 0 for a socket whose ssh-add -l exits 1 (reachable, no identities)'
+      ssh-add() { return 1; }
+      When call ssh_socket_is_live "${SOCKLIVE_SOCK}"
+      The status should be success
+    End
+  End
+
   Describe '_ssh_mount_is_fresh()'
     setup() { SANDBOX_NAME="test"; export SSH_AUTH_SOCK="/tmp/agent.sock"; }
     Before 'setup'
@@ -5510,6 +5570,151 @@ EOF
       wait_for_container_ready() { return 0; }
       When call fix_ssh
       The variable CALL_LOG should match pattern "*run --rm -u root*firewall-handshake*compose -p ai-sandbox-flow-rook -f docker-compose.yaml up -d --force-recreate*"
+    End
+  End
+
+  Describe 'select_ssh_render_source()'
+    # One example per row of plan/notes/resolved-design.md's "SSH render
+    # source selection (phase 2)" table, plus the create/fix-ssh short
+    # circuits and the fail-for-start vs. fall-back-for-other split named in
+    # the task doc's Requirement 7. ssh_socket_is_live() is stubbed in the
+    # examples that need to control its outcome -- it has its own dedicated
+    # Describe block above, so re-deriving real live/dead sockets here would
+    # just be redundant coverage of the same predicate.
+    setup() { SANDBOX_NAME="test"; }
+    Before 'setup'
+
+    It 'renders the live socket for CMD=create, without even inspecting for a container'
+      CMD="create"
+      SSH_AUTH_SOCK="/tmp/live.sock"
+      docker() { echo "select_ssh_render_source must not call docker for create" >&2; return 1; }
+      When call select_ssh_render_source
+      The status should be success
+      The variable AI_SANDBOX_SSH_AUTH_SOCK_HOST should eq "/tmp/live.sock"
+      The variable SSH_RECORDED_SOCK_DEAD should eq "false"
+    End
+
+    It 'renders the live socket for CMD=fix-ssh, without even inspecting for a container'
+      CMD="fix-ssh"
+      SSH_AUTH_SOCK="/tmp/live.sock"
+      docker() { echo "select_ssh_render_source must not call docker for fix-ssh" >&2; return 1; }
+      When call select_ssh_render_source
+      The status should be success
+      The variable AI_SANDBOX_SSH_AUTH_SOCK_HOST should eq "/tmp/live.sock"
+    End
+
+    It 'renders the live socket when no container exists yet'
+      CMD="start"
+      SSH_AUTH_SOCK="/tmp/live.sock"
+      docker() { if [ "$1" = "inspect" ]; then return 1; fi; }
+      When call select_ssh_render_source
+      The status should be success
+      The variable AI_SANDBOX_SSH_AUTH_SOCK_HOST should eq "/tmp/live.sock"
+      The variable SSH_RECORDED_SOCK_DEAD should eq "false"
+    End
+
+    It 'renders the live socket when the recorded label is empty or missing'
+      CMD="start"
+      SSH_AUTH_SOCK="/tmp/live.sock"
+      docker() { if [ "$1" = "inspect" ]; then printf 'exited\x1f\n'; return 0; fi; }
+      When call select_ssh_render_source
+      The status should be success
+      The variable AI_SANDBOX_SSH_AUTH_SOCK_HOST should eq "/tmp/live.sock"
+    End
+
+    It 'pins to the recorded value unconditionally for a Running container, even a dead recorded value'
+      CMD="enter"
+      SSH_AUTH_SOCK="/tmp/live.sock"
+      docker() { if [ "$1" = "inspect" ]; then printf 'running\x1f/tmp/recorded-dead.sock\n'; return 0; fi; }
+      ssh_socket_is_live() { echo "must not be called for a running container" >&2; return 1; }
+      When call select_ssh_render_source
+      The status should be success
+      The variable AI_SANDBOX_SSH_AUTH_SOCK_HOST should eq "/tmp/recorded-dead.sock"
+      The variable SSH_RECORDED_SOCK_DEAD should eq "false"
+    End
+
+    It 'pins to the recorded value for a Stopped container whose recorded socket is live'
+      CMD="start"
+      SSH_AUTH_SOCK="/tmp/live.sock"
+      docker() { if [ "$1" = "inspect" ]; then printf 'exited\x1f/tmp/recorded.sock\n'; return 0; fi; }
+      ssh_socket_is_live() { [ "$1" = "/tmp/recorded.sock" ]; }
+      When call select_ssh_render_source
+      The status should be success
+      The variable AI_SANDBOX_SSH_AUTH_SOCK_HOST should eq "/tmp/recorded.sock"
+      The variable SSH_RECORDED_SOCK_DEAD should eq "false"
+    End
+
+    It 'falls back to the live socket and flags SSH_RECORDED_SOCK_DEAD for a Stopped container with a dead recorded socket and a live SSH_AUTH_SOCK'
+      CMD="start"
+      SSH_AUTH_SOCK="/tmp/live.sock"
+      docker() { if [ "$1" = "inspect" ]; then printf 'exited\x1f/tmp/recorded-dead.sock\n'; return 0; fi; }
+      ssh_socket_is_live() { [ "$1" = "/tmp/live.sock" ]; }
+      When call select_ssh_render_source
+      The status should be success
+      The variable AI_SANDBOX_SSH_AUTH_SOCK_HOST should eq "/tmp/live.sock"
+      The variable SSH_RECORDED_SOCK_DEAD should eq "true"
+    End
+
+    It 'fails closed for CMD=start when both the recorded and live sockets are dead'
+      CMD="start"
+      SSH_AUTH_SOCK="/tmp/live-dead.sock"
+      docker() { if [ "$1" = "inspect" ]; then printf 'exited\x1f/tmp/recorded-dead.sock\n'; return 0; fi; }
+      ssh_socket_is_live() { return 1; }
+      When call select_ssh_render_source
+      The status should equal 1
+      The stderr should include 'Host SSH agent is not reachable'
+      The stderr should include 'verify SSH_AUTH_SOCK points at a live socket'
+    End
+
+    It 'fails closed for CMD=enter when both the recorded and live sockets are dead'
+      CMD="enter"
+      SSH_AUTH_SOCK="/tmp/live-dead.sock"
+      docker() { if [ "$1" = "inspect" ]; then printf 'exited\x1f/tmp/recorded-dead.sock\n'; return 0; fi; }
+      ssh_socket_is_live() { return 1; }
+      When call select_ssh_render_source
+      The status should equal 1
+      The stderr should include 'Host SSH agent is not reachable'
+    End
+
+    It 'falls back to the live socket WITHOUT failing for a non-start/enter command when both sockets are dead'
+      CMD="stop"
+      SSH_AUTH_SOCK="/tmp/live-dead.sock"
+      docker() { if [ "$1" = "inspect" ]; then printf 'exited\x1f/tmp/recorded-dead.sock\n'; return 0; fi; }
+      ssh_socket_is_live() { return 1; }
+      When call select_ssh_render_source
+      The status should be success
+      The variable AI_SANDBOX_SSH_AUTH_SOCK_HOST should eq "/tmp/live-dead.sock"
+      The variable SSH_RECORDED_SOCK_DEAD should eq "true"
+      The stderr should eq ''
+    End
+  End
+
+  Describe 'adopt_ssh_source_for_recreate()'
+    It 'adopts the live socket when it is live'
+      SSH_AUTH_SOCK="/tmp/live.sock"
+      AI_SANDBOX_SSH_AUTH_SOCK_HOST="/tmp/recorded.sock"
+      ssh_socket_is_live() { [ "$1" = "/tmp/live.sock" ]; }
+      When call adopt_ssh_source_for_recreate
+      The status should be success
+      The variable AI_SANDBOX_SSH_AUTH_SOCK_HOST should eq "/tmp/live.sock"
+    End
+
+    It 'falls back to the already-pinned recorded socket when the live socket is dead but the recorded one is live'
+      SSH_AUTH_SOCK="/tmp/live-dead.sock"
+      AI_SANDBOX_SSH_AUTH_SOCK_HOST="/tmp/recorded.sock"
+      ssh_socket_is_live() { [ "$1" = "/tmp/recorded.sock" ]; }
+      When call adopt_ssh_source_for_recreate
+      The status should be success
+      The variable AI_SANDBOX_SSH_AUTH_SOCK_HOST should eq "/tmp/recorded.sock"
+    End
+
+    It 'falls back to the live value unchanged when neither the live nor the recorded socket is live'
+      SSH_AUTH_SOCK="/tmp/live-dead.sock"
+      AI_SANDBOX_SSH_AUTH_SOCK_HOST="/tmp/recorded-dead.sock"
+      ssh_socket_is_live() { return 1; }
+      When call adopt_ssh_source_for_recreate
+      The status should be success
+      The variable AI_SANDBOX_SSH_AUTH_SOCK_HOST should eq "/tmp/live-dead.sock"
     End
   End
 

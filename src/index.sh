@@ -733,6 +733,19 @@ export DOCKER_DEFAULT_PLATFORM=linux/${HOST_ARCH}
 export TOOL_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/ai-sandbox"
 mkdir -p "${TOOL_CACHE_DIR}"
 
+# select_ssh_render_source() (src/utils.sh) selects and exports
+# AI_SANDBOX_SSH_AUTH_SOCK_HOST, the host path docker/docker-compose.yaml
+# renders into both the ai.sandbox.ssh-auth-sock-host label and the SSH bind
+# source -- see plan/notes/resolved-design.md, "SSH render source selection
+# (phase 2)". Must run before every `docker compose` invocation below that
+# could render the compose file: the start/enter arm's `up -d`, fix-ssh's
+# `up -d --force-recreate`, do_create()'s `up -d`, and the catch-all
+# passthrough at the bottom of this dispatch (e.g. a bare `up`). It can fail
+# closed (stopped container, both the recorded and live sockets dead, CMD is
+# start/enter) before any container mutation, so its own failure aborts the
+# launcher here rather than being allowed to silently render a dead path.
+select_ssh_render_source || exit 1
+
 # host-access capability: enumerate currently-LISTENing TCP ports on the host
 # so docker/init-firewall.sh's host-access case can allow-list them via
 # host.docker.internal (see plan/phase-02-network-capabilities/003-*.md).
@@ -815,6 +828,14 @@ if [ "${CMD}" == "start" ] || [ "${CMD}" == "enter" ]; then
     # first so the user can bail or rerun without conflicting flags.
     if is_container_running && ! running_config_matches; then
         confirm_stop_running "stop the running sandbox and recreate it with the requested options" || exit 1
+        # Recreate confirmed -- adopt the live socket now (plan/notes/
+        # resolved-design.md, "Recreate adopts the live socket") rather than
+        # baking in the just-pinned recorded value select_ssh_render_source()
+        # exported above, so the stale-socket warning does not fire right
+        # after a recreate the user just approved. Must run before `up -d`
+        # below. Phase 3 moves this call into its own unified gate, which
+        # also covers a stopped-container recreate.
+        adopt_ssh_source_for_recreate
     fi
     ensure_image
     cleanup_stale_container

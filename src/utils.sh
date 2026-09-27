@@ -1853,6 +1853,24 @@ function cleanup_stale_container() {
 # host env — the container's mount is stale and SSH inside the container will
 # fail. We detect this and tell the user to run `ai-sandbox fix-ssh`.
 
+# Return 0 if the socket at $1 is a live SSH agent socket: the path is
+# non-empty, passes `[ -S ]`, and `SSH_AUTH_SOCK="$1" ssh-add -l` does not
+# exit 2 (rc 0 = has identities, rc 1 = reachable but no identities, rc 2 =
+# cannot contact the agent). The `ssh-add -l` probe is what catches a stale
+# socket file left behind by a SIGKILLed agent, which still passes `-S` but
+# refuses connections (plan/notes/ssh-bind-source-liveness.md, Q3) -- it
+# costs about 4ms. `[ -S ]` alone is not enough: it is true both for a live
+# socket and for that stale-file case.
+# Prints nothing -- this is a pure predicate; callers decide what to report.
+# $1 -- path to test.
+function ssh_socket_is_live() {
+    local path="${1:-}"
+    [ -n "${path}" ] || return 1
+    [ -S "${path}" ] || return 1
+    SSH_AUTH_SOCK="${path}" ssh-add -l >/dev/null 2>&1
+    [ "$?" -ne 2 ]
+}
+
 # Return 0 if the running container's recorded host SSH_AUTH_SOCK matches the
 # current host env. Return 1 if it has drifted. Return 2 if there's no container
 # (or no label), so callers can distinguish "no-op" from "stale".
@@ -1866,9 +1884,23 @@ function _ssh_mount_is_fresh() {
 }
 
 # Warn (non-fatal) if the running container's SSH socket mount is stale.
+#
+# `_ssh_mount_is_fresh || rc=$?` (not a bare `_ssh_mount_is_fresh` statement
+# followed by `case $?`) -- discovered via this task's own required manual
+# smoke check (a live SSH_AUTH_SOCK change against a RUNNING container,
+# reached via start/enter now that pinning stops that drift from recreating
+# the container first). Under this script's `set -euo pipefail`
+# (src/index.sh), a bare failing function-call statement trips errexit
+# immediately, before the following `case $?` ever runs, silently killing the
+# whole launcher with no message and no warning -- `attach`'s call site has
+# carried the identical latent bug since before this plan, since it also
+# never ran `up -d` first to force the label back in sync. The `||`
+# short-circuit shields the call from errexit while still capturing its exit
+# code; the case branches, return codes and warning text are all unchanged.
 function warn_if_ssh_mount_stale() {
-    _ssh_mount_is_fresh
-    case $? in
+    local rc=0
+    _ssh_mount_is_fresh || rc=$?
+    case "${rc}" in
         0|2) return 0 ;;
         1)
             echo "warn: host SSH_AUTH_SOCK has changed since the container was created." >&2
@@ -1881,27 +1913,37 @@ function warn_if_ssh_mount_stale() {
 
 # Verify the host SSH agent is reachable. Non-fatal; returns 1 if not.
 # ssh-add -l exits 0 with identities, 1 with no identities, 2 if it can't
-# contact the agent.
+# contact the agent. Refactored (phase-02-ssh-socket-pinning/001) onto
+# ssh_socket_is_live() above so the liveness semantics live in exactly one
+# place; this function's own two distinct qecho warnings and return codes are
+# unchanged -- the first `[ ! -S ]` check is kept explicit (rather than
+# collapsing straight into ssh_socket_is_live()) so it can still tell "not a
+# socket at all" apart from "socket exists but the agent doesn't answer" for
+# its warning text.
 function ssh_preflight() {
     if [ -z "${SSH_AUTH_SOCK:-}" ] || [ ! -S "${SSH_AUTH_SOCK}" ]; then
         qecho "warn: host SSH_AUTH_SOCK (${SSH_AUTH_SOCK:-unset}) is not a live socket"
         return 1
     fi
-    local rc
-    ssh-add -l >/dev/null 2>&1
-    rc=$?
-    if [ $rc -eq 2 ]; then
+    if ! ssh_socket_is_live "${SSH_AUTH_SOCK}"; then
         qecho "warn: cannot contact ssh-agent at ${SSH_AUTH_SOCK}"
         return 1
     fi
     return 0
 }
 
+# Shared "no reachable SSH agent" failure message -- printed verbatim by both
+# fix_ssh() (below) and select_ssh_render_source() (below) so the two call
+# sites cannot drift apart (phase-02-ssh-socket-pinning/001 Requirement 3).
+function print_ssh_agent_unreachable_message() {
+    echo "Host SSH agent is not reachable. Start one (e.g. 'eval \$(ssh-agent)') or" >&2
+    echo "verify SSH_AUTH_SOCK points at a live socket, then retry." >&2
+}
+
 # Recreate the ai-sandbox container with the current host SSH_AUTH_SOCK mounted.
 function fix_ssh() {
     if ! ssh_preflight; then
-        echo "Host SSH agent is not reachable. Start one (e.g. 'eval \$(ssh-agent)') or" >&2
-        echo "verify SSH_AUTH_SOCK points at a live socket, then retry." >&2
+        print_ssh_agent_unreachable_message
         return 1
     fi
     # 'ai-sandbox' / 'firewall-init' here are compose service names, not
@@ -1945,6 +1987,150 @@ function fix_ssh() {
     # adversarial verification -- about to halt on a firewall failure.
     wait_for_container_ready || return 1
     qecho "Container recreated with SSH_AUTH_SOCK=${SSH_AUTH_SOCK}"
+}
+
+# Select and export AI_SANDBOX_SSH_AUTH_SOCK_HOST (docker/docker-compose.yaml),
+# the host path Compose renders into both the ai.sandbox.ssh-auth-sock-host
+# label and the SSH bind source, for THIS invocation. Implements the table in
+# plan/notes/resolved-design.md, "SSH render source selection (phase 2)":
+#
+#   | Container state                    | SSH render source |
+#   |-------------------------------------|--------------------|
+#   | CMD is create or fix-ssh            | live               |
+#   | No container, or empty/missing label| live               |
+#   | Running                             | recorded (always)  |
+#   | Stopped, recorded socket live       | recorded           |
+#   | Stopped, recorded dead, live live   | live (+ dead flag) |
+#   | Stopped, both dead, CMD start/enter | fail, exit 1       |
+#   | Stopped, both dead, other CMD       | live (no failure)  |
+#
+# Pinning a RUNNING container unconditionally (even with a dead recorded
+# value) is what stops a rotated host socket from forcing a silent recreate
+# of a container the user is actively using -- `up -d` against a running
+# container with a matching config is a no-op regardless of whether the bind
+# source itself is still reachable; warn_if_ssh_mount_stale() (which always
+# compares against the LIVE SSH_AUTH_SOCK, never this pinned value) is what
+# tells the user to run `fix-ssh`. A stopped container instead needs the
+# recorded value to itself be live, or Docker's bind-mount setup hard-fails
+# the start with a raw `runc` error (ssh-bind-source-liveness.md, Q1) -- so a
+# dead recorded value there falls through to the live value, which is
+# ordinary drift for phase 3's (not-yet-landed) consent gate to catch.
+#
+# Sets the global SSH_RECORDED_SOCK_DEAD to "true" when the stopped-container,
+# dead-recorded-socket case above is hit, "false" otherwise (every call
+# resets it). This is deliberately NOT phase 2's own concern to consume --
+# it exists purely as phase 3's interface, so its unified consent gate can
+# explain *why* a stopped container's drift prompt appeared (a dead SSH
+# socket vs. some other config change) without re-deriving the same
+# docker-inspect/liveness work this function already did. Exported (rather
+# than a plain shell global) so phase 3's consumption of it is a genuine
+# cross-scope read rather than shellcheck flagging it as unused (SC2034)
+# until that consumer lands.
+#
+# Uses one multi-field `docker inspect` for container state + the recorded
+# label (not two round trips) where practical, mirroring
+# running_config_matches()'s own multi-field pattern above.
+#
+# Returns 1 (after printing the shared unreachable-agent message) only for
+# the CMD=start/CMD=enter dead/dead case -- every other outcome returns 0.
+function select_ssh_render_source() {
+    export SSH_RECORDED_SOCK_DEAD=false
+
+    # create/fix-ssh always render the live socket -- create because no
+    # container exists yet to have a recorded value, fix-ssh because its own
+    # job (and its own ssh_preflight() gate, kept separately per Requirement
+    # 3) is to adopt whatever is live right now.
+    case "${CMD:-}" in
+        create|fix-ssh)
+            export AI_SANDBOX_SSH_AUTH_SOCK_HOST="${SSH_AUTH_SOCK:-}"
+            return 0
+            ;;
+    esac
+
+    local sep line state recorded
+    sep=$'\x1f'
+    if ! line="$(docker inspect -f \
+        "{{.State.Status}}${sep}{{index .Config.Labels \"ai.sandbox.ssh-auth-sock-host\"}}" \
+        "$(sandbox_container_name)" 2>/dev/null)"; then
+        # No container yet for this name -- unchanged behaviour, render live.
+        export AI_SANDBOX_SSH_AUTH_SOCK_HOST="${SSH_AUTH_SOCK:-}"
+        return 0
+    fi
+    IFS="${sep}" read -r state recorded <<< "${line}"
+
+    if [ -z "${recorded}" ]; then
+        # Label empty or missing (e.g. a container created before this label
+        # existed) -- unchanged behaviour, render live.
+        export AI_SANDBOX_SSH_AUTH_SOCK_HOST="${SSH_AUTH_SOCK:-}"
+        return 0
+    fi
+
+    if [ "${state}" = "running" ]; then
+        export AI_SANDBOX_SSH_AUTH_SOCK_HOST="${recorded}"
+        return 0
+    fi
+
+    # Not running (stopped/exited/paused/created/...): pin to the recorded
+    # value only while it is itself live.
+    if ssh_socket_is_live "${recorded}"; then
+        export AI_SANDBOX_SSH_AUTH_SOCK_HOST="${recorded}"
+        return 0
+    fi
+
+    # Recorded socket is dead. A no-recreate start against it hard-fails
+    # inside Docker (ssh-bind-source-liveness.md, Q1(d)), so this is not
+    # pinnable -- fall through to the live value, and flag the indicator for
+    # phase 3's consent gate.
+    export SSH_RECORDED_SOCK_DEAD=true
+    if { [ "${CMD:-}" = "start" ] || [ "${CMD:-}" = "enter" ]; } \
+        && ! ssh_socket_is_live "${SSH_AUTH_SOCK:-}"; then
+        # No live fallback either -- a recreate would just bake in another
+        # dead path (Docker Desktop silently creates an empty directory on
+        # the host at a missing bind source; see the Q1 side note). Fail
+        # closed before any container mutation, same message as fix_ssh()'s
+        # own preflight failure so the two call sites cannot drift.
+        print_ssh_agent_unreachable_message
+        return 1
+    fi
+    # Either CMD isn't start/enter (no start path is being attempted, so
+    # nothing here mutates the container -- render live without failing), or
+    # CMD is start/enter and the live value is itself live.
+    export AI_SANDBOX_SSH_AUTH_SOCK_HOST="${SSH_AUTH_SOCK:-}"
+    return 0
+}
+
+# Re-export AI_SANDBOX_SSH_AUTH_SOCK_HOST once a recreate of an EXISTING
+# container has been confirmed (plan/notes/resolved-design.md, "Recreate
+# adopts the live socket"), so the recreate adopts the current host agent the
+# way `create` does, rather than baking in whatever
+# select_ssh_render_source() above had already pinned (typically the
+# recorded value, for a running container). Order of preference:
+#
+#   1. the live SSH_AUTH_SOCK, if it is live;
+#   2. otherwise the recorded socket, if it is live -- already sitting in
+#      AI_SANDBOX_SSH_AUTH_SOCK_HOST from the select_ssh_render_source() call
+#      earlier in this invocation, since a RUNNING container (the only case
+#      this helper is called for in phase 2) is always pinned to the
+#      recorded value unconditionally -- so this needs no second docker
+#      inspect round trip to re-fetch it;
+#   3. otherwise the live value, unchanged from today's behaviour (a user
+#      with no reachable agent at all; broadening this into a friendlier
+#      error belongs to followup i3hO, not this plan).
+#
+# Call only once a recreate is already known/confirmed -- src/index.sh's
+# start/enter arm calls this immediately after its existing running-container
+# confirm_stop_running() returns 0, before `up -d`. Phase 3 will move this
+# call into its own unified consent gate, covering the stopped-container
+# recreate case too.
+function adopt_ssh_source_for_recreate() {
+    if ssh_socket_is_live "${SSH_AUTH_SOCK:-}"; then
+        export AI_SANDBOX_SSH_AUTH_SOCK_HOST="${SSH_AUTH_SOCK:-}"
+        return 0
+    fi
+    if ssh_socket_is_live "${AI_SANDBOX_SSH_AUTH_SOCK_HOST:-}"; then
+        return 0
+    fi
+    export AI_SANDBOX_SSH_AUTH_SOCK_HOST="${SSH_AUTH_SOCK:-}"
 }
 
 # instance_cache_dir: echo the per-instance host cache directory that holds
