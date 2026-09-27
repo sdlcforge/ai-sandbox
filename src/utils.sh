@@ -1884,9 +1884,23 @@ function _ssh_mount_is_fresh() {
 }
 
 # Warn (non-fatal) if the running container's SSH socket mount is stale.
+#
+# `_ssh_mount_is_fresh || rc=$?` (not a bare `_ssh_mount_is_fresh` statement
+# followed by `case $?`) -- discovered via this task's own required manual
+# smoke check (a live SSH_AUTH_SOCK change against a RUNNING container,
+# reached via start/enter now that pinning stops that drift from recreating
+# the container first). Under this script's `set -euo pipefail`
+# (src/index.sh), a bare failing function-call statement trips errexit
+# immediately, before the following `case $?` ever runs, silently killing the
+# whole launcher with no message and no warning -- `attach`'s call site has
+# carried the identical latent bug since before this plan, since it also
+# never ran `up -d` first to force the label back in sync. The `||`
+# short-circuit shields the call from errexit while still capturing its exit
+# code; the case branches, return codes and warning text are all unchanged.
 function warn_if_ssh_mount_stale() {
-    _ssh_mount_is_fresh
-    case $? in
+    local rc=0
+    _ssh_mount_is_fresh || rc=$?
+    case "${rc}" in
         0|2) return 0 ;;
         1)
             echo "warn: host SSH_AUTH_SOCK has changed since the container was created." >&2
@@ -2008,7 +2022,10 @@ function fix_ssh() {
 # it exists purely as phase 3's interface, so its unified consent gate can
 # explain *why* a stopped container's drift prompt appeared (a dead SSH
 # socket vs. some other config change) without re-deriving the same
-# docker-inspect/liveness work this function already did.
+# docker-inspect/liveness work this function already did. Exported (rather
+# than a plain shell global) so phase 3's consumption of it is a genuine
+# cross-scope read rather than shellcheck flagging it as unused (SC2034)
+# until that consumer lands.
 #
 # Uses one multi-field `docker inspect` for container state + the recorded
 # label (not two round trips) where practical, mirroring
@@ -2017,7 +2034,7 @@ function fix_ssh() {
 # Returns 1 (after printing the shared unreachable-agent message) only for
 # the CMD=start/CMD=enter dead/dead case -- every other outcome returns 0.
 function select_ssh_render_source() {
-    SSH_RECORDED_SOCK_DEAD=false
+    export SSH_RECORDED_SOCK_DEAD=false
 
     # create/fix-ssh always render the live socket -- create because no
     # container exists yet to have a recorded value, fix-ssh because its own
@@ -2064,7 +2081,7 @@ function select_ssh_render_source() {
     # inside Docker (ssh-bind-source-liveness.md, Q1(d)), so this is not
     # pinnable -- fall through to the live value, and flag the indicator for
     # phase 3's consent gate.
-    SSH_RECORDED_SOCK_DEAD=true
+    export SSH_RECORDED_SOCK_DEAD=true
     if { [ "${CMD:-}" = "start" ] || [ "${CMD:-}" = "enter" ]; } \
         && ! ssh_socket_is_live "${SSH_AUTH_SOCK:-}"; then
         # No live fallback either -- a recreate would just bake in another

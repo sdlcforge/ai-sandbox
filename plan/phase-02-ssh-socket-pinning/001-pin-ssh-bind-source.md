@@ -62,3 +62,19 @@ architectural_impact: true
 - After the compose variable and liveness helper, with their unit specs.
 - After the selection function and its `src/index.sh` call site.
 - After the recreate-adoption helper and its call site.
+
+## Status
+
+- **Outcome:** succeeded.
+- **Date:** 2026-09-27.
+- **Validation:**
+  - `make build`: passed.
+  - `make lint`: passed (run standalone; 0 shellcheck findings).
+  - `make test.unit`: passed (801 examples, 0 failures), including the 19 new examples for `ssh_socket_is_live()` (6), `select_ssh_render_source()` (10), and `adopt_ssh_source_for_recreate()` (3). Existing `_ssh_mount_is_fresh()`, `warn_if_ssh_mount_stale()`, and `fix_ssh()` unit examples stay green.
+  - `grep -n 'SSH_AUTH_SOCK' docker/docker-compose.yaml`: passed — only the container-side `SSH_AUTH_SOCK=/run/ai-sandbox/ssh-auth.sock` env entry and comments remain; the label and bind source now use `AI_SANDBOX_SSH_AUTH_SOCK_HOST`.
+  - `grep -n 'build --ssh' src/utils.sh`: passed — still `default=${SSH_AUTH_SOCK}`.
+  - Manual smoke check (staged `HOME`, real Docker daemon, two real `ssh-agent` sockets): created an instance with a live socket A, then ran `start` while running with a different live socket B. Result: exit 0, same `.Id` before/after, no `Recreate` in the Compose output, label stayed pinned to socket A, and stderr printed `warn: host SSH_AUTH_SOCK has changed since the container was created.` exactly as required.
+  - Phase 1's specs (`test/integration/stopped_start_identity_spec.sh`: 6 examples, `test/integration/profiles_label_start_no_recreate_spec.sh`: 10 examples) pass. `test/integration/docker_proxy_fix_ssh_explicit_override_spec.sh` fails (2 of 3 examples) — reproduced identically against the pre-task base commit (`2590148`) with this task's changes entirely absent, so it is a pre-existing failure unrelated to this task's SSH-pinning change (see the report's `flagged_for_manager`).
+- **Assumptions applied:** both `## Assumptions` bullets in this document (Phase 3 not yet landed; the incidental `SSH_AUTH_SOCK`-unset-on-running-container side effect, not a closure of followup `i3hO`).
+- **Notable in-scope fix beyond the listed Requirements:** `src/utils.sh`'s `warn_if_ssh_mount_stale()` had a pre-existing latent `set -e` bug (a bare `_ssh_mount_is_fresh` statement followed by `case $?` trips `errexit` immediately on a mismatch, before the `case` ever runs, silently killing the whole launcher with no output). This branch was previously unreachable from `start`/`enter` (a live-socket drift there always changed Compose's config-hash and recreated the container first) and is newly reachable now that pinning stops that recreate — exactly the scenario the Validation's manual smoke check requires. Fixed by capturing the exit code via `_ssh_mount_is_fresh || rc=$?` instead of a bare statement; same return codes and warning text, so `Requirement 5`'s "keep live everywhere else" contract is unaffected. `attach`'s call site carried the identical bug independently of this plan (flagged in the report).
+- **Affected source files:** `docker/docker-compose.yaml`, `src/index.sh`, `src/utils.sh`, `test/unit/ai_sandbox_spec.sh`.
