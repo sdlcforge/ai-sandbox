@@ -70,3 +70,33 @@ architectural_impact: true
 - After reordering the arm with the running-only gate behaviour unchanged, confirming that the existing guards pass.
 - After adding the stopped-state gate and the decline branches.
 - After the unit specs.
+
+## Status
+
+- **Outcome:** succeeded, 2026-09-27. One open item for the manager: requirement 5 reproduced a broken state (see "Dropped-capability decline check" below).
+- **Changed files:** `src/index.sh` (the `start`/`enter` arm, reordered), `src/utils.sh` (new `start_consent_gate()` and `start_compose_up()`; `should_reset_firewall_handshake()` accepts precomputed state and drift; `confirm_stop_running()` takes an optional decline text; comment updates), `test/unit/ai_sandbox_spec.sh`.
+- **Design:** the arm now runs `ensure_image`, then `cleanup_stale_container`, then `container_config_drifted` and `is_container_running` once each. Next comes `start_consent_gate`, which sets `START_UP_MODE` to `plain`, `recreate` or `keep`, calls `adopt_ssh_source_for_recreate` on a confirmed recreate, and returns 1 on an abort. Then `should_reset_firewall_handshake "$running" "$drift_rc"` and the handshake reset, then `start_compose_up "$START_UP_MODE"`, then the readiness wait, the SSH warning and the shell.
+  - `keep` runs `up -d --no-recreate --remove-orphans`, prints the not-applied notice and skips `_vo_write_mounts_state`.
+  - A stopped container that is declined while the recorded SSH socket is dead exits 1 before any `up -d`.
+  - `confirm_stop_running` prints `Not recreating.` instead of `Aborted.` when a stopped container is declined, because that path does not abort.
+  - `running_config_matches()` no longer has a production caller. It is kept for its unit coverage.
+- **Validation:**
+  - `make build`: ok.
+  - `make lint`: ok.
+  - `make test.unit`: 832 examples, 0 failures.
+  - Integration guards (the 7 listed specs, plus `stopped_start_identity_spec.sh`, `ssh_socket_pinning_spec.sh` and `profiles_label_start_no_recreate_spec.sh`): 73 examples, 1 failure. The failure is the pre-existing, already documented `ssh_socket_pinning_spec.sh` "running, recorded socket dead, no drift" example (hioY: the spurious rebuild's `build --ssh` fails on the dead socket inside `ensure_image`).
+- **Manual pty check** (real Docker, staged HOME):
+  - Running, no change: no prompt, `.Id` unchanged.
+  - Running with `ANTHROPIC_API_KEY=dummy`: `About to stop the running sandbox and recreate it with the requested options. Continue? [y/N] Aborted.`, exit 1, `.Id` unchanged.
+  - Stopped with `ANTHROPIC_API_KEY=dummy`, answered n: the stopped prompt is shown, then `Not recreating.`, then the `Notice: ... NOT applied ...` line. Exit 0, `.Id` unchanged, container running, `mounts-state.json` not rewritten.
+  - Stopped, no change: no prompt, same `.Id`, running.
+  - Stopped with drift, answered y: the container is recreated, and `mounts-state.json` is rewritten.
+- **Harness caveat:** input typed before the prompt (`printf 'n\n' | script ...`) is consumed by the `docker compose build` that `ensure_image` now runs before the gate (hioY's spurious rebuild). A pre-typed `y` is therefore read as a decline. The `n` checks are unaffected, because an empty answer is also a decline. Delaying the input until the prompt is shown (`(sleep N; printf 'y\n') | script ...`) works.
+- **Dropped-capability decline check (requirement 5):** this reproduces, and it leaves the container broken.
+  1. Create an instance with `--profile docker`, then stop it.
+  2. Run `start --profile base` and answer n.
+  3. `--remove-orphans` removes `ai-sandbox-<name>-docker-proxy`. `ai-sandbox` starts with `--no-recreate`. `firewall-init` restarts with its creation-time docker environment and fails with `iptables ... host/network 'docker-socket-proxy' not found` (exit 2).
+  4. `03-init-firewall` never confirms, so every later `cont-init` script refuses to run (fail closed) and the container halts with `Exited (1)`.
+  5. The launcher prints the not-applied notice, then `Error: sandbox '<name>' stopped while it was still initializing.`, and exits 1.
+  6. A later plain `start` (no `--profile`) recovers without a prompt: the proxy is recreated and the container starts normally.
+  This is reported to the manager and not fixed here, as the task requires.
