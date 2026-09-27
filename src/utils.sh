@@ -1205,9 +1205,21 @@ function sandbox_profiles_label() {
     echo "${PROFILES[*]}"
 }
 
-# Return 0 if the running container's image + config-relevant labels match the
-# current invocation's composition, 1 if they differ, 2 if no container is
-# running. Reads AI_SANDBOX_IMAGE_TAG / PROFILE_COMPOSITION_HASH / EFFECTIVE_MODE
+# Return 0 if the container's image + config-relevant labels match the
+# current invocation's composition, 1 if they differ. Unlike before
+# phase-03/001, this makes no existence or running-state check of its own --
+# it is the "one mechanism, not two" label/derived-value comparison this
+# task extracts out of what used to be running_config_matches()'s whole
+# body, so it works the same way for a stopped container as for a running
+# one. Callers establish "a container exists" themselves before calling this
+# (running_config_matches() below via is_container_running(),
+# container_config_drifted() further below via its own single `docker
+# inspect`) -- calling this against a name with no container at all just
+# means every field reads empty, which happens to compare true against an
+# equally-empty/default current invocation rather than raising its own
+# error; that is harmless because no caller reaches this function without
+# having already confirmed existence for its own reason. Reads
+# AI_SANDBOX_IMAGE_TAG / PROFILE_COMPOSITION_HASH / EFFECTIVE_MODE
 # / NO_ISOLATE_CONFIG / EFFECTIVE_PROXY / AI_SANDBOX_CLEAN_SLATE /
 # AI_SANDBOX_MARKETPLACES / AI_SANDBOX_PLUGINS / AI_SANDBOX_ENABLE_ALL_PLUGINS /
 # AI_SANDBOX_ALLOW_EGRESS / STATIC_PLAYGROUND / AI_SANDBOX_ADD_HOST /
@@ -1288,8 +1300,7 @@ function sandbox_profiles_label() {
 # ai.sandbox.config entry of its own, `:-` defaults on both sides so a
 # container created before this comparison existed compares equal to a
 # current invocation with the same (possibly empty) profile list.
-function running_config_matches() {
-    is_container_running || return 2
+function container_labels_match() {
     local cur_image cur_hash cur_mode cur_no_isolate cur_proxy cur_clean ctr_name
     local cur_marketplaces cur_plugins cur_enable_all cur_allow_egress cur_static_playground
     local cur_add_host cur_mounts cur_lan_cidr cur_host_ports cur_claude_credentials
@@ -1360,6 +1371,107 @@ function running_config_matches() {
     return 0
 }
 
+# Thin wrapper kept for src/index.sh's own start/enter call site
+# (`is_container_running && ! running_config_matches`, the
+# recreate-confirmation gate) and for should_reset_firewall_handshake()
+# below's phase-01/002 running-and-matching no-op guard. Its 2/1/0 contract
+# is unchanged (2 = not running, 1 = running but differs, 0 = running and
+# matches); the label/derived-value comparison itself now lives in
+# container_labels_match() (above), which is also usable for a stopped
+# container via container_config_drifted() (below, phase-03/001). This task
+# does not move either of running_config_matches()'s own call sites --
+# wiring the more general container_config_drifted() predicate into
+# src/index.sh's start/enter arm is phase-03/002's job.
+function running_config_matches() {
+    is_container_running || return 2
+    container_labels_match
+}
+
+# Return 2 if no `ai-sandbox` container exists for this instance (running or
+# stopped); 0 if the container exists and `docker compose ... up -d` would
+# recreate it (drifted); 1 if it exists and would not (no drift).
+#
+# This is the general drift predicate phase-03/001 introduces: Compose
+# itself recreates `ai-sandbox` whenever the hash of the WHOLE rendered
+# service config, or the image ID, differs from what the existing container
+# carries. running_config_matches()'s hand-maintained comparison (now
+# container_labels_match(), above) is necessarily a subset of that -- every
+# input in Compose's config that isn't also one of those 17 fields silently
+# recreates the container without this predicate's two direct checks below.
+# See plan/notes/root-cause-investigation.md (Q4, "Candidate A") and
+# plan/notes/resolved-design.md ("Terms", the "Drift" definition) for the
+# research and design this implements. container_labels_match() stays in the
+# predicate anyway -- not because it is still load-bearing for "would this
+# recreate", but because its individual fields can explain *what* differs,
+# which the next task's prompt can surface.
+#
+# Call-order contract: only meaningful after ensure_image() has run for this
+# invocation (a rebuild can change AI_SANDBOX_IMAGE_TAG's resolved image ID,
+# which this predicate compares) and after the SSH render source has been
+# exported (phase 2's select_ssh_render_source(), which this predicate's
+# compose-hash comparison depends on to avoid flagging an ordinary socket
+# rotation as drift). This task does not move any call site -- src/index.sh's
+# start/enter arm still calls the pre-existing running_config_matches()/
+# should_reset_firewall_handshake() pair in their existing positions; wiring
+# THIS predicate into that arm, after ensure_image(), is phase-03/002's job.
+#
+# Reads the container's .Image and its com.docker.compose.config-hash label
+# together in one `docker inspect` -- the followup 4DzF pattern
+# container_labels_match() above also uses -- rather than a separate
+# existence probe plus two more single-field round trips: that inspect's own
+# success/failure doubles as the "does a container exist at all" check.
+# container_labels_match() still needs its own second `docker inspect` for
+# its 17-field set, so this predicate issues two batched calls total, not
+# the many single-field round trips 4DzF replaced.
+#
+# If the compose hash can't be computed (`config --hash` exits nonzero or
+# prints nothing) or the image can't be inspected (e.g. a race with a
+# concurrent `docker image rm`), this fails toward drift (returns 0) rather
+# than toward "no drift": a false "recreate" costs the user one extra
+# confirmation prompt, which is recoverable; a false "no recreate" would
+# silently skip the consent gate phase-03/002 builds on this predicate,
+# which is exactly the bug class this task exists to close. Either failure
+# prints a one-line `warn:` to stderr naming what failed.
+function container_config_drifted() {
+    local ctr_name sep fmt line cur_image_id cur_hash
+    local expected_hash_line expected_hash_status expected_hash
+    local image_id image_status
+
+    ctr_name="$(sandbox_container_name)"
+    sep=$'\x1f'
+    fmt="{{.Image}}${sep}{{index .Config.Labels \"com.docker.compose.config-hash\"}}"
+    # `docker inspect`'s own exit status is the existence check (mirrors
+    # is_container_running()/is_container_running_or_stopped() above) -- no
+    # separate round trip just to answer "does a container exist".
+    line="$(docker inspect -f "${fmt}" "${ctr_name}" 2>/dev/null)" || return 2
+    IFS="${sep}" read -r cur_image_id cur_hash <<< "${line}"
+
+    expected_hash_line="$(docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} config --hash ai-sandbox 2>/dev/null)"
+    expected_hash_status=$?
+    # `config --hash <service>` prints "<service> <hash>" -- take the token
+    # after the last space rather than assuming a fixed field count, since
+    # the service name itself is caller-controlled input to the format, not
+    # this function's own.
+    expected_hash="${expected_hash_line##* }"
+    if [ "${expected_hash_status}" -ne 0 ] || [ -z "${expected_hash}" ]; then
+        echo "warn: could not compute the expected compose config hash for service 'ai-sandbox' ('docker compose config --hash' failed or printed nothing); treating this as drift rather than risking a silent recreate." >&2
+        return 0
+    fi
+
+    image_id="$(docker image inspect -f '{{.Id}}' "${AI_SANDBOX_IMAGE_TAG}" 2>/dev/null)"
+    image_status=$?
+    if [ "${image_status}" -ne 0 ] || [ -z "${image_id}" ]; then
+        echo "warn: could not inspect image '${AI_SANDBOX_IMAGE_TAG}' to compare its ID against the container's; treating this as drift rather than risking a silent recreate." >&2
+        return 0
+    fi
+
+    [ "${cur_hash}" = "${expected_hash}" ] || return 0
+    [ "${cur_image_id}" = "${image_id}" ] || return 0
+    container_labels_match || return 0
+
+    return 1
+}
+
 # Return 0 (true) if src/index.sh's start/enter arm should call
 # reset_firewall_handshake() before this invocation's `up -d`, 1 (false)
 # otherwise.
@@ -1384,15 +1496,21 @@ function running_config_matches() {
 # exiting 1 with a spurious "did not write a boot token" error on every
 # plain `enter`/`start` against an already-running, unchanged instance.
 #
-# Reuses the same is_container_running() + running_config_matches()
-# combination the confirm_stop_running() gate a few lines above this
-# function's call site (src/index.sh) already uses to detect a
-# running-but-mismatched instance, rather than inventing a new check: that
-# gate acts on "running AND NOT matching" (prompt before recreating), this
-# one is its complement, "running AND matching" (skip the reset — the
-# inverse of "needs a reset").
+# phase-03/001: now expressed as "not (container is running and the general
+# drift predicate reports no drift)", inheriting container_config_drifted()
+# (above) rather than the narrower running_config_matches(). This is
+# strictly stricter, never looser: container_config_drifted() reports drift
+# on every input running_config_matches() already caught (it includes
+# container_labels_match()) plus every input only Compose's own config-hash
+# and image-ID comparison catch -- closing the same gate gap for the
+# handshake reset that phase-03/002 closes for the recreate-confirmation
+# prompt itself. The phase-01/002 constraint above is preserved exactly:
+# "running AND NOT drifted" still skips the reset, still evaluated with the
+# same short-circuit `is_container_running() &&` so an already-not-running
+# container never pays for the predicate's extra `docker compose config
+# --hash` / `docker image inspect` calls.
 function should_reset_firewall_handshake() {
-    ! { is_container_running && running_config_matches; }
+    ! { is_container_running && ! container_config_drifted; }
 }
 
 # Prompt the user to confirm a destructive action that would stop the running
@@ -1699,15 +1817,23 @@ AI_SANDBOX_START_READY_TIMEOUT_DEFAULT=300
 # 005) for why the freshness half of this check exists: a bare `test -f`
 # success on the marker only proves SOME boot-complete marker exists on the
 # persistent firewall-handshake volume, not that THIS boot wrote it --
-# should_reset_firewall_handshake()'s running_config_matches() check does
-# not see every trigger Docker Compose can use to recreate a container -- a
+# a Compose-driven recreate can still leave a stale marker in place if
+# should_reset_firewall_handshake() (this file) ever mispredicts a genuine
+# restart as a no-op. Before phase-03/001, that was routine:
+# should_reset_firewall_handshake()'s running_config_matches() check did not
+# see every trigger Docker Compose can use to recreate a container -- a
 # volume-maps edit, a new ~/.<plugin> dot-dir, a changed file:// marketplace
-# path, or a same-tag image rebuild can all change Compose's own
-# service-config hash without changing anything running_config_matches()
-# compares (docs/ai-sandbox-profiles-spec.md, "Why a file, not a label",
-# documents the same class of gap for a different label). On that path the
-# recreated container mounts the same volume, which can still carry the
-# PREVIOUS boot's marker.
+# path, or a same-tag rebuild landing a new image ID could all change what
+# Compose's own `up -d` would do without changing anything
+# running_config_matches() compared (docs/ai-sandbox-profiles-spec.md, "Why
+# a file, not a label", documents the same class of gap for a different
+# label). should_reset_firewall_handshake() now checks
+# container_config_drifted() (this file, phase-03/001), which compares
+# Compose's own config-hash and the image ID directly and so catches all
+# four. This freshness check remains as defense in depth for whatever
+# narrower gap turns up next, and for container_config_drifted()'s own
+# fail-toward-drift behavior on a `docker inspect`/`docker compose config
+# --hash` hiccup (see that function's header comment above).
 #
 # Both timestamps are compared entirely on the SAME Docker VM kernel clock:
 # StartedAt is parsed and the marker's own mtime is read inside container
