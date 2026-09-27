@@ -396,3 +396,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: The already-known docker_proxy_fix_ssh_explicit_override_spec.sh pre-existing failure (2 of 3 examples, flagged by task 001) reproduced identically; no new action taken.
+    - title: 'SSH pinning: architecture.md drift (2 spots)'
+      id: VsYC
+      date: "2026-09-27"
+      tags:
+        - type:documentation
+        - priority:low
+        - plan/phase:ssh-socket-pinning
+        - plan/slug:start-restart-idempotency
+        - effort:unspecified
+      text: '[phase-review, phase-02-ssh-socket-pinning, correctness + architecture lenses — minor, non-blocking] docs/architecture.md now has two stale/incomplete spots caused by this phase''s SSH-pinning change, both already in scope for the plan''s existing phase-04-doc-updates task (which already targets docs/architecture.md''s "SSH agent forwarding is decoupled from the host path" and "Config persistence and restore" sections) — recording the specific passages so that task doesn''t miss them: (1) Lines ~1391-1395 ("SSH agent forwarding is decoupled from the host path"): "docker/docker-compose.yaml bind-mounts the host''s current socket to that target, and records the host path in the ai.sandbox.ssh-auth-sock-host container label" is no longer unconditionally true — for an existing container (Running, or Stopped-with-live-recorded-socket) the bind source/label is now pinned to the previously recorded value via select_ssh_render_source() (src/utils.sh), not the live SSH_AUTH_SOCK. (2) Lines ~1676-1681 ("Config persistence and restore", the "Input vs. derived" invariant): the general invariant statement that persisted state is "never trusted across invocations" (only ever compared against, never fed from) does not yet name select_ssh_render_source()''s new "pin-with-liveness-fallback" pattern, which deliberately trusts the recorded container label forward into rendered config for a Running or live-Stopped container — a legitimate, deliberate third pattern (distinct from the existing full-persistence and env/label/comparison-triad patterns) that the doc doesn''t yet describe. Both fixes: link plan/notes/resolved-design.md''s "SSH render source selection (phase 2)" table.'
