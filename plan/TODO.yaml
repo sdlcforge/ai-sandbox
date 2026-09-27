@@ -22,6 +22,7 @@ phases:
     - number: 2
       slug: ssh-socket-pinning
       title: SSH Socket Pinning
+      diff_base: bc0a613a7c9f8b67940a854cdbdd8f77055f4690
       tasks:
         - number: 1
           slug: pin-ssh-bind-source
