@@ -35,7 +35,7 @@ phases:
             branch: plan/start-restart-idempotency-02-001
             commit:
                 - 4f6caea
-            merge: null
+            merge: c08293b4d6eb936292cb8c954f1d2be353579c3a
         - number: 2
           slug: ssh-rotation-integration-specs
           title: SSH Rotation Integration Specs
