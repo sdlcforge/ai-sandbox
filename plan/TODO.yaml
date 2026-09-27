@@ -51,6 +51,7 @@ phases:
     - number: 3
       slug: compose-hash-drift-detection
       title: Compose Hash Drift Detection
+      diff_base: 96a17f642f471d0efd1c9b8579c48e3d0c198f41
       tasks:
         - number: 1
           slug: compose-hash-drift-predicate
