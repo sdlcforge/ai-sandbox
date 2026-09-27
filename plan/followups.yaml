@@ -376,3 +376,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'docs/architecture.md''s ''SSH agent forwarding is decoupled from the host path'' section now slightly understates the mechanism (''docker-compose.yaml bind-mounts the host''s current socket'' is no longer quite true for an existing container). Not touched here: plan/phase-04-doc-updates/001-update-architecture-docs.md already exists as a dedicated future task for this exact class of drift.'
+    - title: Independently re-confirms followup hioY (is_b
+      id: VWuw
+      date: "2026-09-27"
+      tags:
+        - type:ambiguity
+        - plan/phase:ssh-socket-pinning
+        - plan/slug:start-restart-idempotency
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Independently re-confirms followup hioY (is_build_stale()''s mtime-vs-.Created staleness check never self-heals after a cache-hit rebuild) with a concrete new reproduction: it causes ssh_socket_pinning_spec.sh''s ''running, recorded socket dead, no drift'' example to fail in this environment because ensure_image() attempts an unwanted rebuild that requires a live SSH_AUTH_SOCK. No new followup filed — hioY already covers this and is already scoped out of this plan; recording the new reproduction evidence for whoever eventually picks up hioY.'
