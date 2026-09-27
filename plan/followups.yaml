@@ -436,3 +436,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'REQUIREMENT 5 REPRODUCES AND LEAVES THE CONTAINER BROKEN (not fixed, as instructed). Reproduction: create a docker-capability instance, stop it, run `start --profile base` (dropping docker capability) and decline. up -d --no-recreate --remove-orphans removes the docker-proxy sidecar; firewall-init restarts with stale docker-capability env and fails (iptables rule references the now-removed docker-socket-proxy host); 03-init-firewall never confirms; the container fails closed and exits. Recovery: a later plain start with no --profile recreates the proxy and starts normally. Possible directions (all need a user decision): (a) drop --remove-orphans on the keep branch; (b) render the keep branch from the container''s persisted composition (proxy-label fallback); (c) treat a sidecar-dropping decline like the dead-SSH-socket case and abort before up -d instead of starting broken.'
+    - title: 'Harness caveat for later pty checks: the gate'
+      id: dT9z
+      date: "2026-09-27"
+      tags:
+        - type:ambiguity
+        - plan/phase:compose-hash-drift-detection
+        - plan/slug:start-restart-idempotency
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Harness caveat for later pty checks: the gate now follows ensure_image, and followup hioY''s spurious rebuild consumes pty type-ahead before the prompt appears, so a pre-typed answer can be misread as a decline; delaying the input works around it. Task 003''s specs may need this.'
