@@ -2947,6 +2947,40 @@ Describe 'ai-sandbox.sh'
       When call should_reset_firewall_handshake
       The status should be success
     End
+
+    # phase-03/002: the start/enter arm passes its once-sampled state and
+    # drift result in, so the predicate must not be re-run in that form.
+    Describe 'with precomputed state and drift arguments (phase-03/002)'
+      is_container_running() { echo "unexpected is_container_running" >&2; return 0; }
+      container_config_drifted() { echo "unexpected container_config_drifted" >&2; return 1; }
+
+      It 'skips the reset for running + no drift, without re-running either helper'
+        When call should_reset_firewall_handshake true 1
+        The status should be failure
+        The stderr should eq ''
+      End
+
+      It 'resets for running + drift'
+        When call should_reset_firewall_handshake true 0
+        The status should be success
+        The stderr should eq ''
+      End
+
+      It 'resets for stopped + no drift (a genuine restart, including the declined keep branch)'
+        When call should_reset_firewall_handshake false 1
+        The status should be success
+      End
+
+      It 'resets for stopped + drift'
+        When call should_reset_firewall_handshake false 0
+        The status should be success
+      End
+
+      It 'resets when no container exists'
+        When call should_reset_firewall_handshake false 2
+        The status should be success
+      End
+    End
   End
 
   Describe 'parse_options()'
@@ -5823,6 +5857,167 @@ s.close()
       When call adopt_ssh_source_for_recreate
       The status should be success
       The variable AI_SANDBOX_SSH_AUTH_SOCK_HOST should eq "/tmp/live-dead.sock"
+    End
+  End
+
+  Describe 'start_consent_gate() (phase-03/002)'
+    # confirm_stop_running() is stubbed to record the prompt reason (and the
+    # optional decline text) it was handed and to answer per $answer, so
+    # these examples exercise the gate's own branching without a TTY.
+    # adopt_ssh_source_for_recreate() is stubbed to a flag so the examples
+    # can assert it runs only on a confirmed recreate.
+    setup() {
+      SANDBOX_NAME=box
+      SSH_RECORDED_SOCK_DEAD=false
+      adopted=false
+      prompted=""
+      decline_text=""
+      answer=yes
+      START_UP_MODE=unset
+    }
+    Before 'setup'
+    confirm_stop_running() {
+      prompted="$1"
+      decline_text="${2:-}"
+      [ "${answer}" = "yes" ]
+    }
+    adopt_ssh_source_for_recreate() { adopted=true; }
+    docker() {
+      if [ "$1" = "inspect" ]; then echo "/tmp/recorded-dead.sock"; return 0; fi
+      return 1
+    }
+
+    It 'does not prompt when there is no drift (running)'
+      When call start_consent_gate true 1
+      The status should be success
+      The variable START_UP_MODE should eq plain
+      The variable prompted should eq ''
+      The variable adopted should eq false
+    End
+
+    It 'does not prompt when there is no drift (stopped)'
+      When call start_consent_gate false 1
+      The status should be success
+      The variable START_UP_MODE should eq plain
+      The variable prompted should eq ''
+    End
+
+    It 'does not prompt when no container exists'
+      When call start_consent_gate false 2
+      The status should be success
+      The variable START_UP_MODE should eq plain
+      The variable prompted should eq ''
+    End
+
+    It 'keeps the running prompt text and recreates (adopting the SSH source) when confirmed'
+      When call start_consent_gate true 0
+      The status should be success
+      The variable prompted should eq 'stop the running sandbox and recreate it with the requested options'
+      The variable START_UP_MODE should eq recreate
+      The variable adopted should eq true
+    End
+
+    It 'aborts with status 1 when a running drifted container is declined'
+      answer=no
+      When call start_consent_gate true 0
+      The status should eq 1
+      The variable adopted should eq false
+    End
+
+    It 'uses a stopped-state prompt that does not claim the sandbox is running'
+      When call start_consent_gate false 0
+      The status should be success
+      The variable prompted should eq 'recreate the stopped sandbox with the changed configuration (anything changed inside the container outside mounted volumes will be lost)'
+      The variable prompted should not include 'running'
+      The variable START_UP_MODE should eq recreate
+      The variable adopted should eq true
+      The stderr should eq ''
+    End
+
+    It 'starts a declined stopped container as-is (keep) without aborting or adopting'
+      answer=no
+      When call start_consent_gate false 0
+      The status should be success
+      The variable START_UP_MODE should eq keep
+      The variable adopted should eq false
+      The variable decline_text should eq 'Not recreating.'
+    End
+
+    It 'explains a dead recorded SSH socket before the stopped-state prompt'
+      SSH_RECORDED_SOCK_DEAD=true
+      When call start_consent_gate false 0
+      The status should be success
+      The stderr should include 'SSH agent socket this sandbox was created with (/tmp/recorded-dead.sock) is gone'
+      The stderr should include "'ai-sandbox box fix-ssh' does this non-interactively"
+      The variable START_UP_MODE should eq recreate
+      The variable adopted should eq true
+    End
+
+    It 'aborts with status 1 (no keep) when a stopped container with a dead recorded SSH socket is declined'
+      SSH_RECORDED_SOCK_DEAD=true
+      answer=no
+      When call start_consent_gate false 0
+      The status should eq 1
+      The stderr should include 'is gone'
+      The stderr should include "Run 'ai-sandbox box fix-ssh', or re-run with --yes"
+      The variable START_UP_MODE should not eq keep
+      The variable adopted should eq false
+    End
+  End
+
+  Describe 'start_compose_up() (phase-03/002)'
+    setup() {
+      SANDBOX_NAME=box
+      COMPOSE_PROJECT=ai-sandbox-box
+      COMPOSE_FILES="-f a.yaml"
+      MOUNTS_STATE_FILE=/tmp/mounts-state.json
+      compose_args=""
+      wrote_state=false
+    }
+    Before 'setup'
+    docker() { compose_args="$*"; return 0; }
+    _vo_write_mounts_state() { wrote_state="$1"; }
+
+    It 'runs up -d --remove-orphans and writes the mounts state on the plain branch'
+      When call start_compose_up plain
+      The status should be success
+      The variable compose_args should eq 'compose -p ai-sandbox-box -f a.yaml up -d --remove-orphans'
+      The variable wrote_state should eq /tmp/mounts-state.json
+    End
+
+    It 'runs up -d --remove-orphans and writes the mounts state on the recreate branch'
+      When call start_compose_up recreate
+      The status should be success
+      The variable compose_args should eq 'compose -p ai-sandbox-box -f a.yaml up -d --remove-orphans'
+      The variable wrote_state should eq /tmp/mounts-state.json
+    End
+
+    It 'runs up -d --no-recreate, prints the not-applied notice, and skips the mounts-state write on the keep (declined) branch'
+      When call start_compose_up keep
+      The status should be success
+      The variable compose_args should eq 'compose -p ai-sandbox-box -f a.yaml up -d --no-recreate --remove-orphans'
+      The variable wrote_state should eq false
+      The stderr should include 'configuration changes were NOT applied'
+      The stderr should include "sandbox 'box' was started as it was created"
+    End
+
+    It 'prints the not-applied notice even under --quiet'
+      QUIET=1
+      When call start_compose_up keep
+      The status should be success
+      The stderr should include 'NOT applied'
+    End
+  End
+
+  Describe 'confirm_stop_running() optional decline text (phase-03/002)'
+    # The interactive (TTY) decline path itself is covered by the task's
+    # manual pty check; here, only that the optional second argument leaves
+    # the AUTO_YES auto-confirm behaviour unchanged.
+    It 'still auto-confirms silently under AUTO_YES when a decline text is supplied'
+      AUTO_YES=true
+      When call confirm_stop_running "do a thing" "Not recreating."
+      The status should be success
+      The stderr should eq ''
     End
   End
 

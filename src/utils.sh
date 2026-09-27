@@ -1371,17 +1371,14 @@ function container_labels_match() {
     return 0
 }
 
-# Thin wrapper kept for src/index.sh's own start/enter call site
-# (`is_container_running && ! running_config_matches`, the
-# recreate-confirmation gate) and for should_reset_firewall_handshake()
-# below's phase-01/002 running-and-matching no-op guard. Its 2/1/0 contract
-# is unchanged (2 = not running, 1 = running but differs, 0 = running and
-# matches); the label/derived-value comparison itself now lives in
-# container_labels_match() (above), which is also usable for a stopped
-# container via container_config_drifted() (below, phase-03/001). This task
-# does not move either of running_config_matches()'s own call sites --
-# wiring the more general container_config_drifted() predicate into
-# src/index.sh's start/enter arm is phase-03/002's job.
+# Thin wrapper over container_labels_match() for a running container. Its
+# 2/1/0 contract is unchanged (2 = not running, 1 = running but differs, 0 =
+# running and matches). phase-03/002 replaced its former src/index.sh
+# start/enter call site (the running-only recreate-confirmation gate) with
+# container_config_drifted() (below) plus start_consent_gate(), which cover
+# stopped containers and every Compose-level recreate trigger too; this
+# wrapper no longer has a production caller and is kept for its unit
+# coverage of the running-state short-circuit.
 function running_config_matches() {
     is_container_running || return 2
     container_labels_match
@@ -1410,10 +1407,9 @@ function running_config_matches() {
 # which this predicate compares) and after the SSH render source has been
 # exported (phase 2's select_ssh_render_source(), which this predicate's
 # compose-hash comparison depends on to avoid flagging an ordinary socket
-# rotation as drift). This task does not move any call site -- src/index.sh's
-# start/enter arm still calls the pre-existing running_config_matches()/
-# should_reset_firewall_handshake() pair in their existing positions; wiring
-# THIS predicate into that arm, after ensure_image(), is phase-03/002's job.
+# rotation as drift). src/index.sh's start/enter arm (phase-03/002) calls it
+# exactly once, after ensure_image() and cleanup_stale_container(), and feeds
+# the result to start_consent_gate() and should_reset_firewall_handshake().
 #
 # Reads the container's .Image and its com.docker.compose.config-hash label
 # together in one `docker inspect` -- the followup 4DzF pattern
@@ -1509,7 +1505,19 @@ function container_config_drifted() {
 # same short-circuit `is_container_running() &&` so an already-not-running
 # container never pays for the predicate's extra `docker compose config
 # --hash` / `docker image inspect` calls.
+#
+# phase-03/002: src/index.sh's start/enter arm now evaluates the container
+# state and container_config_drifted() exactly once, for its consent gate
+# (start_consent_gate(), below), and passes both results in here as
+# `$1` = "true"/"false" (running) and `$2` = container_config_drifted()'s
+# return code, so this guard does not re-run the predicate's docker
+# round trips. The rule itself stays in this one place for both forms.
+# Called with no arguments, it computes both itself, exactly as before.
 function should_reset_firewall_handshake() {
+    if [ "$#" -ge 2 ]; then
+        ! { [ "$1" = "true" ] && [ "$2" -ne 0 ]; }
+        return
+    fi
     ! { is_container_running && ! container_config_drifted; }
 }
 
@@ -1517,8 +1525,13 @@ function should_reset_firewall_handshake() {
 # container. Returns 0 on confirmation, 1 on rejection. Auto-confirms when
 # AUTO_YES is set or when stdin is not a TTY (scripted/test environments).
 # $1 — short reason shown in the prompt, e.g. "stopping the running sandbox"
+# $2 — optional line printed on rejection (default "Aborted."). phase-03/002's
+#      stopped-container gate passes its own text here, because declining
+#      there does not abort: the container is still started as it was
+#      created.
 function confirm_stop_running() {
     local reason="${1:-stopping the running sandbox}"
+    local decline_msg="${2:-Aborted.}"
     if [ "${AUTO_YES:-false}" = "true" ]; then
         return 0
     fi
@@ -1530,7 +1543,7 @@ function confirm_stop_running() {
     read -r answer || answer=""
     case "${answer}" in
         y|Y|yes|YES) return 0 ;;
-        *) echo "Aborted." >&2; return 1 ;;
+        *) echo "${decline_msg}" >&2; return 1 ;;
     esac
 }
 
@@ -2148,7 +2161,7 @@ function fix_ssh() {
 # recorded value to itself be live, or Docker's bind-mount setup hard-fails
 # the start with a raw `runc` error (ssh-bind-source-liveness.md, Q1) -- so a
 # dead recorded value there falls through to the live value, which is
-# ordinary drift for phase 3's (not-yet-landed) consent gate to catch.
+# ordinary drift for phase 3's consent gate (start_consent_gate()) to catch.
 #
 # Sets the global SSH_RECORDED_SOCK_DEAD to "true" when the stopped-container,
 # dead-recorded-socket case above is hit, "false" otherwise (every call
@@ -2243,19 +2256,17 @@ function select_ssh_render_source() {
 #   1. the live SSH_AUTH_SOCK, if it is live;
 #   2. otherwise the recorded socket, if it is live -- already sitting in
 #      AI_SANDBOX_SSH_AUTH_SOCK_HOST from the select_ssh_render_source() call
-#      earlier in this invocation, since a RUNNING container (the only case
-#      this helper is called for in phase 2) is always pinned to the
-#      recorded value unconditionally -- so this needs no second docker
-#      inspect round trip to re-fetch it;
+#      earlier in this invocation whenever it is live (a RUNNING container is
+#      always pinned to the recorded value, a stopped one whenever that value
+#      is live) -- so this needs no second docker inspect round trip to
+#      re-fetch it;
 #   3. otherwise the live value, unchanged from today's behaviour (a user
 #      with no reachable agent at all; broadening this into a friendlier
 #      error belongs to followup i3hO, not this plan).
 #
-# Call only once a recreate is already known/confirmed -- src/index.sh's
-# start/enter arm calls this immediately after its existing running-container
-# confirm_stop_running() returns 0, before `up -d`. Phase 3 will move this
-# call into its own unified consent gate, covering the stopped-container
-# recreate case too.
+# Call only once a recreate is already known/confirmed -- start_consent_gate()
+# (below, phase-03/002) calls this right after a confirmed recreate of an
+# existing container, running or stopped, before src/index.sh's `up -d`.
 function adopt_ssh_source_for_recreate() {
     if ssh_socket_is_live "${SSH_AUTH_SOCK:-}"; then
         export AI_SANDBOX_SSH_AUTH_SOCK_HOST="${SSH_AUTH_SOCK:-}"
@@ -2265,6 +2276,117 @@ function adopt_ssh_source_for_recreate() {
         return 0
     fi
     export AI_SANDBOX_SSH_AUTH_SOCK_HOST="${SSH_AUTH_SOCK:-}"
+}
+
+# Consent gate for src/index.sh's start/enter arm (phase-03/002;
+# plan/notes/resolved-design.md, "Consent gate (phase 3)", which is
+# authoritative, and plan/notes/stopped-drift-consent-policy.md). Decides how
+# this invocation's `up -d` may treat an EXISTING container, so no existing
+# container is ever recreated without consent -- running or stopped.
+#
+# $1 -- "true" if the container is running, "false" otherwise.
+# $2 -- container_config_drifted()'s return code: 0 = drifted (up -d would
+#       recreate), 1 = exists without drift, 2 = no container.
+# Both are evaluated once by the caller, after ensure_image() and
+# cleanup_stale_container(), and are also handed to
+# should_reset_firewall_handshake() so neither is re-derived.
+#
+# Sets the global START_UP_MODE for start_compose_up() (below):
+#   plain    -- no container, or no drift: nothing to consent to, no prompt.
+#   recreate -- drift, and the recreate was confirmed (prompt answered yes,
+#               --yes, or non-TTY auto-confirm via confirm_stop_running()).
+#               adopt_ssh_source_for_recreate() has already run.
+#   keep     -- stopped, drift, declined: start the container as it was
+#               created (`up -d --no-recreate`); the changes are not applied.
+# Returns 1 (caller exits 1, container untouched, nothing mutated) when:
+#   - running, drift, declined (unchanged from before this plan);
+#   - stopped, drift, declined, and SSH_RECORDED_SOCK_DEAD is "true"
+#     (select_ssh_render_source()): a no-recreate start cannot succeed there
+#     because the bind source is gone (plan/notes/ssh-bind-source-liveness.md,
+#     Q1(d)), so this aborts instead (planner resolution, "Declining when the
+#     recorded socket is dead").
+# Returns 0 otherwise.
+# shellcheck disable=SC2034 # START_UP_MODE is this function's output, read by src/index.sh's start/enter arm
+function start_consent_gate() {
+    local running="$1" drift_rc="$2" recorded
+    START_UP_MODE=plain
+    if [ "${drift_rc}" -ne 0 ]; then
+        return 0
+    fi
+
+    if [ "${running}" = "true" ]; then
+        confirm_stop_running "stop the running sandbox and recreate it with the requested options" || return 1
+        START_UP_MODE=recreate
+        adopt_ssh_source_for_recreate
+        return 0
+    fi
+
+    if [ "${SSH_RECORDED_SOCK_DEAD:-false}" = "true" ]; then
+        recorded="$(docker inspect -f '{{index .Config.Labels "ai.sandbox.ssh-auth-sock-host"}}' \
+            "$(sandbox_container_name)" 2>/dev/null)" || recorded=""
+        # Plain stderr, not qecho: this explains why a prompt is about to
+        # appear (or why a decline will abort), so --quiet must not hide it.
+        echo "The SSH agent socket this sandbox was created with (${recorded:-unknown}) is gone, so it can only be started by recreating it. 'ai-sandbox ${SANDBOX_NAME} fix-ssh' does this non-interactively." >&2
+    fi
+
+    if confirm_stop_running \
+        "recreate the stopped sandbox with the changed configuration (anything changed inside the container outside mounted volumes will be lost)" \
+        "Not recreating."; then
+        START_UP_MODE=recreate
+        adopt_ssh_source_for_recreate
+        return 0
+    fi
+
+    if [ "${SSH_RECORDED_SOCK_DEAD:-false}" = "true" ]; then
+        echo "Error: sandbox '${SANDBOX_NAME}' cannot be started without recreating it, because its SSH agent socket is gone. Run 'ai-sandbox ${SANDBOX_NAME} fix-ssh', or re-run with --yes to recreate it." >&2
+        return 1
+    fi
+    START_UP_MODE=keep
+    return 0
+}
+
+# Run this start/enter invocation's `docker compose up -d` in the mode
+# start_consent_gate() (above) chose, then record the applied mount state
+# where (and only where) this `up -d` actually applied it.
+#
+# $1 -- START_UP_MODE: plain | recreate | keep.
+#
+# plain/recreate: `up -d --remove-orphans`, then _vo_write_mounts_state().
+# keep: `up -d --no-recreate --remove-orphans`, then a notice (plain echo to
+#   stderr, so --quiet does not hide it) that the changes were not applied.
+#   _vo_write_mounts_state() is deliberately skipped (followup fism's
+#   write-after-success rule): the container kept its creation-time binds,
+#   so recording this invocation's computed mount set would record binds
+#   that were never applied.
+#
+# --remove-orphans (followup iLwl): this invocation's own resolved
+# composition can legitimately drop a capability that adds a sidecar
+# container/network (e.g. docker-compose.proxy.yaml's docker-socket-proxy) --
+# most notably an explicit `start --profile <non-docker>` against a
+# docker-capable instance, which should_force_proxy_label_fallback() lets
+# through rather than silently reverting (the "explicit invocation always
+# wins" rule, docs/architecture.md). Without --remove-orphans, `up -d` only
+# warns ("Found orphan containers") and leaves the dropped sidecar running,
+# orphaned outside every compose file this invocation passes. With it, the
+# whole compose project's container set follows this invocation's
+# composition.
+#
+# Called as a plain statement (never inside `||`/`&&`/`if`) so the caller's
+# `set -e` still aborts on a failed `up -d` before the mounts-state write.
+function start_compose_up() {
+    local mode="$1"
+    if [ "${mode}" = "keep" ]; then
+        docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} up -d --no-recreate --remove-orphans
+        echo "Notice: the requested or detected configuration changes were NOT applied; sandbox '${SANDBOX_NAME}' was started as it was created. Re-run with --yes (or answer 'y') to recreate it with the changes." >&2
+        return 0
+    fi
+    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} up -d --remove-orphans
+    # `${MOUNTS_STATE_FILE:-}`-gated (nounset-safe): always set in a real
+    # invocation (assembled in src/index.sh before command dispatch); the
+    # guard only matters to a unit test exercising this in isolation.
+    if [ -n "${MOUNTS_STATE_FILE:-}" ]; then
+        _vo_write_mounts_state "${MOUNTS_STATE_FILE}"
+    fi
 }
 
 # instance_cache_dir: echo the per-instance host cache directory that holds
