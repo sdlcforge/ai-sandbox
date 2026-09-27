@@ -87,6 +87,16 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 4
+          slug: abort-sidecar-drop-decline
+          title: Abort Decline On Sidecar Drop
+          path: phase-03-compose-hash-drift-detection/004-abort-sidecar-drop-decline.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 4
       slug: doc-updates
       title: Documentation Updates
