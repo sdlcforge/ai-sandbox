@@ -73,7 +73,8 @@ phases:
           tier: opus-med
           git:
             branch: plan/start-restart-idempotency-03-002
-            commit: []
+            commit:
+                - 5bfdb0b
             merge: null
         - number: 3
           slug: drift-regression-integration-specs
