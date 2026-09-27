@@ -72,7 +72,7 @@ phases:
           done: false
           tier: opus-med
           git:
-            branch: null
+            branch: plan/start-restart-idempotency-03-002
             commit: []
             merge: null
         - number: 3
