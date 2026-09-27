@@ -47,7 +47,7 @@ phases:
             branch: plan/start-restart-idempotency-02-002
             commit:
                 - de255b2
-            merge: null
+            merge: 75963c4b181f12e7f675b7b31b04e69d5ada55bd
     - number: 3
       slug: compose-hash-drift-detection
       title: Compose Hash Drift Detection
