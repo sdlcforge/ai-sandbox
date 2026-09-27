@@ -61,7 +61,8 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/start-restart-idempotency-03-001
-            commit: []
+            commit:
+                - fe9967f
             merge: null
         - number: 2
           slug: gate-start-enter-on-drift
