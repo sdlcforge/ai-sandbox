@@ -64,7 +64,7 @@ phases:
             branch: plan/start-restart-idempotency-03-001
             commit:
                 - fe9967f
-            merge: null
+            merge: fd0852bf52200cb9d0fbc52b444a906edffd5546
         - number: 2
           slug: gate-start-enter-on-drift
           title: Gate Start Enter On Drift
