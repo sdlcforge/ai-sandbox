@@ -32,7 +32,8 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/start-restart-idempotency-02-001
-            commit: []
+            commit:
+                - 4f6caea
             merge: null
         - number: 2
           slug: ssh-rotation-integration-specs
