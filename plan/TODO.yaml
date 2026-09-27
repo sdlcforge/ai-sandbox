@@ -44,7 +44,8 @@ phases:
           tier: sonnet-med
           git:
             branch: plan/start-restart-idempotency-02-002
-            commit: []
+            commit:
+                - de255b2
             merge: null
     - number: 3
       slug: compose-hash-drift-detection
