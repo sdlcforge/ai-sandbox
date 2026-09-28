@@ -8,7 +8,7 @@ Replace the host-process-based refusal in `check_host_plugin_conflicts` with the
 
 1. Implement `check_plugin_safety` in `src/plugin-safety.sh` following the decision matrix in [preflight design](../notes/preflight-design.md). Point the `src/index.sh` preflight phase at it: keep `plugin_preflight_applies` and the `AI_SANDBOX_EXIT_PRECONDITION` exit, and update the phase comment. Either remove `check_host_plugin_conflicts` from `src/plugin-conflicts.sh` or reduce it to a thin wrapper; do not keep two decision paths.
 2. Order of operations:
-   1. If `AI_SANDBOX_SKIP_PLUGIN_CHECK=1`, skip. When `AI_SANDBOX_FORCE_USED=1`, print the `--force` deprecation warning to stderr; otherwise print the existing `qecho` skip line.
+   1. If `AI_SANDBOX_SKIP_PLUGIN_CHECK=1`, print the existing `qecho` skip line and skip. This is the single whole-preflight bypass. `--force` no longer exists, so there is no deprecation warning and no `AI_SANDBOX_FORCE_USED` marker.
    2. Apply the staged-home skip, unchanged (label `plugin-preflight`).
    3. Run `classify_loaded_ai_extensions`.
    4. Record the `CLI_ALLOW_PLUGIN` ids with `record_plugin_acknowledgements`.
@@ -16,7 +16,7 @@ Replace the host-process-based refusal in `check_host_plugin_conflicts` with the
    6. If any item is `denied`, call `gather_plugin_conflicts`. A live writer is any `claude` line, or a `worker` line that belongs to a denied plugin under the task 001 helper. With a live writer, print the refusal and return nonzero. Without one, print the denied-item warning.
    7. Warn about `unknown` items that are not acknowledged.
    8. Under `-v`, list the safe and allowed items with `qecho`.
-3. Warning and refusal text must contain the elements the design note requires: the safe and allowed list, each flagged item with its capabilities and shared paths, the exact risk sentence, and the remedy line naming `--allow-plugin` and the store path. Build the text with `printf` to stderr, so it is not suppressed by `-q`. Nothing goes to stdout.
+3. Warning and refusal text must contain the elements the design note requires: the safe and allowed list, each flagged item with its capabilities and shared paths, the exact risk sentence, and the remedy line naming `--allow-plugin` and the store path (no mention of `--force`). Build the text with `printf` to stderr, so it is not suppressed by `-q`. Nothing goes to stdout.
 4. `src/status.sh` `do_status`, `STATUS_TEST_CHECK` branch: keep the skip-env and staged-home handling. Replace `has_plugin_conflicts && return 1` with a silent evaluation of the same refusal condition: some item is `denied` and a live writer exists. Factor the condition into a function in `src/plugin-safety.sh` that both callers share, for example `plugin_safety_would_refuse`, so the preflight and `--test-check` cannot drift apart. Leave the human and `--json` output paths unchanged.
 5. Leave `kill-local-ai` and `gather_plugin_conflicts` behaviour unchanged.
 6. Tests, in `test/unit/plugin_preflight_spec.sh`:
@@ -31,7 +31,8 @@ Replace the host-process-based refusal in `check_host_plugin_conflicts` with the
      - a denied item with an unrelated worker only (success with warning),
      - a denied item with no writer (success with warning),
      - an acknowledged denied item with a host claude (still failure),
-     - `AI_SANDBOX_SKIP_PLUGIN_CHECK=1` with and without `AI_SANDBOX_FORCE_USED=1` (the deprecation text appears only with it),
+     - `AI_SANDBOX_SKIP_PLUGIN_CHECK=1` (skips silently apart from the `qecho` line, including with a denied item and a live writer),
+     - a plugin named `claude-mem` from a marketplace other than `thedotmack` is not refused (it is not `denied`),
      - the staged-home skip,
      - stdout empty in every case.
    - Add `detail --test-check` examples, where the existing unit suite has `do_status` coverage: exit 1 only for a denied item with a live writer.
@@ -53,7 +54,7 @@ architectural_impact: true
 
 ## Assumptions
 
-- Tasks 001 and 002 have landed: `classify_loaded_ai_extensions`, the store functions, `CLI_ALLOW_PLUGIN` and `AI_SANDBOX_FORCE_USED` all exist.
+- Tasks 001 and 002 have landed: `classify_loaded_ai_extensions`, the store functions, and `CLI_ALLOW_PLUGIN` all exist, and `--force` has been removed.
 - Warnings are printed on every gated invocation, including `start` or `enter` of an already-running container, until acknowledged. Suppressing warnings on re-entry is not required.
 
 ## References

@@ -2,7 +2,7 @@
 
 ## Purpose and scope
 
-Add the `--allow-plugin <id>` config option and the persisted per-item acknowledgement store that replaces the blanket `--force` as the recommended way to accept an unknown plugin, MCP server or hooks block. Keep `--force` working as a deprecated alias for the environment bypass. This task does not wire acknowledgements into the preflight decision; task 003 does that.
+Add the `--allow-plugin <id>` config option and the persisted per-item acknowledgement store as the way to accept an unknown plugin, MCP server or hooks block. Also remove the blanket `--force` flag entirely (the project is unreleased, so there is no deprecation alias and no deprecation warning). `AI_SANDBOX_SKIP_PLUGIN_CHECK=1` stays as the single whole-preflight bypass. This task does not wire acknowledgements into the preflight decision; task 003 does that.
 
 ## Requirements
 
@@ -15,31 +15,46 @@ Add the `--allow-plugin <id>` config option and the persisted per-item acknowled
    - `plugin_ack_store_path`, which echoes `${XDG_CONFIG_HOME:-$HOME/.config}/ai-sandbox/allowed-plugins`,
    - `list_acknowledged_plugins`, which prints ids one per line, skipping `#` comments and blanks, and succeeds with no output when the file is missing,
    - `record_plugin_acknowledgements <id>...`, which creates the directory if needed, appends only ids not already present, and prints `Recorded acknowledgement for '<id>' in <file>.` to stderr for each new id.
-4. `--force` handling, in both places where `options.sh` handles it today: keep exporting `AI_SANDBOX_SKIP_PLUGIN_CHECK=1`, and also export `AI_SANDBOX_FORCE_USED=1`. The existing `parse_options` `--force` tests in `test/unit/ai_sandbox_spec.sh` must pass unchanged. The deprecation warning itself is printed by task 003, when the preflight skips.
-5. `src/help.sh`: add `--allow-plugin <id>` to the relevant option list. Change the `--force` line to say it is deprecated for the plugin preflight and to point to `--allow-plugin`. Keep the `AI_SANDBOX_SKIP_PLUGIN_CHECK=1` line, reworded as "Skip the plugin safety preflight entirely." `test/unit/help_parity_spec.sh` must still pass. If it enumerates flags, extend it to cover `--allow-plugin`.
+4. Remove `--force` completely, in every place it appears. Do not keep an alias, a warning or an `AI_SANDBOX_FORCE_USED` marker. A bare `--force` must become an unknown-option error like any other unknown option. Locate the places with `grep -rnE -e '--force($|[^-r])' src test README.md CLAUDE.md docs` (`--force-recreate` is unrelated and stays). In this task:
+   - `src/options.sh`: delete the `--force)` case in the Phase 1 prescan (near line 362) and the one in the Phase 3 post-command scan (near line 668). Update the header comments (near lines 43 to 63, including the `instances --force ls` and `ai-sandbox --force instances ls` examples, which should use `-y`), the "Also exports AI_SANDBOX_SKIP_PLUGIN_CHECK when --force is passed" comment (near line 128), and the pre-command error text near line 463 so the option list no longer names `--force`. `AI_SANDBOX_SKIP_PLUGIN_CHECK` itself is not touched.
+   - `src/help.sh`: delete the `--force` line (line 75) and change the `AI_SANDBOX_SKIP_PLUGIN_CHECK=1` line (line 86) to "Skip the plugin safety preflight entirely."
+   - `test/unit/ai_sandbox_spec.sh`: see requirement 6.
+   - README.md and docs/architecture.md are handled by task 004 and the phase 02 task respectively.
+5. `src/help.sh`: add `--allow-plugin <id>` to the relevant option list (in addition to the `--force` removal above). `test/unit/help_parity_spec.sh` must still pass. If it enumerates flags, extend it to cover `--allow-plugin`.
 6. Tests:
-   - In `test/unit/ai_sandbox_spec.sh`, next to the existing `--add-host` and `--allow-egress` parse examples: a single `--allow-plugin`, a repeated `--allow-plugin`, `mcp:` and `hooks:user` ids, a bad id (exit 2), a missing value (exit 2), and `--force` setting `AI_SANDBOX_FORCE_USED`.
+   - In `test/unit/ai_sandbox_spec.sh`, next to the existing `--add-host` and `--allow-egress` parse examples: a single `--allow-plugin`, a repeated `--allow-plugin`, `mcp:` and `hooks:user` ids, a bad id (exit 2), and a missing value (exit 2).
+   - In `test/unit/ai_sandbox_spec.sh`, remove or rewrite every example that uses `--force` (line numbers are as of planning; search for `--force`):
+     - delete the examples that assert `--force` sets `AI_SANDBOX_SKIP_PLUGIN_CHECK`: the per-verb loop 'accepts --force after the non-forwarding verb $1' (near 4337), 'still honors --force before the name' (near 4400), 'still accepts a prescan flag written before the noun word' (near 4587) and 'after the created name' (near 4594),
+     - in the passthrough examples that use `--force` only as an inner-command token (near 4215, 4312 and 4557), replace the literal `--force` with a neutral token such as `--dry-run`, and drop the `AI_SANDBOX_SKIP_PLUGIN_CHECK` assertions tied to it,
+     - remove `--force` from 'still honors -q between the name and the verb' (near 4436), keeping the `-q -y` assertions,
+     - the interleaved-noun-grammar narrowing example (near 4606, `instances --force ls`) becomes `instances -y ls`, so it still asserts the 'not a recognized command' failure,
+     - update the 'four relocated flags' Describe title and comments to three flags (`-y`, `-q`, `-v`) as needed,
+     - add new examples that a bare `--force` is an unknown option (nonzero status, `AI_SANDBOX_EXIT_USAGE`, `AI_SANDBOX_SKIP_PLUGIN_CHECK` left unset) in each position: before the name, before the noun word, after a non-forwarding verb, and after the created name. Confirm the exact stderr text against what the parser already prints for an unknown flag.
+   - Confirm `grep -nE -e '--force($|[^-r])' test/unit` finds nothing except intentional "unknown option" examples.
    - In `test/unit/plugin_safety_spec.sh`: store path with and without `XDG_CONFIG_HOME`, list on a missing file, comment and blank skipping, record deduplication, and directory creation.
 
 ## Validation
 
 - `make build`, `make lint` and `make test.unit` pass, each run as its own invocation per `CLAUDE.md`.
 - `grep -n 'CLI_ALLOW_PLUGIN' src/index.sh` returns no hit inside the `AI_SANDBOX_CONFIG_JSON` `jq` construction.
-- `./bin/ai-sandbox.sh --help`, or the relevant verb's help, shows `--allow-plugin` and the deprecated `--force` wording.
+- `./bin/ai-sandbox.sh --help` shows `--allow-plugin` and the reworded `AI_SANDBOX_SKIP_PLUGIN_CHECK=1` line, and shows no `--force`.
+- `./bin/ai-sandbox.sh --force start; echo $?` fails with the unknown-option usage error (exit 2).
+- `grep -nE -e '--force($|[^-r])' src test` shows no hit other than intentional "unknown option" test examples.
 
 ## Assumptions
 
 - Task 001 has landed, so `src/plugin-safety.sh` exists and is sourced.
-- Keeping `--force` as a deprecated alias, rather than removing it, is the planned approach. It keeps Flow and any scripts that pass `--force` working.
+- Removing `--force` outright is the decided approach (the project is unreleased, so no alias). Any script that passes `--force` must switch to `--allow-plugin <id>` or `AI_SANDBOX_SKIP_PLUGIN_CHECK=1`. If the implementer finds a caller of `--force` inside this repo that this list missed, fix it in place and mention it in the report.
 
 ## References
 
-- [Preflight design](../notes/preflight-design.md): the acknowledgement store and `--force` sections.
-- `src/options.sh`: the `--allow-egress` and `--add-host` cases, and the two `--force` cases.
+- [Preflight design](../notes/preflight-design.md): the acknowledgement store and `--force` removal sections.
+- `src/options.sh`: the `--allow-egress` and `--add-host` cases, and the two `--force` cases being deleted.
 - `test/unit/ai_sandbox_spec.sh`: the existing `parse_options` examples.
 
 ## Checkpoint hints
 
 - After the option parsing and its tests.
+- After the `--force` removal and its test updates.
 - After the store functions and their tests.
 - After the help text and parity test.

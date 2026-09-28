@@ -16,7 +16,7 @@ Build the pure scan-and-classify layer for the capability-based plugin preflight
    - list shared paths,
    - enumerate standalone MCP servers and hooks blocks.
 4. Use `jq` for JSON. `jq` is already a required host tool for the verbs the preflight gates; confirm this against the host-tool preflight table in `src/index.sh`. Wrap every `jq` read so malformed JSON prints one `Warning: plugin-safety: could not parse <file>; skipping` line to stderr and the scan continues.
-5. Define the allowlist and denylist as bash arrays near the top of the module. Give every entry a rationale comment, taken from the design note.
+5. Define the allowlist and denylist as bash arrays near the top of the module, holding full `plugin@marketplace` keys. Give every entry a rationale comment, taken from the design note. The V1 denylist is exactly `claude-mem@thedotmack`. Match on plugin and marketplace together, never on the bare name, for both lists. A `claude-mem` plugin from any other marketplace is not denied by name; it is classified by capabilities.
 6. Leave the existing `_classify_host_ai_processes` and `gather_plugin_conflicts` in `src/plugin-conflicts.sh` untouched. Add one exported helper, `plugin_worker_matches <name> <installPath>`, or document how task 003 should decide whether a `worker` line belongs to a denied plugin. The helper must use the existing identity rules (identity under the installPath or the plugin cache directory, or basename equal to the name). It must not use substring matching (see the `CLAUDE.md` conventions bullet on host AI-process matching).
 7. Add `test/unit/plugin_safety_spec.sh` in the style of `test/unit/plugin_preflight_spec.sh`:
    - `Include "$PWD/bin/ai-sandbox.sh"`,
@@ -27,7 +27,8 @@ Build the pure scan-and-classify layer for the capability-based plugin preflight
    - a declarative-only plugin (`safe`),
    - a hooks-only plugin, an `.mcp.json` plugin, a `plugin.json` `mcpServers` plugin, and a `bin/` plugin (each `unknown` with the right capability),
    - an allowlisted official plugin, both with and without the verifying `known_marketplaces.json` entry,
-   - `claude-mem` under an arbitrary marketplace (`denied`),
+   - `claude-mem@thedotmack` (`denied`),
+   - `claude-mem` under a different marketplace (not `denied`; classified by capabilities, `unknown` when it has runtime capabilities, with `~/.claude-mem` still listed as a shared path),
    - a plugin enabled at user level and disabled at local level (not listed),
    - a missing `installPath` (`unknown`, `unreadable`),
    - a profile-declared plugin that is not installed,
