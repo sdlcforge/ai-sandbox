@@ -39,7 +39,8 @@ phases:
           tier: haiku-med
           git:
             branch: plan/cli-sanity-01-003
-            commit: []
+            commit:
+                - 18e2f5e
             merge: null
         - number: 4
           slug: make-kill-local-ai-safe
