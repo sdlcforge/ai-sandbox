@@ -13,6 +13,7 @@ phases:
           path: phase-01-fix-ssh-proxy-fallback-bug/001-fix-fix-ssh-proxy-label-regression.md
           done: false
           tier: sonnet-high
+          digest: 'Investigated follow-up RA5E; could not reproduce against current HEAD (6 clean live runs, full runtime trace matched expected-correct logic, sanity revert confirmed the spec discriminates the bug class correctly). Root-caused to a likely stale bin/ai-sandbox.sh build in the original reporting session (fix present since b580a52, ~1594 commits before RA5E''s cited base commit). Manager (with user confirmation via escalate-ambiguity) accepted this as resolution: closed as unreproducible/stale-build, no code fix needed. No src/docker files changed.'
           git:
             branch: plan/ssh-pinning-followups-01-001
             commit:
