@@ -1,0 +1,8 @@
+slug: cli-sanity
+version: 1
+title: ""
+phases:
+    - number: 1
+      slug: cli-sanity
+      title: CLI Sanity
+      tasks: []
