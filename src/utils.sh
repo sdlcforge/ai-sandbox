@@ -2304,11 +2304,18 @@ function adopt_ssh_source_for_recreate() {
 #     (select_ssh_render_source()): a no-recreate start cannot succeed there
 #     because the bind source is gone (plan/notes/ssh-bind-source-liveness.md,
 #     Q1(d)), so this aborts instead (planner resolution, "Declining when the
-#     recorded socket is dead").
+#     recorded socket is dead");
+#   - stopped, drift, declined, and this invocation's resolved EFFECTIVE_PROXY
+#     would drop the docker capability that the persisted container's
+#     ai.sandbox.docker-proxy label (is_docker_proxy_label_true()) says it
+#     currently has: a no-recreate `up -d --no-recreate --remove-orphans`
+#     start would tear down the docker-socket-proxy sidecar the unchanged
+#     container still expects, so this aborts instead (phase-03/004, "Abort
+#     Decline On Sidecar Drop") rather than falling through to `keep`.
 # Returns 0 otherwise.
 # shellcheck disable=SC2034 # START_UP_MODE is this function's output, read by src/index.sh's start/enter arm
 function start_consent_gate() {
-    local running="$1" drift_rc="$2" recorded
+    local running="$1" drift_rc="$2" recorded sidecar_will_drop=false
     START_UP_MODE=plain
     if [ "${drift_rc}" -ne 0 ]; then
         return 0
@@ -2329,6 +2336,25 @@ function start_consent_gate() {
         echo "The SSH agent socket this sandbox was created with (${recorded:-unknown}) is gone, so it can only be started by recreating it. 'ai-sandbox ${SANDBOX_NAME} fix-ssh' does this non-interactively." >&2
     fi
 
+    # EFFECTIVE_PROXY (src/index.sh) is this invocation's resolved
+    # composition, already exported before command dispatch -- read as a
+    # global here, same as SSH_RECORDED_SOCK_DEAD and SANDBOX_NAME above.
+    # is_docker_proxy_label_true() (above) reads the persisted container's
+    # actual ai.sandbox.docker-proxy label. When the label is true but this
+    # invocation would resolve the capability away, a no-recreate `up -d
+    # --remove-orphans` (start_compose_up()'s `keep` mode) would drop the
+    # docker-socket-proxy sidecar out from under the unchanged container --
+    # phase-03/002's Requirement 5 regression (firewall-init then restarts
+    # against the missing sidecar and the container exits). Abort instead of
+    # falling through to `keep`, mirroring the dead-socket abort just above.
+    if [ "${EFFECTIVE_PROXY:-false}" != "true" ] && is_docker_proxy_label_true; then
+        sidecar_will_drop=true
+        # Plain stderr, not qecho: mirrors the dead-socket explanatory line
+        # above -- this explains why a decline will abort, so --quiet must
+        # not hide it.
+        echo "Declining this recreate will leave the sandbox unable to start, because dropping the docker capability would remove the docker-socket-proxy sidecar this stopped instance currently depends on." >&2
+    fi
+
     if confirm_stop_running \
         "recreate the stopped sandbox with the changed configuration (anything changed inside the container outside mounted volumes will be lost)" \
         "Not recreating."; then
@@ -2339,6 +2365,10 @@ function start_consent_gate() {
 
     if [ "${SSH_RECORDED_SOCK_DEAD:-false}" = "true" ]; then
         echo "Error: sandbox '${SANDBOX_NAME}' cannot be started without recreating it, because its SSH agent socket is gone. Run 'ai-sandbox ${SANDBOX_NAME} fix-ssh', or re-run with --yes to recreate it." >&2
+        return 1
+    fi
+    if [ "${sidecar_will_drop}" = "true" ]; then
+        echo "Error: sandbox '${SANDBOX_NAME}' cannot be started without recreating it, because doing so would drop a capability its running docker-socket-proxy sidecar depends on. Re-run with --yes (or answer 'y') to recreate it with the dropped capability." >&2
         return 1
     fi
     START_UP_MODE=keep
