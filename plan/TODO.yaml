@@ -66,3 +66,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 7
+          slug: scope-clean-to-instance
+          title: Scope Clean To Instance
+          path: phase-01-cli-sanity/007-scope-clean-to-instance.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
