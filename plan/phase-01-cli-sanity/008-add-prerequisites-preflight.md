@@ -38,3 +38,9 @@ Replace raw "command not found" failures and exit 127 with actionable errors whe
 - [CLI sanity findings](../notes/cli-sanity-findings.md): M12 evidence and Flow constraint 2 (the `is not running` string must not change).
 - `src/index.sh`: the "global command short-circuits", "docker pre-flight", and profile-installer blocks.
 - `list_installed_plugins()` in `src/utils.sh`, and `src/profiles.sh` (`node -e` usage).
+
+## Status
+
+- Outcome: succeeded (2026-09-28).
+- Validation: `make build` and `make lint` pass; full `test/unit/ai_sandbox_spec.sh` 739 examples, 0 failures; manual `env PATH=/usr/bin:/bin ./bin/ai-sandbox.sh ls` prints one docker error and exits 3 with no `Instances:`; `help` works under the same PATH.
+- Files: `src/utils.sh` (`require_tools`, `require_compose_v2`), `src/index.sh` (call sites and per-command matrix comment), `test/unit/ai_sandbox_spec.sh`.

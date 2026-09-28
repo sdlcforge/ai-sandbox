@@ -9545,4 +9545,107 @@ time.sleep(30)
       The path "${LIFECYCLE_MOUNT_POINT}" should be file
     End
   End
+
+  Describe 'require_tools / require_compose_v2 host-tool preflight'
+    # PATH is narrowed to a scratch dir holding stub executables, so `command -v`
+    # sees exactly the tools each example puts there. The helpers `exit` on
+    # failure, so they are wrapped in subshells.
+    rt_setup() {
+      RT_DIR="$(mktemp -d)"
+      RT_SAVED_PATH="${PATH}"
+    }
+    rt_cleanup() {
+      PATH="${RT_SAVED_PATH}"
+      rm -rf "${RT_DIR}"
+    }
+    rt_stub() {
+      local t
+      for t in "$@"; do
+        printf '#!/bin/sh\nexit 0\n' > "${RT_DIR}/${t}"
+        chmod +x "${RT_DIR}/${t}"
+      done
+    }
+    rt_run() { ( PATH="${RT_DIR}"; require_tools "$@" ); }
+    Before 'rt_setup'
+    After 'rt_cleanup'
+
+    It 'is silent and succeeds when every tool is present, even under -v'
+      rt_stub docker jq node
+      QUIET=0
+      When call rt_run docker jq node
+      The status should be success
+      The output should eq ''
+      The error should eq ''
+    End
+
+    It 'reports a missing docker with the Docker Desktop hint and exit 3'
+      rt_stub jq node
+      When call rt_run docker jq node
+      The status should eq 3
+      The output should eq ''
+      The error should include "'docker'"
+      The error should include 'Docker Desktop'
+    End
+
+    It 'reports a missing jq with the brew hint and exit 3'
+      rt_stub docker node
+      When call rt_run docker jq node
+      The status should eq 3
+      The output should eq ''
+      The error should include "'jq'"
+      The error should include 'brew install jq'
+    End
+
+    It 'reports a missing node with the Node.js hint and exit 3'
+      rt_stub docker jq
+      When call rt_run docker jq node
+      The status should eq 3
+      The output should eq ''
+      The error should include "'node'"
+      The error should include 'Node.js'
+    End
+
+    It 'reports only the first missing tool'
+      When call rt_run docker jq
+      The status should eq 3
+      The output should eq ''
+      The error should include "'docker'"
+      The error should not include "'jq'"
+    End
+
+    It 'require_compose_v2 is silent and succeeds when docker compose version works'
+      docker() { [ "$1" = "compose" ] && [ "$2" = "version" ]; }
+      When call require_compose_v2
+      The status should be success
+      The output should eq ''
+      The error should eq ''
+    End
+
+    It 'require_compose_v2 gives its own message and exit 3 when compose is missing'
+      docker() { return 1; }
+      rt_compose() ( require_compose_v2 )
+      When call rt_compose
+      The status should eq 3
+      The output should eq ''
+      The error should include 'Compose v2'
+      The error should not include 'required tool'
+    End
+
+    It 'end-to-end: ls with no docker on PATH exits 3, not 127, and prints no Instances: header'
+      rt_e2e() { env PATH=/usr/bin:/bin "$PWD/bin/ai-sandbox.sh" ls; }
+      # Only meaningful when docker is not in /usr/bin:/bin on this host.
+      if [ -x /usr/bin/docker ] || [ -x /bin/docker ]; then Skip 'docker present in /usr/bin or /bin'; fi
+      When call rt_e2e
+      The status should eq 3
+      The output should eq ''
+      The error should include "'docker'"
+    End
+
+    It 'end-to-end: help still works with no docker/jq/node on PATH'
+      rt_e2e_help() { env PATH=/usr/bin:/bin "$PWD/bin/ai-sandbox.sh" help; }
+      When call rt_e2e_help
+      The status should be success
+      The output should include 'Usage'
+    End
+  End
 End

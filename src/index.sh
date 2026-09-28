@@ -69,12 +69,27 @@ fi
 # `enter` (see options.sh), not `ls`. Both short-circuit before the Docker
 # pre-flight so `ls` works even when the Docker daemon is down (do_list /
 # do_profiles_list handle empty output gracefully).
+# Host-tool preflight (require_tools, src/utils.sh) runs before each command
+# prints anything. Per-command matrix, from reading the code paths:
+#   help/--version           nothing
+#   ls, instances ls         docker CLI (list_instances; a stopped daemon is
+#                            still tolerated -- docker ps output is discarded)
+#   kill-local-ai            jq (list_installed_plugins)
+#   profiles ls              nothing (grep/awk only)
+#   profiles create          node (node -e js-yaml emit)
+#   profile-kind detail/delete  nothing (file lookup only)
+#   everything below the docker pre-flight (reaches profile-installer.js):
+#                            docker, node, jq; plus Compose v2 for every
+#                            command except `detail` (which never runs
+#                            `docker compose`)
 if [ "${CMD}" = "ls" ] && [ -z "${SANDBOX_NAME}" ]; then
+    require_tools docker
     do_list_all
     exit 0
 fi
 
 if [ "${CMD}" = "instances-ls" ]; then
+    require_tools docker
     do_list
     exit 0
 fi
@@ -85,6 +100,7 @@ if [ "${CMD}" = "help" ]; then
 fi
 
 if [ "${CMD}" = "kill-local-ai" ]; then
+    require_tools jq
     kill_local_ai || exit 1
     exit 0
 fi
@@ -95,6 +111,7 @@ if [ "${CMD}" = "profiles-ls" ]; then
 fi
 
 if [ "${CMD}" = "profiles-create" ]; then
+    require_tools node
     # MODE_OVERRIDE is Phase 3's parsed --mode value (src/options.sh's shared
     # flag parser intercepts --mode before profiles_create() ever sees ARGS),
     # so it's reconstructed as a --mode flag here for profiles_create()'s own
@@ -107,6 +124,15 @@ if [ "${CMD}" = "profiles-create" ]; then
     fi
     profiles_create "${PROFILES_CREATE_ARGS[@]}" "${ARGS[@]+"${ARGS[@]}"}" || exit 1
     exit 0
+fi
+
+# --- Phase: host-tool pre-flight ---
+# Every path from here on reaches the profile-installer step (node + jq) and
+# needs the docker CLI; all but `detail` also run `docker compose`. This covers
+# the CLI only; the daemon check follows below.
+require_tools docker node jq
+if [ "${CMD}" != "detail" ]; then
+    require_compose_v2
 fi
 
 # --- Phase: docker pre-flight ---
