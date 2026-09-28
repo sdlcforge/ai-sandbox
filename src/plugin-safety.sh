@@ -500,3 +500,170 @@ function record_plugin_acknowledgements() {
     done
     return 0
 }
+
+# --- Preflight decision -----------------------------------------------------
+# The decision matrix from plan/notes/preflight-design.md. check_plugin_safety
+# (preflight) and plugin_safety_would_refuse (`detail --test-check`) share one
+# refusal condition, _ps_refusal_condition, so they cannot drift apart.
+
+# Add the plugin worker lines that belong to denied plugin <id> to
+# _PS_LIVE_WRITERS. Worker lines come from gather_plugin_conflicts (already
+# filtered for self/parent) and are narrowed with plugin_worker_matches, which
+# does not exclude PIDs itself, so this function drops the current shell and its
+# parent as well.
+#
+# Args: $1 denied item id (a standalone mcp:/hooks: id has no worker to match).
+function _ps_collect_denied_workers() {
+    local id="$1" key name="" installed="" ipath="" matched
+    for key in ${PLUGIN_SAFETY_DENYLIST[@]+"${PLUGIN_SAFETY_DENYLIST[@]}"}; do
+        if [ "${key%@*}" = "${id}" ]; then
+            name="${id}"
+            installed="${HOME}/.claude/plugins/installed_plugins.json"
+            [ -f "${installed}" ] || installed=""
+            ipath=$(_ps_install_path "${installed}" "${key}")
+            break
+        fi
+    done
+    [ -n "${name}" ] || return 0
+    matched=$(printf '%s\n' "${_PLUGIN_CONFLICTS_WORKERS:-}" | plugin_worker_matches "${name}" "${ipath}" \
+        | awk -v self="$$" -v par="${PPID}" 'NF && $1 != self && $1 != par')
+    if [ -n "${matched}" ]; then
+        _PS_LIVE_WRITERS="${_PS_LIVE_WRITERS:+${_PS_LIVE_WRITERS}$'\n'}${matched}"
+    fi
+}
+
+# The single refusal condition: some item is `denied` AND a live host writer
+# exists (any host `claude`, or a worker of a denied plugin). Sets
+# _PS_DENIED_IDS (newline list) and _PS_LIVE_WRITERS ("PID COMMAND" lines) and
+# returns 0 when the preflight would refuse. Runs gather_plugin_conflicts only
+# when a denied item exists.
+#
+# Args: $1 classifier rows.
+function _ps_refusal_condition() {
+    local rows="$1" id class rest
+    _PS_DENIED_IDS=""
+    _PS_LIVE_WRITERS=""
+    while IFS=$'\t' read -r id class rest; do
+        if [ "${class}" = "denied" ]; then
+            _PS_DENIED_IDS="${_PS_DENIED_IDS:+${_PS_DENIED_IDS}$'\n'}${id}"
+        fi
+    done <<< "${rows}"
+    [ -n "${_PS_DENIED_IDS}" ] || return 1
+
+    gather_plugin_conflicts
+    local claude
+    claude=$(printf '%s\n' "${_PLUGIN_CONFLICTS_CLAUDE:-}" \
+        | awk -v self="$$" -v par="${PPID}" 'NF && $1 != self && $1 != par')
+    _PS_LIVE_WRITERS="${claude}"
+    while IFS= read -r id; do
+        _ps_collect_denied_workers "${id}"
+    done <<< "${_PS_DENIED_IDS}"
+    [ -n "${_PS_LIVE_WRITERS}" ]
+}
+
+# Silent evaluation of the refusal condition for `detail --test-check`. Returns
+# 0 when the preflight would refuse, 1 otherwise. Prints nothing.
+function plugin_safety_would_refuse() {
+    local rows
+    rows=$(classify_loaded_ai_extensions 2>/dev/null || true)
+    _ps_refusal_condition "${rows}" >/dev/null 2>&1
+}
+
+# Print one flagged-item line to stderr.
+# Args: $1 id, $2 class, $3 capabilities, $4 shared paths.
+function _ps_print_item() {
+    local id="$1" class="$2" caps="$3" paths="$4"
+    if [ "${paths}" = "-" ]; then
+        paths='none derivable (any state it writes under ~/.claude or ~/.<name> is shared)'
+    else
+        paths="${paths//,/, }"
+    fi
+    printf '  - %s (%s): capabilities: %s; shared paths: %s\n' "${id}" "${class}" "${caps}" "${paths}" >&2
+}
+
+# The plugin safety preflight. Returns 1 only to refuse; everything else
+# returns 0. Warning and refusal text goes to stderr (not suppressed by -q);
+# nothing goes to stdout.
+function check_plugin_safety() {
+    if [ "${AI_SANDBOX_SKIP_PLUGIN_CHECK:-0}" = "1" ]; then
+        qecho "Skipping host plugin-conflict check (AI_SANDBOX_SKIP_PLUGIN_CHECK=1)."
+        return 0
+    fi
+
+    # Mount-aware skip (mirrors do_status --test-check): under a staged $HOME
+    # the container mounts the staged ~/.claude, which cannot collide with the
+    # host's real one.
+    if [ "${EFFECTIVE_MODE:-mirror}" = "mirror" ] && home_differs_from_canonical_system_home plugin-preflight; then
+        qecho "Skipping host plugin-conflict check (\$HOME differs from the canonical system home; staged home cannot collide)."
+        return 0
+    fi
+
+    local rows id class caps paths
+    rows=$(classify_loaded_ai_extensions || true)
+
+    # ${arr[@]+...} keeps an unset CLI_ALLOW_PLUGIN safe under `set -u`.
+    local -a cli_ack=(${CLI_ALLOW_PLUGIN[@]+"${CLI_ALLOW_PLUGIN[@]}"})
+    local acked=""
+    if [ "${#cli_ack[@]}" -gt 0 ]; then
+        record_plugin_acknowledgements "${cli_ack[@]}"
+        acked="$(printf '%s\n' "${cli_ack[@]}")"
+    fi
+    acked="$(list_acknowledged_plugins)${acked:+$'\n'}${acked}"
+
+    local safe_list="" flagged="" has_denied=false refuse=false
+    while IFS=$'\t' read -r id class caps paths _; do
+        [ -n "${id}" ] || continue
+        case "${class}" in
+            safe | allowed) safe_list="${safe_list:+${safe_list}, }${id}" ;;
+            denied)
+                has_denied=true
+                flagged="${flagged}${id}"$'\t'"${class}"$'\t'"${caps}"$'\t'"${paths}"$'\n'
+                ;;
+            unknown)
+                if ! printf '%s\n' "${acked}" | grep -qxF -- "${id}"; then
+                    flagged="${flagged}${id}"$'\t'"${class}"$'\t'"${caps}"$'\t'"${paths}"$'\n'
+                fi
+                ;;
+        esac
+    done <<< "${rows}"
+
+    if [ "${has_denied}" = true ] && _ps_refusal_condition "${rows}"; then
+        refuse=true
+    fi
+
+    if [ "${refuse}" = true ]; then
+        printf '\n' >&2
+        printf 'ERROR: a denylisted plugin is loaded and a host process is a live writer. The container will not be started.\n' >&2
+        printf 'Denied items:\n' >&2
+        while IFS=$'\t' read -r id class caps paths; do
+            [ "${class}" = "denied" ] || continue
+            _ps_print_item "${id}" "${class}" "${caps}" "${paths}"
+        done <<< "${flagged}"
+        printf 'Live host writers (PID COMMAND):\n' >&2
+        printf '%s\n' "${_PS_LIVE_WRITERS}" | sed 's/^/  /' >&2
+        printf 'A plugin that keeps a database or other lock-dependent state under a path shared with the host can corrupt it when the host and the sandbox both write to it.\n' >&2
+        printf 'To resolve, stop the host writers with: ai-sandbox kill-local-ai\n' >&2
+        printf 'Acknowledging a denied item does not lift this refusal; only AI_SANDBOX_SKIP_PLUGIN_CHECK=1 bypasses it.\n\n' >&2
+        return 1
+    fi
+
+    if [ -n "${flagged}" ]; then
+        printf '\n' >&2
+        printf 'Warning: loaded AI extensions may share state with the host.\n' >&2
+        printf 'Safe and allowed: %s\n' "${safe_list:-(none)}" >&2
+        printf 'Flagged items:\n' >&2
+        while IFS=$'\t' read -r id class caps paths; do
+            [ -n "${id}" ] || continue
+            _ps_print_item "${id}" "${class}" "${caps}" "${paths}"
+        done <<< "${flagged}"
+        if [ "${has_denied}" = true ]; then
+            printf 'Starting host claude while the sandbox runs will corrupt the denied items'"'"' shared state.\n' >&2
+        fi
+        printf 'A plugin that keeps a database or other lock-dependent state under a path shared with the host can corrupt it when the host and the sandbox both write to it.\n' >&2
+        printf 'Acknowledge with --allow-plugin <id> (recorded in %s), or use --clean / static mode to avoid sharing host state.\n\n' \
+            "$(plugin_ack_store_path)" >&2
+    elif [ -n "${safe_list}" ]; then
+        qecho "Plugin safety: safe and allowed items: ${safe_list}"
+    fi
+    return 0
+}

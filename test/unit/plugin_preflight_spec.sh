@@ -120,25 +120,6 @@ JSON
     End
   End
 
-  Describe 'check_host_plugin_conflicts()'
-    It 'bypasses when AI_SANDBOX_SKIP_PLUGIN_CHECK=1'
-      export AI_SANDBOX_SKIP_PLUGIN_CHECK=1
-      QUIET=0
-      When call check_host_plugin_conflicts
-      The status should be success
-      # qecho() writes to stderr, not stdout (followup DfUj).
-      The error should include 'Skipping'
-    End
-
-    It 'bypasses silently when AI_SANDBOX_SKIP_PLUGIN_CHECK=1 and QUIET=1'
-      export AI_SANDBOX_SKIP_PLUGIN_CHECK=1
-      QUIET=1
-      When call check_host_plugin_conflicts
-      The status should be success
-      The output should eq ''
-    End
-  End
-
   Describe 'plugin_preflight_applies()'
     Parameters
       start   mirror success
@@ -162,43 +143,240 @@ JSON
     End
   End
 
-  Describe 'check_host_plugin_conflicts() refusal and skip'
+  Describe 'check_plugin_safety() decision matrix'
+    # Fixture rows use the classifier's tab-separated format:
+    # <id> <class> <caps> <paths> <source>. Stubs replace the classifier, the
+    # host-process gatherer and the staged-home probe.
+    ROW_SAFE=$'skill-pack\tsafe\t-\t-\tuser'
+    ROW_ALLOWED=$'flow\tallowed\thooks,mcp\t-\tuser'
+    ROW_UNKNOWN=$'stateful\tunknown\thooks\t/h/.stateful\tuser'
+    ROW_DENIED=$'claude-mem\tdenied\t-\t/h/.claude-mem\tuser'
+    ROW_OTHER_MKT=$'claude-mem\tunknown\tmcp\t/h/.claude-mem\tuser'
+
     home_differs_from_canonical_system_home() { return 1; }
+    classify_loaded_ai_extensions() { printf '%s\n' "${FIXTURE_ROWS}"; }
     gather_plugin_conflicts() {
-      _PLUGIN_CONFLICTS_CLAUDE="4242 claude"
-      _PLUGIN_CONFLICTS_WORKERS=""
+      echo "gatherer called" >> "${GATHER_LOG}"
+      _PLUGIN_CONFLICTS_CLAUDE="${FIXTURE_CLAUDE:-}"
+      _PLUGIN_CONFLICTS_WORKERS="${FIXTURE_WORKERS:-}"
     }
 
-    It 'writes the refusal banner to stderr and nothing to stdout'
-      unset AI_SANDBOX_SKIP_PLUGIN_CHECK
+    ps_setup() {
+      unset AI_SANDBOX_SKIP_PLUGIN_CHECK XDG_CONFIG_HOME
       EFFECTIVE_MODE=mirror
-      When call check_host_plugin_conflicts
+      QUIET=1
+      CLI_ALLOW_PLUGIN=()
+      FIXTURE_ROWS=""
+      FIXTURE_CLAUDE=""
+      FIXTURE_WORKERS=""
+      GATHER_LOG="${HOME}/gather.log"
+      : > "${GATHER_LOG}"
+    }
+    Before 'ps_setup'
+
+    RISK='A plugin that keeps a database or other lock-dependent state under a path shared with the host can corrupt it when the host and the sandbox both write to it.'
+
+    It 'passes silently when everything is safe, even with a host claude present, without gathering'
+      FIXTURE_ROWS="${ROW_SAFE}"$'\n'"${ROW_ALLOWED}"
+      FIXTURE_CLAUDE="4242 claude"
+      When call check_plugin_safety
+      The status should be success
+      The output should eq ''
+      The error should eq ''
+      The contents of file "${GATHER_LOG}" should eq ''
+    End
+
+    It 'lists safe and allowed items under -v'
+      QUIET=0
+      FIXTURE_ROWS="${ROW_SAFE}"$'\n'"${ROW_ALLOWED}"
+      When call check_plugin_safety
+      The status should be success
+      The output should eq ''
+      The error should include 'skill-pack, flow'
+    End
+
+    It 'warns (and proceeds) for an unknown item that is not acknowledged'
+      FIXTURE_ROWS="${ROW_SAFE}"$'\n'"${ROW_UNKNOWN}"
+      FIXTURE_CLAUDE="4242 claude"
+      When call check_plugin_safety
+      The status should be success
+      The output should eq ''
+      The error should include "${RISK}"
+      The error should include 'stateful'
+      The error should include '/h/.stateful'
+      The error should include 'skill-pack'
+      The error should include '--allow-plugin <id>'
+      The error should include "${HOME}/.config/ai-sandbox/allowed-plugins"
+      The error should not include '--force'
+    End
+
+    It 'does not warn for an unknown item acknowledged through the store'
+      mkdir -p "${HOME}/.config/ai-sandbox"
+      printf '# note\nstateful\n' > "${HOME}/.config/ai-sandbox/allowed-plugins"
+      FIXTURE_ROWS="${ROW_UNKNOWN}"
+      When call check_plugin_safety
+      The status should be success
+      The output should eq ''
+      The error should eq ''
+    End
+
+    It 'does not warn for an unknown item acknowledged through CLI_ALLOW_PLUGIN, and records the id'
+      CLI_ALLOW_PLUGIN=(stateful)
+      FIXTURE_ROWS="${ROW_UNKNOWN}"
+      When call check_plugin_safety
+      The status should be success
+      The output should eq ''
+      The error should include "Recorded acknowledgement for 'stateful'"
+      The error should not include 'Warning'
+      The contents of file "${HOME}/.config/ai-sandbox/allowed-plugins" should include 'stateful'
+    End
+
+    It 'refuses a denied item with a host claude, naming the item and the PID'
+      FIXTURE_ROWS="${ROW_DENIED}"
+      FIXTURE_CLAUDE="4242 claude"
+      When call check_plugin_safety
       The status should be failure
       The output should eq ''
-      The error should include 'host processes would conflict with plugins running in the VM'
+      The error should include 'claude-mem'
+      The error should include '4242'
+      The error should include 'ai-sandbox kill-local-ai'
+      The error should not include '--force'
+    End
+
+    It 'refuses a denied item when only a matching worker is live'
+      FIXTURE_ROWS="${ROW_DENIED}"
+      FIXTURE_WORKERS="5555 /opt/claude-mem/claude-mem"
+      When call check_plugin_safety
+      The status should be failure
+      The output should eq ''
+      The error should include '5555'
+    End
+
+    It 'warns but proceeds for a denied item with only an unrelated worker'
+      FIXTURE_ROWS="${ROW_DENIED}"
+      FIXTURE_WORKERS="6666 /opt/other/other"
+      When call check_plugin_safety
+      The status should be success
+      The output should eq ''
+      The error should include "${RISK}"
+      The error should include 'claude-mem'
+      The error should include 'corrupt'
+    End
+
+    It 'ignores a matching worker that is this shell or its parent'
+      FIXTURE_ROWS="${ROW_DENIED}"
+      FIXTURE_WORKERS="$$ /opt/claude-mem/claude-mem"$'\n'"${PPID} /opt/claude-mem/claude-mem"
+      When call check_plugin_safety
+      The status should be success
+      The output should eq ''
+      The error should include 'claude-mem'
+    End
+
+    It 'warns but proceeds for a denied item with no live writer'
+      FIXTURE_ROWS="${ROW_DENIED}"
+      When call check_plugin_safety
+      The status should be success
+      The output should eq ''
+      The error should include '/h/.claude-mem'
+      The error should include "${RISK}"
+    End
+
+    It 'still refuses an acknowledged denied item with a host claude'
+      mkdir -p "${HOME}/.config/ai-sandbox"
+      printf 'claude-mem\n' > "${HOME}/.config/ai-sandbox/allowed-plugins"
+      CLI_ALLOW_PLUGIN=(claude-mem)
+      FIXTURE_ROWS="${ROW_DENIED}"
+      FIXTURE_CLAUDE="4242 claude"
+      When call check_plugin_safety
+      The status should be failure
+      The output should eq ''
       The error should include '4242'
     End
 
-    It 'calls the home check with a non-test-check label so warnings are not mislabelled'
-      unset AI_SANDBOX_SKIP_PLUGIN_CHECK
-      EFFECTIVE_MODE=mirror
-      home_differs_from_canonical_system_home() { echo "label=$1" >&2; return 1; }
-      When call check_host_plugin_conflicts
-      The status should be failure
-      The error should include 'label=plugin-preflight'
+    It 'does not refuse a claude-mem plugin from another marketplace (classified unknown)'
+      FIXTURE_ROWS="${ROW_OTHER_MKT}"
+      FIXTURE_CLAUDE="4242 claude"
+      When call check_plugin_safety
+      The status should be success
+      The output should eq ''
+      The error should include "${RISK}"
+      The contents of file "${GATHER_LOG}" should eq ''
     End
 
-    It 'skips without gathering when HOME differs from the canonical home'
-      unset AI_SANDBOX_SKIP_PLUGIN_CHECK
-      EFFECTIVE_MODE=mirror
+    It 'skips with only the qecho line under AI_SANDBOX_SKIP_PLUGIN_CHECK=1, even with a denied item and a live writer'
+      export AI_SANDBOX_SKIP_PLUGIN_CHECK=1
       QUIET=0
-      home_differs_from_canonical_system_home() { return 0; }
-      gather_plugin_conflicts() { echo "gatherer called" >&2; return 0; }
-      When call check_host_plugin_conflicts
+      FIXTURE_ROWS="${ROW_DENIED}"
+      FIXTURE_CLAUDE="4242 claude"
+      When call check_plugin_safety
       The status should be success
       The output should eq ''
       The error should include 'Skipping'
-      The error should not include 'gatherer called'
+      The error should not include 'claude-mem'
+      The contents of file "${GATHER_LOG}" should eq ''
+    End
+
+    It 'skips silently under AI_SANDBOX_SKIP_PLUGIN_CHECK=1 when quiet'
+      export AI_SANDBOX_SKIP_PLUGIN_CHECK=1
+      When call check_plugin_safety
+      The status should be success
+      The output should eq ''
+      The error should eq ''
+    End
+
+    It 'calls the home check with the plugin-preflight label'
+      home_differs_from_canonical_system_home() { echo "label=$1" >&2; return 1; }
+      FIXTURE_ROWS="${ROW_SAFE}"
+      When call check_plugin_safety
+      The status should be success
+      The output should eq ''
+      The error should include 'label=plugin-preflight'
+    End
+
+    It 'skips without classifying or gathering when HOME differs from the canonical home'
+      QUIET=0
+      home_differs_from_canonical_system_home() { return 0; }
+      classify_loaded_ai_extensions() { echo "classifier called" >&2; }
+      FIXTURE_ROWS="${ROW_DENIED}"
+      FIXTURE_CLAUDE="4242 claude"
+      When call check_plugin_safety
+      The status should be success
+      The output should eq ''
+      The error should include 'Skipping'
+      The error should not include 'classifier called'
+      The contents of file "${GATHER_LOG}" should eq ''
+    End
+  End
+
+  Describe 'plugin_safety_would_refuse()'
+    home_differs_from_canonical_system_home() { return 1; }
+    classify_loaded_ai_extensions() { printf '%s\n' "${FIXTURE_ROWS}"; }
+    gather_plugin_conflicts() {
+      _PLUGIN_CONFLICTS_CLAUDE="${FIXTURE_CLAUDE:-}"
+      _PLUGIN_CONFLICTS_WORKERS="${FIXTURE_WORKERS:-}"
+    }
+    Before 'FIXTURE_CLAUDE=""; FIXTURE_WORKERS=""'
+
+    It 'is true for a denied item with a live claude, and prints nothing'
+      FIXTURE_ROWS=$'claude-mem\tdenied\t-\t-\tuser'
+      FIXTURE_CLAUDE="4242 claude"
+      When call plugin_safety_would_refuse
+      The status should be success
+      The output should eq ''
+      The error should eq ''
+    End
+
+    It 'is false for a denied item with no writer'
+      FIXTURE_ROWS=$'claude-mem\tdenied\t-\t-\tuser'
+      When call plugin_safety_would_refuse
+      The status should be failure
+    End
+
+    It 'is false for unknown items even with a live claude'
+      FIXTURE_ROWS=$'stateful\tunknown\thooks\t-\tuser'
+      FIXTURE_CLAUDE="4242 claude"
+      When call plugin_safety_would_refuse
+      The status should be failure
     End
   End
 

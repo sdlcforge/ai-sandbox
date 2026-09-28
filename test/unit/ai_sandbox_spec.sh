@@ -5426,11 +5426,11 @@ EOF
     }
     Before 'setup'
 
-    # Simulates a live host-side conflict (e.g. a `claude` process running on
-    # the host) by stubbing gather_plugin_conflicts() directly, rather than
-    # pgrep/list_installed_plugins -- has_plugin_conflicts() itself is left
-    # real, so it still reads whatever gather_plugin_conflicts() populates.
+    # Simulates the refusal condition (a denylisted item plus a live host
+    # `claude` process) by stubbing the classifier and gather_plugin_conflicts()
+    # directly; plugin_safety_would_refuse() itself is left real.
     conflict_present() {
+      classify_loaded_ai_extensions() { printf 'claude-mem\tdenied\t-\t-\tuser\n'; }
       gather_plugin_conflicts() {
         _PLUGIN_CONFLICTS_CLAUDE="1234 claude"
         _PLUGIN_CONFLICTS_WORKERS=""
@@ -5457,7 +5457,7 @@ EOF
       # static mode never mounts host identity state, so it has no host-mount
       # collision risk to begin with -- but the mount-aware skip added here
       # is deliberately gated on EFFECTIVE_MODE == mirror only (symmetry with
-      # check_host_plugin_conflicts()'s own start/enter/up call site, which
+      # check_plugin_safety()'s own start/enter/up call site, which
       # is likewise mirror-only), so this case falls through to the existing,
       # unconditional check rather than taking a second, broader skip path.
       conflict_present
@@ -5465,6 +5465,43 @@ EOF
       EFFECTIVE_MODE=static
       When call do_status
       The status should be failure
+    End
+
+    It 'exits 0 for a live host claude when no denied item is loaded (unknown items never refuse)'
+      classify_loaded_ai_extensions() { printf 'stateful\tunknown\thooks\t-\tuser\n'; }
+      gather_plugin_conflicts() { _PLUGIN_CONFLICTS_CLAUDE="1234 claude"; _PLUGIN_CONFLICTS_WORKERS=""; }
+      home_differs_from_canonical_system_home() { return 1; }
+      EFFECTIVE_MODE=mirror
+      When call do_status
+      The status should be success
+      The output should eq ''
+    End
+
+    It 'exits 0 for a denied item with no live writer'
+      classify_loaded_ai_extensions() { printf 'claude-mem\tdenied\t-\t-\tuser\n'; }
+      gather_plugin_conflicts() { _PLUGIN_CONFLICTS_CLAUDE=""; _PLUGIN_CONFLICTS_WORKERS=""; }
+      home_differs_from_canonical_system_home() { return 1; }
+      EFFECTIVE_MODE=mirror
+      When call do_status
+      The status should be success
+    End
+
+    It 'exits 1 for a denied item with a matching worker only'
+      classify_loaded_ai_extensions() { printf 'claude-mem\tdenied\t-\t-\tuser\n'; }
+      gather_plugin_conflicts() { _PLUGIN_CONFLICTS_CLAUDE=""; _PLUGIN_CONFLICTS_WORKERS="5555 /opt/claude-mem/claude-mem"; }
+      home_differs_from_canonical_system_home() { return 1; }
+      EFFECTIVE_MODE=mirror
+      When call do_status
+      The status should be failure
+    End
+
+    It 'exits 0 under AI_SANDBOX_SKIP_PLUGIN_CHECK=1 even with a denied item and a live writer'
+      conflict_present
+      export AI_SANDBOX_SKIP_PLUGIN_CHECK=1
+      home_differs_from_canonical_system_home() { return 1; }
+      EFFECTIVE_MODE=mirror
+      When call do_status
+      The status should be success
     End
 
     It 'falls back to the existing unconditional check on a non-macOS host, even though HOME differs (exercises the real helper, not a stub)'
