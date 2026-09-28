@@ -126,16 +126,6 @@ items:
         - cross-repo/origin:flow
         - effort:unspecified
       text: '[docker/, cont-init.d/11-flow-tools-provision] The 11-flow-tools-provision cont-init stage fails when the mounted marketplace-source directory is a secondary git worktree (its .git is a file, not a directory), emitting "Error: ... is a secondary git worktree checkout (its .git is a file, not a directory). Run this from the canonical (non-worktree) checkout instead." and then "warn: provisioning failed for marketplace <name>." The stage exits 0, so this is warn-not-fail and does not block a container -- but it is the one thing that stage is load-bearing for, so a consumer''s own launcher is silently absent from the PATH of an interactive container shell (<instance> enter / attach) on any host whose marketplace snapshot happens to be a worktree checkout. Reproduced on every boot of every instance on such a host.'
-    - title: Doubled docker exec on stale-marker poll
-      id: HgH0
-      date: "2026-09-23"
-      tags:
-        - type:optimization
-        - priority:low
-        - plan/phase:phase-02-decided-followup-fixes
-        - plan/slug:decided-followups
-        - effort:unspecified
-      text: '[minor, phase-02 gate re-run] wait_for_container_ready() (src/utils.sh) runs a separate docker exec test -f followed by _boot_complete_marker_is_current()''s own docker exec for every poll iteration while a stale-but-present marker persists across polls (bounded by AI_SANDBOX_START_READY_TIMEOUT, default 300s) - doubling Docker API round trips during that window versus the pre-freshness-check cost. The idempotent fast path (fresh marker on iteration 1) is unaffected. Recommendation: fetch started_at once unconditionally at the top of the function (not gated on marker presence) and combine the existence+freshness check into one docker exec per iteration, e.g. `test -f "$1" && marker_epoch=$(stat -c %Y "$1") && started_epoch=$(date -d "$2" +%s) && [ "$marker_epoch" -ge "$started_epoch" ]`, passing values positionally as the current code already does.'
     - title: 'Pre-existing (not introduced by this task): q'
       id: DfUj
       date: "2026-09-24"
