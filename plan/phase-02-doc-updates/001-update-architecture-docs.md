@@ -30,3 +30,7 @@ Update the architecture and spec docs to reflect this plan's changes: the capabi
 - `grep -nE -e '--force($|[^-r])' docs/architecture.md docs/ai-sandbox-profiles-spec.md` returns no hits (`--force-recreate` is unrelated).
 - `grep -n 'accepted' docs/architecture.md` finds the accepted-risk statement.
 - Only `docs/architecture.md` and `docs/ai-sandbox-profiles-spec.md` changed (excluding `plan/`).
+
+## Status
+
+Outcome: succeeded (2026-09-28). Updated `docs/architecture.md` (pre-command flag list and `--force` example, pipeline step 5, rewritten Concurrency invariant with decision matrix, acknowledgement store, and accepted-risk statement, `detail` modes, `--test-check` semantics and bypass), `docs/ai-sandbox-profiles-spec.md` (`plugins` matching sentence and profile-plugins-in-scan note), and `docs/next-steps.md` (stale preflight description, added at the manager's request). All Validation greps pass.

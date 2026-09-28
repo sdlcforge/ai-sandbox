@@ -7,11 +7,12 @@ next person to pick them up isn't starting from zero.
 
 ### Problem
 
-The preflight in `src/plugin-conflicts.sh` (called from `src/index.sh`) only
-prevents the container from starting when host-side claude or plugin workers
-are already running. It does **not** prevent the user from launching host-side
-claude while the ai-sandbox container is already running. In that case both
-sides can race on shared SQLite state (e.g. `~/.claude-mem`) and corrupt it.
+The preflight (`check_plugin_safety()` in `src/plugin-safety.sh`, called from
+`src/index.sh`) refuses to start the container only for a denylisted plugin
+(V1: `claude-mem@thedotmack`) with a live host writer, and otherwise warns. It
+does **not** prevent the user from launching host-side claude while the
+ai-sandbox container is already running. In that case both sides can race on
+shared SQLite state (e.g. `~/.claude-mem`) and corrupt it.
 
 ### Current mitigation
 
