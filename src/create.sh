@@ -10,15 +10,15 @@ function do_create() {
     # --- 1. Validate sandbox name ---
     if [ -z "${SANDBOX_NAME}" ]; then
         echo "Error: sandbox name is required for 'create'" >&2
-        return 1
+        return "${AI_SANDBOX_EXIT_USAGE}"
     fi
     if ! printf '%s' "${SANDBOX_NAME}" | grep -qE '^[a-zA-Z0-9_-]+$'; then
         echo "Error: sandbox name '${SANDBOX_NAME}' is invalid. Only alphanumeric characters, hyphens, and underscores are allowed." >&2
-        return 1
+        return "${AI_SANDBOX_EXIT_USAGE}"
     fi
     if [ "${#SANDBOX_NAME}" -gt 40 ]; then
         echo "Error: sandbox name '${SANDBOX_NAME}' exceeds 40 characters." >&2
-        return 1
+        return "${AI_SANDBOX_EXIT_USAGE}"
     fi
 
     # --- 2. Check for name collision ---
@@ -98,7 +98,7 @@ function do_create() {
     # success message (step 7), so neither happens while the container is
     # still initializing or after it has already halted on a firewall
     # failure.
-    wait_for_container_ready || return 1
+    wait_for_container_ready || return "${AI_SANDBOX_EXIT_NOT_READY}"
 
     # --- 5. Warn if SSH mount is stale ---
     warn_if_ssh_mount_stale

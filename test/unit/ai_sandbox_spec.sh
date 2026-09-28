@@ -544,6 +544,32 @@ Describe 'ai-sandbox.sh'
     End
   End
 
+  Describe 'notice()'
+    It 'prints to stderr by default (quiet by default, not by request)'
+      QUIET=1
+      QUIET_REQUESTED=
+      When call notice 'hello'
+      The output should eq ''
+      The error should eq 'hello'
+    End
+
+    It 'prints nothing under an explicit -q'
+      QUIET=1
+      QUIET_REQUESTED=1
+      When call notice 'hello'
+      The output should eq ''
+      The error should eq ''
+    End
+
+    It 'prints to stderr under -v'
+      QUIET=0
+      QUIET_REQUESTED=0
+      When call notice 'hello'
+      The output should eq ''
+      The error should eq 'hello'
+    End
+  End
+
   Describe 'ensure_image()'
     setup() {
       export TOOL_CACHE_DIR="$(mktemp -d)"
@@ -587,9 +613,69 @@ Describe 'ai-sandbox.sh'
       COMPOSE_FILES="-f docker-compose.yaml"
       SSH_AUTH_SOCK="/tmp/ssh"
       When call ensure_image
-      # qecho() writes to stderr, not stdout (followup DfUj).
-      The error should include 'Image not found'
+      # notice()/qecho() write to stderr, not stdout (followup DfUj).
+      The error should include 'Image not found, building ai-sandbox:profile-test'
+      The error should include 'several minutes'
       The variable built should eq true
+    End
+
+    It 'emits the build notice on stderr and nothing on stdout by default (QUIET=1, no -q)'
+      QUIET=1
+      QUIET_REQUESTED=
+      docker() {
+        case "$1" in
+          image)
+            [ "$2" = "inspect" ] && return 1
+            [ "$2" = "rm" ] && return 0
+            ;;
+        esac
+        return 0
+      }
+      COMPOSE_FILES="-f docker-compose.yaml"
+      SSH_AUTH_SOCK="/tmp/ssh"
+      When call ensure_image
+      The output should eq ''
+      The error should include 'several minutes'
+      The error should include 'ai-sandbox:profile-test'
+    End
+
+    It 'emits nothing at all under an explicit -q'
+      QUIET=1
+      QUIET_REQUESTED=1
+      docker() {
+        case "$1" in
+          image)
+            [ "$2" = "inspect" ] && return 1
+            [ "$2" = "rm" ] && return 0
+            ;;
+        esac
+        return 0
+      }
+      COMPOSE_FILES="-f docker-compose.yaml"
+      SSH_AUTH_SOCK="/tmp/ssh"
+      When call ensure_image
+      The output should eq ''
+      The error should eq ''
+    End
+
+    It 'emits the rebuild notice on stderr by default when build inputs are stale'
+      QUIET=1
+      QUIET_REQUESTED=
+      docker() {
+        case "$1" in
+          image)
+            [ "$2" = "inspect" ] && return 0
+            [ "$2" = "rm" ] && return 0
+            ;;
+        esac
+        return 0
+      }
+      is_build_stale() { return 0; }
+      COMPOSE_FILES="-f docker-compose.yaml"
+      SSH_AUTH_SOCK="/tmp/ssh"
+      When call ensure_image
+      The output should eq ''
+      The error should include 'Build inputs changed'
     End
 
     It 'does nothing when image exists and is fresh'
@@ -687,6 +773,128 @@ Describe 'ai-sandbox.sh'
     End
   End
 
+  Describe 'do_clean_instance_images()'
+    # Stateful docker stub: DOCKER_LOG records `image rm` args; images in
+    # EXISTING_IMAGES exist; USERS_<sanitized image> maps an image to the
+    # container names still referencing it via `docker ps -a --filter ancestor=`.
+    setup_clean_stub() {
+      DOCKER_LOG="${SHELLSPEC_TMPBASE}/clean_docker.log"
+      : > "${DOCKER_LOG}"
+      EXISTING_IMAGES=" ai-sandbox:mine ai-sandbox:old ai-sandbox:other "
+      docker() {
+        case "$1" in
+          image)
+            case "$2" in
+              inspect) case "${EXISTING_IMAGES}" in *" $3 "*) return 0 ;; *) return 1 ;; esac ;;
+              rm) shift 3; printf '%s\n' "$*" >> "${DOCKER_LOG}"; return 0 ;;
+            esac ;;
+          ps)
+            case "$*" in
+              *ancestor=ai-sandbox:old*) printf 'ai-sandbox-other\n' ;;
+            esac ;;
+        esac
+        return 0
+      }
+    }
+    BeforeEach 'setup_clean_stub'
+
+    It 'removes the instance tag and its container image, and nothing else'
+      QUIET=1
+      When call do_clean_instance_images ai-sandbox:old-unused ai-sandbox:mine
+      The status should be success
+      The contents of file "${SHELLSPEC_TMPBASE}/clean_docker.log" should eq 'ai-sandbox:mine'
+    End
+
+    It 'removes both distinct images (container image and current tag)'
+      QUIET=1
+      EXISTING_IMAGES=" ai-sandbox:mine ai-sandbox:prev "
+      When call do_clean_instance_images ai-sandbox:prev ai-sandbox:mine ai-sandbox:mine
+      The contents of file "${SHELLSPEC_TMPBASE}/clean_docker.log" should eq 'ai-sandbox:prev ai-sandbox:mine'
+    End
+
+    It 'keeps an image another container references and reports it on stderr'
+      QUIET=1
+      When call do_clean_instance_images ai-sandbox:old ai-sandbox:mine
+      The stderr should include 'Kept image ai-sandbox:old (in use by ai-sandbox-other).'
+      The contents of file "${SHELLSPEC_TMPBASE}/clean_docker.log" should eq 'ai-sandbox:mine'
+    End
+
+    It 'removes nothing when every image is in use or absent'
+      QUIET=1
+      When call do_clean_instance_images ai-sandbox:old '' ai-sandbox:gone
+      The stderr should include 'Kept image ai-sandbox:old'
+      The contents of file "${SHELLSPEC_TMPBASE}/clean_docker.log" should eq ''
+    End
+
+    It 'skips an image outside the ai-sandbox repository'
+      QUIET=1
+      EXISTING_IMAGES=" ai-sandbox:mine ubuntu:24.04 "
+      When call do_clean_instance_images ubuntu:24.04 ai-sandbox:mine
+      The status should be success
+      The contents of file "${SHELLSPEC_TMPBASE}/clean_docker.log" should eq 'ai-sandbox:mine'
+    End
+
+    It 'lists removed images under QUIET=0 and prints nothing on stdout under QUIET=1'
+      QUIET=0
+      When call do_clean_instance_images ai-sandbox:mine
+      The output should include 'deleted images:'
+      The output should include 'ai-sandbox:mine'
+    End
+
+    It 'prints nothing on stdout when QUIET=1'
+      QUIET=1
+      When call do_clean_instance_images ai-sandbox:mine
+      The output should eq ''
+    End
+  End
+
+  Describe 'confirm_clean_all_images() and clean --all'
+    docker() {
+      case "$1" in
+        images) printf 'ai-sandbox:a\nai-sandbox:b\n' ;;
+      esac
+      return 0
+    }
+
+    It 'refuses with exit 3 and a hint when there is no TTY and no -y'
+      AUTO_YES=false
+      When run confirm_clean_all_images
+      The status should eq 3
+      The stderr should include 'ai-sandbox:a'
+      The stderr should include 'Re-run with -y'
+    End
+
+    It 'proceeds with -y and lists the images'
+      AUTO_YES=true
+      When call confirm_clean_all_images
+      The status should be success
+      The stderr should include 'ai-sandbox:b'
+    End
+
+    It 'parses --all with clean'
+      When call parse_options clean --all
+      The variable CMD should eq clean
+      The variable CLEAN_ALL should eq true
+    End
+
+    It 'leaves CLEAN_ALL false without --all'
+      When call parse_options clean
+      The variable CLEAN_ALL should eq false
+    End
+
+    It 'exempts --version from the --all-only-with-clean check (version wins, exit 0)'
+      docker() { if [ "$1" = "ps" ]; then echo "ai-sandbox-stub"; fi; return 0; }
+      When run parse_options mybox detail --all --version
+      The status should be success
+    End
+
+    It 'rejects --all with another verb (exit 2)'
+      When run parse_options mybox stop --all
+      The status should eq 2
+      The stderr should include '--all is only valid with the'
+    End
+  End
+
   Describe 'sandbox_container_name()'
     It 'returns ai-sandbox-<name> for the current SANDBOX_NAME'
       SANDBOX_NAME=mybox
@@ -698,6 +906,57 @@ Describe 'ai-sandbox.sh'
       SANDBOX_NAME=
       When call sandbox_container_name
       The output should eq 'ai-sandbox-'
+    End
+  End
+
+  Describe 'get_version()'
+    # get_version reads "<dir of its defining script>/../package.json". Assigning
+    # BASH_SOURCE in an example has no effect, so each example copies src/utils.sh
+    # into <fixture>/bin/ and calls get_version from a fresh bash that sources it.
+    run_fixture_get_version() {
+      bash -c 'source "$1" && get_version' _ "$1/bin/utils.sh"
+    }
+
+    It 'returns the version field from package.json'
+      fixture_dir=$(mktemp -d)
+      trap 'rm -rf "$fixture_dir"' EXIT
+      mkdir "$fixture_dir/bin"
+      cp "$PWD/src/utils.sh" "$fixture_dir/bin/utils.sh"
+      cat > "$fixture_dir/package.json" <<'FIXTURE'
+{
+  "name": "test-package",
+  "version": "2.5.3",
+  "description": "test"
+}
+FIXTURE
+      When call run_fixture_get_version "$fixture_dir"
+      The output should eq '2.5.3'
+    End
+
+    It 'returns an error when package.json does not exist'
+      fixture_dir=$(mktemp -d)
+      trap 'rm -rf "$fixture_dir"' EXIT
+      mkdir "$fixture_dir/bin"
+      cp "$PWD/src/utils.sh" "$fixture_dir/bin/utils.sh"
+      When run run_fixture_get_version "$fixture_dir"
+      The status should be failure
+      The stderr should include 'package.json not found'
+    End
+
+    It 'returns an error when package.json has no version field'
+      fixture_dir=$(mktemp -d)
+      trap 'rm -rf "$fixture_dir"' EXIT
+      mkdir "$fixture_dir/bin"
+      cp "$PWD/src/utils.sh" "$fixture_dir/bin/utils.sh"
+      cat > "$fixture_dir/package.json" <<'FIXTURE'
+{
+  "name": "test-package",
+  "description": "test"
+}
+FIXTURE
+      When run run_fixture_get_version "$fixture_dir"
+      The status should be failure
+      The stderr should include 'version field not found'
     End
   End
 
@@ -3753,6 +4012,11 @@ Describe 'ai-sandbox.sh'
       The variable QUIET should eq 1
     End
 
+    It 'QUIET_REQUESTED is empty (not requested) from the real source-time default'
+      When call parse_options quiettest stop
+      The variable QUIET_REQUESTED should eq ''
+    End
+
     # Proving the caller-environment-does-not-leak-in half of vDYY (Requirement
     # 2) needs QUIET=0 present in the environment *before* the script's own
     # source-time reset runs -- which this spec file's own `Include` (line 6)
@@ -4195,12 +4459,86 @@ MOCK_DOCKER
         The variable CMD should eq help
       End
 
+      It 'sets CMD to version from --version before the name (Phase 1 prescan)'
+        When call parse_options --version
+        The variable CMD should eq version
+        The variable SANDBOX_NAME should eq ''
+      End
+
+      It "accepts --version after the non-forwarding verb stop"
+        stub_name_as_instance
+        When call parse_options mybox stop --version
+        The variable CMD should eq version
+        The variable SANDBOX_NAME should eq ''
+      End
+
+      It 'keeps --version in ARGS when it appears in a forwarding verb context'
+        stub_name_as_instance
+        When call parse_options mybox user-exec foo --version
+        The variable CMD should eq user-exec
+        The variable "ARGS[*]" should eq 'foo --version'
+      End
+
       It '-q actually takes effect where the QUIET default would otherwise be 0 (CMD=detail)'
         stub_name_as_instance
         QUIET=
         When call parse_options mybox detail -q
         The variable CMD should eq detail
         The variable QUIET should eq 1
+      End
+
+      It '-v sets QUIET=0 after a non-forwarding verb'
+        stub_name_as_instance
+        QUIET=
+        When call parse_options mybox stop -v
+        The variable QUIET should eq 0
+        The variable QUIET_REQUESTED should eq 0
+      End
+
+      It '--verbose sets QUIET=0 in the Phase 1 prescan'
+        stub_name_as_instance
+        QUIET=
+        When call parse_options -v mybox stop
+        The variable CMD should eq stop
+        The variable QUIET should eq 0
+      End
+
+      It '-q then -v resolves to verbose (prescan)'
+        stub_name_as_instance
+        QUIET=
+        When call parse_options -q -v mybox stop
+        The variable QUIET should eq 0
+        The variable QUIET_REQUESTED should eq 0
+      End
+
+      It '-v then -q resolves to quiet (prescan)'
+        stub_name_as_instance
+        QUIET=
+        When call parse_options -v -q mybox stop
+        The variable QUIET should eq 1
+        The variable QUIET_REQUESTED should eq 1
+      End
+
+      It '-q then -v resolves to verbose (after the verb)'
+        stub_name_as_instance
+        QUIET=
+        When call parse_options mybox stop -q --verbose
+        The variable QUIET should eq 0
+      End
+
+      It '-v then -q resolves to quiet (after the verb)'
+        stub_name_as_instance
+        QUIET=
+        When call parse_options mybox stop --verbose -q
+        The variable QUIET should eq 1
+        The variable QUIET_REQUESTED should eq 1
+      End
+
+      It 'keeps -v in ARGS when it appears in a forwarding verb context'
+        stub_name_as_instance
+        When call parse_options mybox user-exec foo -v
+        The variable CMD should eq user-exec
+        The variable "ARGS[*]" should eq 'foo -v'
       End
 
       It 'leaves QUIET at the detail default of 0 without -q (contrast case)'
@@ -4269,6 +4607,56 @@ MOCK_DOCKER
         The status should be failure
         The stderr should include 'not a recognized command'
       End
+    End
+  End
+
+  Describe 'exit-code contract (audit finding M13)'
+    It 'defines the documented AI_SANDBOX_EXIT_* constants'
+      The variable AI_SANDBOX_EXIT_FAILURE should eq 1
+      The variable AI_SANDBOX_EXIT_USAGE should eq 2
+      The variable AI_SANDBOX_EXIT_PRECONDITION should eq 3
+      The variable AI_SANDBOX_EXIT_NOT_RUNNING should eq 4
+      The variable AI_SANDBOX_EXIT_NOT_READY should eq 5
+    End
+
+    It 'exits AI_SANDBOX_EXIT_USAGE (2) on an unrecognized instances sub-verb, message unchanged'
+      When run parse_options instances bogus
+      The status should eq 2
+      The stderr should include "'instances bogus' is not a recognized command"
+    End
+
+    It 'exits AI_SANDBOX_EXIT_USAGE (2) on a name that is not a known instance or profile, message unchanged'
+      docker() { return 0; }
+      profile_exists() { return 1; }
+      When run parse_options ghostname detail
+      The status should eq 2
+      The stderr should include 'is not a known instance or profile'
+    End
+
+    It 'exits AI_SANDBOX_EXIT_USAGE (2) on a removed flag (--docker), message unchanged'
+      When run parse_options instances create mybox --docker
+      The status should eq 2
+      The stderr should include '--profile docker'
+    End
+
+    It 'exits AI_SANDBOX_EXIT_USAGE (2) on an unknown pre-command flag'
+      When run parse_options --bogus
+      The status should eq 2
+      The stderr should include "is not one of ai-sandbox's pre-command options"
+    End
+
+    It 'exits AI_SANDBOX_EXIT_NOT_READY (5) from fix_ssh() when the readiness wait fails'
+      SANDBOX_NAME="test"
+      COMPOSE_FILES="-f docker-compose.yaml"
+      COMPOSE_PROJECT="ai-sandbox-test"
+      SSH_AUTH_SOCK="/tmp/agent.sock"
+      QUIET=1
+      ssh_preflight() { return 0; }
+      reset_firewall_handshake() { :; }
+      docker() { return 0; }
+      wait_for_container_ready() { return 1; }
+      When call fix_ssh
+      The status should eq 5
     End
   End
 
@@ -4942,6 +5330,23 @@ EOF
       When call home_differs_from_canonical_system_home
       The status should be failure
       The stderr should include 'macOS-only'
+    End
+
+    It 'uses the "test-check" warning label by default'
+      uname() { printf 'Linux\n'; }
+      HOME="${TMPDIR_HDFCSH}"
+      When call home_differs_from_canonical_system_home
+      The status should be failure
+      The stderr should include 'Warning: test-check: '
+    End
+
+    It 'uses a caller-supplied warning label instead of "test-check" (still fails closed)'
+      uname() { printf 'Linux\n'; }
+      HOME="${TMPDIR_HDFCSH}"
+      When call home_differs_from_canonical_system_home plugin-preflight
+      The status should be failure
+      The stderr should include 'Warning: plugin-preflight: '
+      The stderr should not include 'test-check'
     End
 
     It 'fails soft (warning, failure status) when HOME cannot be canonicalized (nonexistent directory)'
@@ -6402,13 +6807,19 @@ s.close()
 
     It 'errors when the name is missing'
       When run profiles_create "" --output /tmp/nope.yaml
-      The status should be failure
+      The status should eq 2
       The stderr should include 'a profile name is required'
+    End
+
+    It 'exits 2 on an unknown option'
+      When run profiles_create t --bogus
+      The status should eq 2
+      The stderr should include "unknown option '--bogus'"
     End
 
     It 'errors when the name contains a path separator'
       When run profiles_create bad/name --output /tmp/nope.yaml
-      The status should be failure
+      The status should eq 2
       The stderr should include "no '/' allowed"
     End
   End
@@ -6444,6 +6855,22 @@ s.close()
       When run profiles_create existing --output "${TMPDIR_PC}/nope.yaml"
       The status should be failure
       The stderr should include 'already exists. Choose a different name'
+    End
+  End
+
+  Describe 'do_create() — name validation (usage errors)'
+    It 'exits 2 when the name is longer than 40 characters'
+      SANDBOX_NAME="$(printf 'a%.0s' $(seq 1 41))"
+      When run do_create
+      The status should eq 2
+      The stderr should include 'exceeds 40 characters'
+    End
+
+    It 'exits 2 when the name has invalid characters'
+      SANDBOX_NAME="bad name"
+      When run do_create
+      The status should eq 2
+      The stderr should include 'is invalid'
     End
   End
 
@@ -9462,6 +9889,9 @@ time.sleep(30)
       The path "${LIFECYCLE_MOUNT_POINT}" should not be exist
       # Followup 5bp3(a) -- see the `delete` example above.
       The path "${LIFECYCLE_INSTANCE_DIR}" should not be exist
+      # The mock docker's `ps` always reports a container using the image, so
+      # the instance-scoped image step keeps it and says so on stderr.
+      The stderr should include 'Kept image'
     End
 
     It 'delete leaves a mount point that has content, even though the marker names it'
@@ -9493,6 +9923,132 @@ time.sleep(30)
       The path "${LIFECYCLE_ARTIFACT}" should be file
       The path "${LIFECYCLE_MARKER}" should be file
       The path "${LIFECYCLE_MOUNT_POINT}" should be file
+    End
+  End
+
+  Describe 'require_tools / require_compose_v2 host-tool preflight'
+    # PATH is narrowed to a scratch dir holding stub executables, so `command -v`
+    # sees exactly the tools each example puts there. The helpers `exit` on
+    # failure, so they are wrapped in subshells.
+    rt_setup() {
+      RT_DIR="$(mktemp -d)"
+      RT_SAVED_PATH="${PATH}"
+    }
+    rt_cleanup() {
+      PATH="${RT_SAVED_PATH}"
+      rm -rf "${RT_DIR}"
+    }
+    rt_stub() {
+      local t
+      for t in "$@"; do
+        printf '#!/bin/sh\nexit 0\n' > "${RT_DIR}/${t}"
+        chmod +x "${RT_DIR}/${t}"
+      done
+    }
+    rt_run() { ( PATH="${RT_DIR}"; require_tools "$@" ); }
+    Before 'rt_setup'
+    After 'rt_cleanup'
+
+    It 'is silent and succeeds when every tool is present, even under -v'
+      rt_stub docker jq node
+      QUIET=0
+      When call rt_run docker jq node
+      The status should be success
+      The output should eq ''
+      The error should eq ''
+    End
+
+    It 'reports a missing docker with the Docker Desktop hint and exit 3'
+      rt_stub jq node
+      When call rt_run docker jq node
+      The status should eq 3
+      The output should eq ''
+      The error should include "'docker'"
+      The error should include 'Docker Desktop'
+    End
+
+    It 'reports a missing jq with the brew hint and exit 3'
+      rt_stub docker node
+      When call rt_run docker jq node
+      The status should eq 3
+      The output should eq ''
+      The error should include "'jq'"
+      The error should include 'brew install jq'
+    End
+
+    It 'reports a missing node with the Node.js hint and exit 3'
+      rt_stub docker jq
+      When call rt_run docker jq node
+      The status should eq 3
+      The output should eq ''
+      The error should include "'node'"
+      The error should include 'Node.js'
+    End
+
+    It 'reports only the first missing tool'
+      When call rt_run docker jq
+      The status should eq 3
+      The output should eq ''
+      The error should include "'docker'"
+      The error should not include "'jq'"
+    End
+
+    It 'require_compose_v2 is silent and succeeds when docker compose version works'
+      docker() { [ "$1" = "compose" ] && [ "$2" = "version" ]; }
+      When call require_compose_v2
+      The status should be success
+      The output should eq ''
+      The error should eq ''
+    End
+
+    It 'require_compose_v2 gives its own message and exit 3 when compose is missing'
+      docker() { return 1; }
+      rt_compose() ( require_compose_v2 )
+      When call rt_compose
+      The status should eq 3
+      The output should eq ''
+      The error should include 'Compose v2'
+      The error should not include 'required tool'
+    End
+
+    It 'end-to-end: ls with no docker on PATH exits 3, not 127, and prints no Instances: header'
+      rt_e2e() { env PATH=/usr/bin:/bin "$PWD/bin/ai-sandbox.sh" ls; }
+      # Only meaningful when docker is not in /usr/bin:/bin on this host.
+      if [ -x /usr/bin/docker ] || [ -x /bin/docker ]; then Skip 'docker present in /usr/bin or /bin'; fi
+      When call rt_e2e
+      The status should eq 3
+      The output should eq ''
+      The error should include "'docker'"
+    End
+
+    # A failing docker stub (every subcommand exits 1) fronts the real PATH so
+    # node/jq resolve; nothing real is touched. Verbs that start/build
+    # containers must fail on the Compose v2 check (exit 3); exec-class verbs
+    # must not even run it (they fail later, at the daemon check, not with exit 3).
+    rt_e2e_verb() {
+      printf '#!/bin/sh\nexit 1\n' > "${RT_DIR}/docker"
+      chmod +x "${RT_DIR}/docker"
+      env PATH="${RT_DIR}:${RT_SAVED_PATH}" "$PWD/bin/ai-sandbox.sh" "$@"
+    }
+    It 'end-to-end: a container-starting verb fails the Compose v2 check with exit 3'
+      When call rt_e2e_verb mybox start
+      The status should eq 3
+      The output should eq ''
+      The error should include 'Compose v2'
+    End
+
+    It 'end-to-end: an exec verb skips the Compose v2 check'
+      When call rt_e2e_verb mybox user-exec true
+      The status should not eq 3
+      The output should eq ''
+      The error should not include 'Compose v2'
+    End
+
+    It 'end-to-end: help still works with no docker/jq/node on PATH'
+      rt_e2e_help() { env PATH=/usr/bin:/bin "$PWD/bin/ai-sandbox.sh" help; }
+      When call rt_e2e_help
+      The status should be success
+      The output should include 'Usage'
     End
   End
 End

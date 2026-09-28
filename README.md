@@ -34,20 +34,30 @@ ai-sandbox mybox logs -f
 
 ## CLI reference
 
+Per-instance verbs take the form `ai-sandbox <name> <verb>`; omit `<name>` to address the default (unnamed) instance (e.g. `ai-sandbox stop`).
+
 | Command | Description |
 |---------|-------------|
-| *(no args)* | Build if needed, start if stopped, then connect to the default (unnamed) instance. Waits for the container to finish initializing before connecting — see note below. Use `ls` to list instances and profiles instead. |
+| *(no args)* | Same as `enter` on the default (unnamed) instance. Use `ls` to list instances and profiles instead. |
 | `ls` | List all instances and profiles, grouped as `Instances:` / `Profiles:` |
 | `instances ls` | List instances only |
 | `instances create <name> [options]` | Create and start a new instance named `<name>`. Waits for the container to finish initializing before returning — see note below. |
 | `profiles ls` | List profiles only |
 | `profiles create <name> [options]` | Scaffold a new profile YAML file named `<name>` by auto-discovering skills, hooks, and agents |
-| `build` | Build the Docker image |
-| `start` | Start the container and open a shell. Waits for the container to finish initializing before connecting — see note below. |
-| `attach` | Connect to an already-running container |
+| `[<name>] enter` | The default verb. Build if needed, start if stopped, then open a shell. Waits for the container to finish initializing before connecting — see note below. |
+| `[<name>] start` | Build if needed and start the container in the background; does **not** attach. Waits for the container to finish initializing before returning — see note below. |
+| `[<name>] up` | Bring the container up, docker-compose style. |
+| `[<name>] stop` | Stop the container (`docker compose stop`). The container is preserved; restart it with `start` or `enter`. |
+| `[<name>] attach` | Connect to an already-running container |
+| `[<name>] build` | Build the Docker image |
+| `[<name>] clean` | Delete the container and **this instance's** image(s). An image still used by another container is kept. |
+| `[<name>] clean --all` | Global sweep: also delete **all** `ai-sandbox:*` images, after confirmation (`-y` skips the prompt; without a TTY it refuses unless `-y` is given). |
 | `<name> delete` | Delete `<name>` — works for both instances (removes the container) and profiles (removes the profile file). There is no separate `profiles delete <name>` form; deletion is always addressed by name. |
-| `fix-ssh` | Recreate the container with the host's current `SSH_AUTH_SOCK` bind-mounted. Run this after a host logout / ssh-agent restart if `git push` inside the container fails — see [SSH agent forwarding](#ssh-agent-forwarding). Waits for the recreated container to finish initializing before returning — see note below. |
-| `detail` | Show container/image state, blocking-process conflicts, and (when present) the persisted configuration. |
+| `[<name>] fix-ssh` | Recreate the container with the host's current `SSH_AUTH_SOCK` bind-mounted. Run this after a host logout / ssh-agent restart if `git push` inside the container fails — see [SSH agent forwarding](#ssh-agent-forwarding). Waits for the recreated container to finish initializing before returning — see note below. |
+| `[<name>] detail` | Show container/image state, blocking-process conflicts, and (when present) the persisted configuration. |
+| `kill-local-ai [--dry-run] [-y]` | Global. Lists host `claude` / plugin-worker processes that conflict with sandboxes, then kills them. **Interactive:** it asks for confirmation, and without a TTY it refuses unless `-y` is passed. `--dry-run` only lists and exits 0. |
+| `help`, `-h`, `--help` | Print usage. |
+| `--version` | Print the `ai-sandbox` version and exit. |
 | `<name> user-exec <cmd> [args...]` | Exec `<cmd>` inside the running container as the mirrored host user. A **forwarding verb**: every token after `user-exec` is opaque passthrough to `<cmd>`, never interpreted as an `ai-sandbox` flag — see [Passthrough boundary and the end-of-options marker](#passthrough-boundary-and-the-end-of-options-marker) below. |
 | `<name> root-exec <cmd> [args...]` | Same as `user-exec`, but execs as `root`. Also a forwarding verb. |
 | *(any other word)* | An unrecognized verb, forwarded unconditionally to `docker compose <word>` — the third forwarding path, with the same opaque-passthrough rule for everything after it. A misspelled verb (e.g. `stpo` for `stop`) now fails inside `docker compose`, not at the `ai-sandbox` boundary. |
@@ -58,13 +68,47 @@ The image is rebuilt automatically when any file under `docker/` (Dockerfile, co
 
 ### Flags
 
-| Flag | Description |
-|------|-------------|
-| `--profile <name>` | Activate a named profile (repeatable; profiles are merged left to right). See [Profiles](#profiles). |
-| `--mode <mirror\|static>` | Override the container identity mode for this run only, without changing the profile file. |
-| `--force` | Bypass the host plugin-conflict pre-flight check (same as `AI_SANDBOX_SKIP_PLUGIN_CHECK=1`) |
-| `--no-isolate-config` | Share `~/.config` read-write with the host (opt out of the default copy-on-write overlay). See [Config isolation](#config-isolation). |
-| `--static-playground` | Give `~/playground` a copy-on-write overlay: writes stay container-local and the host copy is never modified. Opt-in (default off). Unrelated to `--mode static` despite the shared word — see [Playground isolation](#playground-isolation). |
+**Where flags go.** Global options are accepted **before** the command word; command-specific (config) options go **after** the command word, or after the instance name. Only `--force`, `-y`/`--yes`, `-q`/`--quiet`, `-v`/`--verbose`, `-h`/`--help`, `--version`, and `--` are accepted before the command word (the same global options are also accepted after it, for non-forwarding verbs). Everything else is a config or verb option and must come after: `ai-sandbox enter --no-isolate-config` works; `ai-sandbox --no-isolate-config` is a usage error (exit 2).
+
+| Flag | Applies to | Description |
+|------|------------|-------------|
+| `--force` | all | Bypass the host plugin-conflict pre-flight check (same as `AI_SANDBOX_SKIP_PLUGIN_CHECK=1`). |
+| `-y`, `--yes` | all | Skip confirmation prompts (before stopping/recreating a container, `clean --all`, `kill-local-ai`). |
+| `-q`, `--quiet` | all | Suppress informational output and notices; errors still print. |
+| `-v`, `--verbose` | all | Show detailed progress output, including the first-build notice. |
+| `-h`, `--help` | all | Print help and exit. |
+| `--version` | all | Print the version and exit. |
+| `--` | all | End of `ai-sandbox`'s own options; everything after it is opaque. See [Passthrough boundary](#passthrough-boundary-and-the-end-of-options-marker). |
+| `--profile <name>` | `start`, `enter`, `up`, `instances create` | Activate a named profile (repeatable; merged left to right). See [Profiles](#profiles). |
+| `--mode <mirror\|static>` | `start`, `enter`, `up`, `instances create` | Override the container identity mode for this run only, without changing the profile file. |
+| `--no-isolate-config` | `start`, `enter`, `up`, `instances create` | Share `~/.config` read-write with the host (opt out of the default copy-on-write overlay). See [Config isolation](#config-isolation). |
+| `--static-playground` | `start`, `enter`, `up`, `instances create` | Give `~/playground` a copy-on-write overlay: writes stay container-local and the host copy is never modified. Opt-in (default off). Unrelated to `--mode static` despite the shared word — see [Playground isolation](#playground-isolation). |
+| `--add-marketplace <ref>` | `start`, `enter`, `up`, `instances create` | Register a plugin marketplace (`https://` or `file://`; repeatable). |
+| `--enable-plugin <name>` | `start`, `enter`, `up`, `instances create` | Enable a named plugin from a registered marketplace (repeatable). |
+| `--enable-all` | `start`, `enter`, `up`, `instances create` | Enable all plugins from the last marketplace. |
+| `--allow-egress <host>:<port>` | `start`, `enter`, `up`, `instances create` | Allow outbound traffic to an additional host, IPv4 address, or IPv4 CIDR on a port (repeatable). |
+| `--add-host <name>:<ip>` | `start`, `enter`, `up`, `instances create` | Add an `/etc/hosts` entry (IPv4) to the container (repeatable). |
+| `--clean` | `start`, `enter`, `up`, `instances create` | Start with no host `~/.claude` bind-mount, no `~/.config` overlay, and no plugin dir mounts (implies static mode). |
+| `--enter` | `instances create` | Open a shell after creating. |
+| `--json` | `detail` | Emit machine-readable JSON. |
+| `--test-check` | `detail` | Silent pre-flight gate; exits 0 if startable, 1 otherwise. |
+| `--all` | `clean` | Also delete every `ai-sandbox:*` image (see `clean --all` above). Rejected for other verbs. |
+| `--dry-run` | `kill-local-ai` | List targets only; signal nothing. |
+
+The former `--docker`, `--no-docker`, and `--no-chromium` flags were removed; use `--profile docker` / `--profile chromium` instead.
+
+### Exit codes
+
+| Code | Meaning |
+|------|---------|
+| 0 | Success. |
+| 1 | General runtime failure (also: a declined confirmation prompt). |
+| 2 | Usage error: bad or misplaced flag, bad value or name, unknown name or sub-verb. |
+| 3 | Precondition not met: host plugin conflict, Docker daemon unavailable, missing host tool, confirmation required but no TTY and no `-y`. |
+| 4 | Reserved: the instance is not running (not emitted yet). |
+| 5 | The container failed to finish initializing (readiness timeout or halt). |
+
+Exceptions: `detail --test-check` exits 0 if startable and 1 otherwise. `user-exec`, `root-exec`, and `docker compose` passthrough return the forwarded command's own exit status.
 
 ### Passthrough boundary and the end-of-options marker
 
@@ -89,8 +133,8 @@ after it is opaque in the same way as after a forwarding verb — e.g. `ai-sandb
 --clean` still resolves to the default `enter` command with `--clean` passed through unopened,
 and a second `--` is itself passed through as ordinary payload.
 
-The four flags handled before the command word — `--force`, `--yes`/`-y` (skip confirmation
-prompts), `--quiet`/`-q` (suppress informational output), and `--help`/`-h` — also keep working
+The flags handled before the command word (see "Where flags go" above: `--force`, `--yes`/`-y`,
+`--quiet`/`-q`, `--verbose`/`-v`, `--version`, and `--help`/`-h`) also keep working
 after any *non-forwarding* verb (e.g. `mybox delete --force`, `mybox stop -q`) and between the
 name and its verb (`mybox --force stop`), same as before this change. They are **not** accepted
 inside the two-word `instances`/`profiles` grammar (e.g. `ai-sandbox instances --force ls` now
@@ -269,7 +313,7 @@ To opt out and restore the old shared-passthrough behavior (e.g. when a
 plugin writes state under `~/.config` that you want back on the host):
 
 ```sh
-ai-sandbox --no-isolate-config
+ai-sandbox enter --no-isolate-config
 ```
 
 Note that plugins following the `~/.<plugin-name>` convention (like
@@ -377,7 +421,7 @@ tree — disqualifying for an unconditional boot-time pass. Tracked as
 this overlay, by the same `metacopy=on` gate described above.
 
 ```sh
-ai-sandbox --static-playground
+ai-sandbox enter --static-playground
 ```
 
 **Not related to `--mode static`.** Despite the shared word, `--static-playground`

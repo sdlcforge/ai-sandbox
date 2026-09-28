@@ -62,7 +62,8 @@ a clearly commented block in `src/index.sh` and only runs when it applies:
    (`PROFILES`/`SANDBOX_PROFILES`, `MODE_OVERRIDE`, `NO_ISOLATE_CONFIG`,
    `STATIC_PLAYGROUND`, `CONFIG_FLAGS_PROVIDED`, `CLI_MARKETPLACES`/
    `CLI_PLUGINS`/`CLI_ENABLE_ALL`, `CLI_ALLOW_EGRESS`/`CLI_ADD_HOST`,
-   `CLEAN_SLATE`, `STATUS_JSON`, `STATUS_TEST_CHECK`, `QUIET`). The former
+   `CLEAN_SLATE`, `CLEAN_ALL`, `STATUS_JSON`, `STATUS_TEST_CHECK`, `QUIET`,
+   `QUIET_REQUESTED`). The former
    build-flag globals (`NO_CHROMIUM`, `NO_DOCKER`, `ENABLE_DOCKER_PROXY`) are
    gone: `--no-chromium`, `--no-docker`/`-D`, and `--docker` now hard-error at
    parse time, redirecting the caller to the [profile system](#profile-system)
@@ -70,8 +71,8 @@ a clearly commented block in `src/index.sh` and only runs when it applies:
 
    Internally, `parse_options()` scans left to right in phases. **Phase 1** is
    a bounded prescan that stops at the first token that is not one of its own
-   recognized flags (`--force`, `--yes`/`-y`, `--quiet`/`-q`, `--help`/`-h`,
-   or `--`) — for a per-instance invocation, that is `<name>`. Phase 2 (verb
+   recognized flags (`--force`, `--yes`/`-y`, `--quiet`/`-q`,
+   `--verbose`/`-v`, `--help`/`-h`, `--version`, or `--`) — for a per-instance invocation, that is `<name>`. Phase 2 (verb
    resolution and `cmd_defaulted` promotion) is unaffected by this boundary.
    **Phase 3** is the post-command flat scan; it accepts the same four
    relocated flags so every *non-forwarding* verb keeps its full flag surface
@@ -97,20 +98,38 @@ a clearly commented block in `src/index.sh` and only runs when it applies:
 2. **Short-circuits** — a name that resolves to a profile short-circuits
    immediately to `detail`/`delete` (the only profile-appropriate verbs, gated
    by the per-name resolve-then-verb-gate mechanism described in step 11
-   below); `profiles ls`, `profiles create`, `help`, and `kill-local-ai` never
-   touch Docker or the rest of the pipeline; `ls` and `instances ls` also
-   short-circuit here but call `docker ps -a` (with stderr suppressed so they
-   degrade gracefully rather than requiring the `check_docker` preflight in
-   step 3 below).
-3. **Docker preflight** — `check_docker` pokes `docker info`; on failure it
-   tries `docker desktop start` once before giving up. `detail` is exempt so
+   below); `profiles ls`, `profiles create`, `help`, `--version`, and
+   `kill-local-ai` never touch Docker or the rest of the pipeline; `ls` and
+   `instances ls` also short-circuit here but call `docker ps -a` (with stderr
+   suppressed so they degrade gracefully rather than requiring the
+   `check_docker` preflight in step 3 below).
+
+   Each short-circuit runs only the **host-tool preflight** it needs
+   (`require_tools`, `src/utils.sh`), before the command prints anything:
+   `--version` and `help` need nothing (and are ungated by every preflight —
+   `--version` reads `package.json` at runtime rather than baking the version
+   in); `ls`/`instances ls` need `docker`; `kill-local-ai` needs `jq`;
+   `profiles create` needs `node`. A missing tool prints one actionable
+   error (the tool, what needs it, an install hint) and exits 3.
+3. **Host-tool and Docker preflight** — everything past the short-circuits
+   reaches profile resolution, so `require_tools docker node jq` runs first
+   (exit 3 on a missing tool), plus `require_compose_v2` for the verbs that
+   `docker compose up`/`build` (`create`, `start`, `enter`, `up`, `fix-ssh`,
+   `build`) — exec, attach, detail, stop/delete/clean, and passthrough verbs
+   skip the Compose v2 check. Then `check_docker` pokes `docker info`; on
+   failure it tries `docker desktop start` once before giving up, and exits 3
+   if the daemon is still down. `detail` is exempt so
    it can describe a down daemon instead of fighting it. Profile-kind dispatch
    (a name that resolves to an existing profile) is exempt entirely — it
    short-circuits in step 2 above, before this phase ever runs, rather than
    merely tolerating a down daemon like `detail` does.
 4. **Resolve PROJECT_ROOT** — follow symlinks out to the real script location.
-5. **Plugin-conflict preflight** (`plugin-conflicts.sh`) — only runs for
-   `start` / `enter` / `up`. See *Concurrency invariant* below.
+5. **Plugin-conflict preflight** (`plugin-conflicts.sh`) — runs for `start`,
+   `enter`, `up`, `create`, and `fix-ssh`, and only in mirror mode
+   (`plugin_preflight_applies()`); it is also skipped under a staged `$HOME`
+   (see *Mount-aware `--test-check`* below) or `AI_SANDBOX_SKIP_PLUGIN_CHECK=1`.
+   A conflict prints a stderr banner naming the offending processes and exits
+   3. See *Concurrency invariant* below.
 6. **Compose file assembly** — always `docker/docker-compose.yaml` plus a
    dynamically-generated volume-override file (`volume-override.sh`) plus
    optional chromium and proxy overlays.
@@ -147,6 +166,26 @@ a clearly commented block in `src/index.sh` and only runs when it applies:
     `cont-init.d` chain, not attachment" paragraph below for what that wait
     covers.
 
+**Exit codes.** The contract lives in the `AI_SANDBOX_EXIT_*` constants
+(`src/utils.sh`): `1` general failure (the default, and what a declined
+confirmation returns), `2` usage error (bad or misplaced flag, bad value or
+name, unknown sub-verb or name, removed flag — including `profiles create` /
+`do_create` argument errors), `3` precondition unmet (missing host tool, Docker
+daemon unavailable, plugin conflict, or a destructive command refused for lack
+of confirmation without a TTY), `4` reserved for "instance not running" (not
+emitted yet), `5` container failed to become ready
+(`wait_for_container_ready()` timeout or halt). Unchanged: `detail
+--test-check` exits 0/1, and a forwarded command (`user-exec`, `root-exec`,
+`docker compose <word>`) passes its own exit status straight through.
+
+**Output levels.** `qecho()` prints only under `QUIET=0` (`-v`, or the `detail`
+default). `notice()` (`src/utils.sh`) is a stricter-to-suppress tier for things
+a user must not be left in the dark about, such as the multi-minute first image
+build: it prints by default and under `-v`, and is silenced only when the last
+of `-q`/`-v` on the line was an explicit `-q` (`QUIET_REQUESTED=1`, distinct
+from `QUIET=1`, which is also the quiet-by-default state). Both write to
+stderr.
+
 Keeping each concern in its own phase is what makes the otherwise large script
 tractable: you can reason about each phase without tracing control flow across
 the file.
@@ -161,6 +200,15 @@ rather than invalidating a previously built image — see "Image tagging by
 composition hash" under [Profile system](#profile-system) below for the full
 derivation (`utils.sh:profile_image_suffix`) and `is_build_stale`'s freshness
 check.
+
+Because tags are shared across instances with the same composition, `clean`
+is scoped to the instance: `do_clean_instance_images()` (`src/utils.sh`)
+removes only the image its container ran and its current composition tag, and
+keeps any image another container (running or stopped) still references,
+printing a "Kept image ... (in use by ...)" line per kept image. `clean --all`
+is the global sweep (`do_clean_images()`): it lists every `ai-sandbox:*` image,
+asks for confirmation before anything (including this instance's teardown) is
+removed, and without a TTY refuses with exit 3 unless `-y` is given.
 
 ### Plugin mount generation
 
@@ -209,10 +257,26 @@ container when it detects host-side `claude` or plugin-worker processes.
 
 Matching precision matters. Earlier versions used loose substring matching and
 flagged unrelated processes — most memorably `CURSOR_WORKSPACE_LABEL=
-github-toolkit` being flagged as a `github` plugin worker. The current form
-requires plugin names to appear as path components or standalone argv tokens
-(`(^|/)(name)( |$|/)`), which removed every false positive observed in
-testing.
+github-toolkit` being flagged as a `github` plugin worker — and a later
+path-component/argv-token form still matched a shell whose argv merely
+contained a plugin-like path segment. The current form classifies a process by
+its *program identity* only, in `_classify_host_ai_processes()`: argv[0], or
+the first non-option argument when argv[0] is a script interpreter (`node`,
+`bun`, `deno`, `python*`, `sh`/`bash`/`zsh`; a shell run with `-c` has no
+script, so its identity stays the shell). Arbitrary later argv tokens and
+env-like text are never consulted. A process is a **claude** process when its
+identity's basename is exactly `claude`, and a **plugin worker** when its
+identity lies under `~/.claude/plugins/` or a recorded plugin `installPath`, or
+its basename equals an installed plugin name.
+
+This is the one shared host-AI-process matcher: `gather_plugin_conflicts()`
+feeds the preflight, `detail`, and `kill-local-ai` alike, so all three agree on
+what counts as a conflict. `kill-local-ai` lists the matched processes and
+asks for confirmation before signalling anything (`--dry-run` only lists;
+without a TTY it refuses with exit 3 unless `-y` is given). It fixes the
+confirmed PID set up front and, on each of its retry attempts, re-derives the
+current matches and signals only the confirmed PIDs still matched, so a PID
+that exited (and may have been reused) is never signalled.
 
 Only one direction is currently enforced: host claude already running blocks
 the container from starting. The reverse (launching host `claude` while the
@@ -1959,8 +2023,11 @@ above) inherits this same predicate as "not (running and no drift)".
 by container state:
 
 - **Running:** the existing "stop the running sandbox and recreate it with
-  the requested options" prompt. Decline aborts, exit 1, container
-  untouched — unchanged from before this plan.
+  the requested options" prompt. Decline aborts with exit 1 (the
+  general-failure code, not a usage or precondition code), container
+  untouched — unchanged from before this plan. With no TTY the prompt is
+  skipped and the recreate proceeds, as `confirm_stop_running()` has always
+  done.
 - **Stopped:** a prompt that does not claim the sandbox is running
   ("recreate the stopped sandbox with the changed configuration..."). A
   confirmed recreate behaves exactly like the running case
@@ -2080,8 +2147,9 @@ so the check can't be defeated by simply exporting a different `$HOME`
 while still mirroring the real profile through some other path. When the
 home is demonstrably different *and* `EFFECTIVE_MODE` resolves to `mirror`
 (the only mode that ever mounts host identity state — mirrors
-`check_host_plugin_conflicts()`'s own `start`/`enter`/`up` gate,
-`src/index.sh`, itself already scoped to mirror mode only), there is no
+`check_host_plugin_conflicts()`'s own gate — `plugin_preflight_applies()`,
+`src/plugin-conflicts.sh`, itself scoped to mirror mode only; the preflight
+applies the same staged-home skip, with a note under `-v`), there is no
 possible collision with the live session's real state, so `--test-check`
 skips the host-process check and returns success unconditionally. A bare
 `detail --test-check` with no `$HOME` override, or genuine real-mirror-mode

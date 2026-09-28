@@ -1,5 +1,6 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2086 # we want word splitting for 'COMPOSE_FILES'
+# shellcheck disable=SC2034 # AI_SANDBOX_EXIT_* constants are the documented contract; some are reserved or consumed only by other sourced modules
 
 # Reset (never inherit) rather than default to 1: a caller-exported QUIET
 # (e.g. QUIET=0 or QUIET=yes in the invoking shell) must not leak into
@@ -8,6 +9,27 @@
 # parse_options() Phase 5 (src/options.sh) is what actually decides the
 # default (QUIET=0 for `detail`, QUIET=1 otherwise) once it sees this empty.
 export QUIET=
+# 1 only when an explicit -q/--quiet was the last of -q/-v parsed; tells
+# "quiet by request" (silences notice()) apart from "quiet by default".
+# Reset at source time for the same no-leak reason as QUIET.
+export QUIET_REQUESTED=
+
+# Documented exit-code contract (see "Exit codes:" in src/help.sh). Plain
+# assignments, not `readonly`: unit specs re-Include the rollup, and a
+# readonly re-assignment would abort the second Include.
+#   1 FAILURE      general runtime failure (the default)
+#   2 USAGE        command-line usage error (bad/misplaced flag, bad value or
+#                  name, unknown sub-verb, unknown name, removed flag)
+#   3 PRECONDITION ai-sandbox refused to proceed: a host precondition is unmet
+#                  (plugin conflict, Docker daemon unavailable)
+#   4 NOT_RUNNING  RESERVED for "the instance is not running"; not emitted yet
+#   5 NOT_READY    the container failed to finish initializing (readiness
+#                  timeout, or it stopped/halted during the wait)
+AI_SANDBOX_EXIT_FAILURE=1
+AI_SANDBOX_EXIT_USAGE=2
+AI_SANDBOX_EXIT_PRECONDITION=3
+AI_SANDBOX_EXIT_NOT_RUNNING=4
+AI_SANDBOX_EXIT_NOT_READY=5
 
 # Treats empty, unset, or non-numeric QUIET as quiet (fail-safe default),
 # and works under `set -u` since ${QUIET:-1} always yields a value.
@@ -23,6 +45,50 @@ export QUIET=
 # output" ever required.
 function qecho() {
     if [ "${QUIET:-1}" = "0" ]; then echo "$@" >&2; fi
+}
+
+# Notice level: shown by default and under -v, suppressed only by an explicit
+# -q/--quiet (QUIET_REQUESTED=1). For things a user must not be left in the
+# dark about (e.g. a multi-minute first image build). Always stderr.
+function notice() {
+    if [ "${QUIET_REQUESTED:-}" != "1" ]; then echo "$@" >&2; fi
+}
+
+# Resolve the directory of a script file, following symlinks to the real location.
+# Takes the script path (typically $BASH_SOURCE[0]) and outputs the directory
+# containing the real script (not a symlink).
+function resolve_script_dir() {
+    local source="${1:-.}"
+    while [ -L "$source" ]; do
+        local dir
+        dir="$(cd -P "$(dirname "$source")" && pwd)"
+        source="$(readlink "$source")"
+        [[ $source != /* ]] && source="$dir/$source"
+    done
+    cd -P "$(dirname "$source")" && pwd
+}
+
+# Get the ai-sandbox version from package.json.
+# Returns the version string (e.g., "1.0.0-alpha.0") or exits with status 1 on error.
+function get_version() {
+    local script_dir
+    script_dir="$(resolve_script_dir "${BASH_SOURCE[0]}")"
+    local pkg_json="${script_dir}/../package.json"
+
+    if [ ! -f "$pkg_json" ]; then
+        echo "Error: package.json not found at $pkg_json" 1>&2
+        return 1
+    fi
+
+    local version
+    version="$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "$pkg_json")"
+
+    if [ -z "$version" ]; then
+        echo "Error: version field not found in package.json" 1>&2
+        return 1
+    fi
+
+    printf '%s\n' "$version"
 }
 
 # Returns the container name for the current SANDBOX_NAME.
@@ -54,6 +120,55 @@ function instance_exists() {
         --filter "name=^ai-sandbox-${name}$" \
         --format '{{.Names}}' 2>/dev/null)" || return 2
     [ -n "${existing}" ]
+}
+
+# require_tools <tool>...
+# Host-tool preflight: for the FIRST tool that `command -v` cannot find, print
+# one actionable error on stderr (the tool, which part of ai-sandbox needs it,
+# an install hint) and exit AI_SANDBOX_EXIT_PRECONDITION. Prints nothing on
+# success, even under -v. Call it before the command emits any output so a
+# missing tool never leaves partial output ahead of the error. Covers the CLI
+# only -- check_docker() (below) is what covers a stopped daemon.
+function require_tools() {
+    local tool needs hint
+    for tool in "$@"; do
+        if command -v "${tool}" > /dev/null 2>&1; then
+            continue
+        fi
+        case "${tool}" in
+            docker)
+                needs="runs sandboxes as Docker containers"
+                hint="install Docker Desktop (https://www.docker.com/products/docker-desktop/)"
+                ;;
+            jq)
+                needs="uses jq to read plugin manifests and build the persisted sandbox config"
+                hint="install it with: brew install jq"
+                ;;
+            node)
+                needs="uses Node.js to resolve profiles"
+                hint="install Node.js (https://nodejs.org/, or: brew install node)"
+                ;;
+            *)
+                needs="requires it"
+                hint="install it and make sure it is on your PATH"
+                ;;
+        esac
+        printf 'Error: required tool %s was not found on PATH. ai-sandbox %s; %s.\n' \
+            "'${tool}'" "${needs}" "${hint}" >&2
+        exit "${AI_SANDBOX_EXIT_PRECONDITION}"
+    done
+}
+
+# require_compose_v2
+# Docker Compose v2 (the `docker compose` plugin) preflight; run only for
+# commands that invoke `docker compose`. Assumes `docker` itself is present
+# (require_tools docker runs first). Same exit/stderr contract as require_tools.
+function require_compose_v2() {
+    if docker compose version > /dev/null 2>&1; then
+        return 0
+    fi
+    printf '%s\n' "Error: Docker Compose v2 (the 'docker compose' plugin) is not available. ai-sandbox drives its containers with 'docker compose'; update Docker Desktop, or install the Compose v2 plugin (https://docs.docker.com/compose/install/)." >&2
+    exit "${AI_SANDBOX_EXIT_PRECONDITION}"
 }
 
 function check_docker() {
@@ -962,9 +1077,13 @@ function compute_lan_cidr() {
 # can't be made at all: non-macOS (dscl unavailable; macOS-only, same
 # precedent as compute_lan_cidr() above), a `dscl` lookup failure, or either
 # side failing to canonicalize (e.g. the directory doesn't exist).
+# Optional $1 is the caller label used as the warning prefix ("Warning:
+# <label>: ..."); it defaults to "test-check" (the `detail --test-check`
+# caller) so that path is unchanged. Other callers pass their own label.
 function home_differs_from_canonical_system_home() {
+    local label="${1-test-check}"
     if [ "$(uname)" != "Darwin" ]; then
-        echo "Warning: test-check: host-side canonical-home detection (dscl) is macOS-only; cannot verify \$HOME is safely non-canonical on this platform" >&2
+        echo "Warning: ${label}: host-side canonical-home detection (dscl) is macOS-only; cannot verify \$HOME is safely non-canonical on this platform" >&2
         return 1
     fi
 
@@ -973,19 +1092,19 @@ function home_differs_from_canonical_system_home() {
     # shellcheck disable=SC2016 # single-quoted '{print $2}' is awk syntax, not a shell variable to expand
     canonical_home="$(/usr/bin/dscl . -read "/Users/${user}" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
     if [ -z "${canonical_home}" ]; then
-        echo "Warning: test-check: could not determine the canonical system home directory for user '${user}' via dscl; cannot verify \$HOME is safely non-canonical" >&2
+        echo "Warning: ${label}: could not determine the canonical system home directory for user '${user}' via dscl; cannot verify \$HOME is safely non-canonical" >&2
         return 1
     fi
 
     local resolved_home resolved_canonical_home
     resolved_home="$(cd "${HOME}" 2>/dev/null && pwd -P)"
     if [ -z "${resolved_home}" ]; then
-        echo "Warning: test-check: could not resolve \$HOME ('${HOME}') to a physical path; cannot verify it is safely non-canonical" >&2
+        echo "Warning: ${label}: could not resolve \$HOME ('${HOME}') to a physical path; cannot verify it is safely non-canonical" >&2
         return 1
     fi
     resolved_canonical_home="$(cd "${canonical_home}" 2>/dev/null && pwd -P)"
     if [ -z "${resolved_canonical_home}" ]; then
-        echo "Warning: test-check: could not resolve the canonical system home directory ('${canonical_home}') to a physical path; cannot verify \$HOME is safely non-canonical" >&2
+        echo "Warning: ${label}: could not resolve the canonical system home directory ('${canonical_home}') to a physical path; cannot verify \$HOME is safely non-canonical" >&2
         return 1
     fi
 
@@ -1777,7 +1896,7 @@ function is_build_stale() {
 
 function ensure_image() {
     if ! docker image inspect "${AI_SANDBOX_IMAGE_TAG}" >/dev/null 2>&1; then
-        qecho "Image not found, building..."
+        notice "Image not found, building ${AI_SANDBOX_IMAGE_TAG}... (the first build can take several minutes)"
         # do_build()'s own `docker compose build` prints its buildkit
         # progress straight to stdout with no QUIET awareness of its own
         # (confirmed via a live `start --quiet` stdout capture during the
@@ -1794,7 +1913,7 @@ function ensure_image() {
             do_build >/dev/null
         fi
     elif is_build_stale; then
-        qecho "Build inputs changed since last build, rebuilding..."
+        notice "Build inputs changed since last build, rebuilding image ${AI_SANDBOX_IMAGE_TAG}... (this can take several minutes)"
         if [ "${QUIET:-1}" = "0" ]; then
             do_build
         else
@@ -1838,6 +1957,70 @@ function do_clean_images() {
             printf '  %s\n' ${IMAGES}
         fi
     fi
+}
+
+# Remove only the images one instance used: each image named in "$@" (the
+# instance's container image and its current composition tag; empty and
+# duplicate arguments are ignored; any not in the ai-sandbox repository is
+# skipped), skipping any that no longer exist and any
+# that another container (running or stopped) still references. Call this
+# after the instance's own container is gone, so it does not count as a user.
+# One stderr line per kept image names the container(s) using it. The removal
+# listing matches do_clean_images(): verbose (QUIET=0) only.
+function do_clean_instance_images() {
+    local img users seen=" "
+    local -a to_remove=()
+    for img in "$@"; do
+        [ -n "${img}" ] || continue
+        case "${seen}" in *" ${img} "*) continue ;; esac
+        seen="${seen}${img} "
+        # Only ai-sandbox images are ever removed (an instance's container image
+        # is read from the container and could name anything).
+        case "${img}" in ai-sandbox:*) ;; *) continue ;; esac
+        docker image inspect "${img}" >/dev/null 2>&1 || continue
+        users="$(docker ps -a --filter "ancestor=${img}" --format '{{.Names}}' 2>/dev/null | paste -sd, - | sed 's/,/, /g' || true)"
+        if [ -n "${users}" ]; then
+            echo "Kept image ${img} (in use by ${users})." >&2
+            continue
+        fi
+        to_remove+=("${img}")
+    done
+    if [ "${#to_remove[@]}" -gt 0 ]; then
+        docker image rm -f "${to_remove[@]}" >/dev/null 2>&1 || true
+        if [ "${QUIET:-1}" = "0" ]; then
+            echo "deleted images:"
+            printf '  %s\n' "${to_remove[@]}"
+        fi
+    fi
+}
+
+# Gate for `clean --all`: prints every ai-sandbox:* image that would be
+# deleted (stderr), then asks "Delete these N images? [y/N]" on a TTY. -y
+# (AUTO_YES) skips the prompt. Without a TTY and without -y it refuses with a
+# hint and returns AI_SANDBOX_EXIT_PRECONDITION. Returns 1 on a declined
+# prompt, 0 to proceed (including when there are no images to delete).
+function confirm_clean_all_images() {
+    local images count answer
+    images="$(docker images --format '{{.Repository}}:{{.Tag}}' \
+        | awk -F: '$1 == "ai-sandbox" {print}' || true)"
+    [ -n "${images}" ] || return 0
+    count="$(printf '%s\n' "${images}" | wc -l | tr -d ' ')"
+    echo "Images to be deleted:" >&2
+    # shellcheck disable=SC2086 # intentional word-splitting across image tags
+    printf '  %s\n' ${images} >&2
+    if [ "${AUTO_YES:-false}" = "true" ]; then
+        return 0
+    fi
+    if [ ! -t 0 ]; then
+        echo "Error: refusing to delete ${count} images without confirmation: no TTY. Re-run with -y (e.g. 'ai-sandbox clean --all -y') to proceed." >&2
+        return "${AI_SANDBOX_EXIT_PRECONDITION}"
+    fi
+    printf 'Delete these %s images? [y/N] ' "${count}" >&2
+    read -r answer || answer=""
+    case "${answer}" in
+        y|Y|yes|YES) return 0 ;;
+        *) echo "Aborted." >&2; return 1 ;;
+    esac
 }
 
 # Clears the previous lifecycle's handshake-protocol files
@@ -2274,7 +2457,7 @@ function fix_ssh() {
     # reporting success, rather than declaring the fix done while the
     # recreated container is still initializing or -- per Phase 1 task 002's
     # adversarial verification -- about to halt on a firewall failure.
-    wait_for_container_ready || return 1
+    wait_for_container_ready || return "${AI_SANDBOX_EXIT_NOT_READY}"
     qecho "Container recreated with SSH_AUTH_SOCK=${SSH_AUTH_SOCK}"
 }
 
@@ -2720,5 +2903,18 @@ function list_installed_plugins() {
     fi
     jq -r '.plugins // {} | keys[]' "${manifest}" 2>/dev/null \
         | sed -E 's/@[^@]+$//' \
+        | sort -u
+}
+
+# List installed claude plugin install paths (the `installPath` of each recorded
+# install), one per line. These can sit outside ~/.claude. Returns nothing if
+# the manifest is missing.
+function list_installed_plugin_paths() {
+    local manifest="${HOME}/.claude/plugins/installed_plugins.json"
+    if [ ! -f "${manifest}" ]; then
+        return 0
+    fi
+    jq -r '.plugins // {} | .[] | arrays | .[] | objects | .installPath | strings' \
+        "${manifest}" 2>/dev/null \
         | sort -u
 }

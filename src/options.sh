@@ -39,10 +39,10 @@
 # the caller's escape hatch for the no-verb shapes; a caller using a
 # forwarding verb never needs it.
 #
-# The Phase 1 prescan is bounded: it consumes only its own four flags
-# (`--force`, `--yes`/`-y`, `--quiet`/`-q`, `--help`/`-h`) plus `--`, and
-# stops at the first token that is none of those -- for a per-instance
-# invocation, `<name>`. Those same four flags are therefore also accepted by
+# The Phase 1 prescan is bounded: it consumes only its own pre-command
+# flags (`--force`, `--yes`/`-y`, `--quiet`/`-q`, `--verbose`/`-v`, `--help`/`-h`, `--version`) plus
+# `--`, and stops at the first token that is none of those -- for a per-instance
+# invocation, `<name>`. Those same flags are therefore also accepted by
 # the Phase 3 post-command scan, so every non-forwarding verb keeps the flag
 # surface it has always had (`<name> delete --force`, `<name> stop -q`,
 # `<name> --help`, ...). Between a sandbox name and its verb they keep working
@@ -50,7 +50,7 @@
 # (`<name> --force stop`).
 #
 # One narrowing falls out of bounding the prescan, and it is deliberate: those
-# four flags are no longer accepted *inside* the two-word noun grammar, i.e.
+# pre-command flags are no longer accepted *inside* the two-word noun grammar, i.e.
 # between `instances`/`profiles` and its sub-verb or name
 # (`ai-sandbox instances --force ls`, `ai-sandbox instances create -y foo`).
 # The prescan now stops at `instances`, and the noun grammar has no promotion
@@ -58,7 +58,7 @@
 # those shapes now fail loudly ("not a recognized command" / "sandbox name
 # '--force' is invalid") instead of silently working. Every other flag already
 # behaved this way there (`ai-sandbox instances --mode static ls` has always
-# failed); the four prescan flags were the only exception. Write them before
+# failed); the prescan flags were the only exception. Write them before
 # the noun word (`ai-sandbox --force instances ls`) or after the name
 # (`ai-sandbox instances create foo --force`), both of which still work.
 #
@@ -98,7 +98,10 @@
 #   ENTER_AFTER_CREATE — "true" if --enter was passed to `create`
 #   STATUS_JSON   — "true" if --json was passed (per-instance commands only)
 #   STATUS_TEST_CHECK — "true" if --test-check was passed (per-instance commands only)
+#   CLEAN_ALL     — "true" if --all was passed (valid only with `clean`)
 #   QUIET         — 0 (verbose) or 1 (quiet); defaults to 0 for `detail`, 1 otherwise
+#   QUIET_REQUESTED — 1 only when the last of -q/-v seen was an explicit
+#                   -q/--quiet (silences notice()); 0 otherwise
 #   CLI_MARKETPLACES — array of --add-marketplace refs (https:// or file://)
 #   CLI_PLUGINS   — array of --enable-plugin names
 #   CLI_ENABLE_ALL — "true" if --enable-all was passed
@@ -134,7 +137,7 @@ function validate_sandbox_name() {
     local name="$1"
     if [[ ! "${name}" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
         echo "Error: sandbox name '${name}' is invalid — must start with a lowercase letter or digit and contain only lowercase letters, digits, hyphens, and underscores" 1>&2
-        exit 1
+        exit "${AI_SANDBOX_EXIT_USAGE}"
     fi
 }
 
@@ -149,7 +152,7 @@ function check_reserved_name() {
     for rn in ${reserved_names}; do
         if [ "${name}" = "${rn}" ]; then
             echo "Error: '${name}' is a reserved name and cannot be used as a sandbox name" 1>&2
-            exit 1
+            exit "${AI_SANDBOX_EXIT_USAGE}"
         fi
     done
 }
@@ -295,6 +298,7 @@ function parse_options() {
     ENTER_AFTER_CREATE=false
     STATUS_JSON=false
     STATUS_TEST_CHECK=false
+    CLEAN_ALL=false
     ARGS=()
     CLI_MARKETPLACES=()
     CLI_PLUGINS=()
@@ -333,12 +337,12 @@ function parse_options() {
     local -r RESERVED_NAMES="$(compute_reserved_names "${GLOBAL_COMMANDS}" "${PER_INSTANCE_COMMANDS}" "${NOUN_WORDS}" "${EXTRA_RESERVED_WORDS}")"
 
     # --- Phase 1: consume leading flags that apply before the command word ---
-    # Bounded prescan (phase-05 task 002): this loop consumes ONLY its own four
-    # flags plus the `--` terminator and stops at the very first token that is
+    # Bounded prescan (phase-05 task 002): this loop consumes ONLY its own
+    # pre-command flags plus the `--` terminator and stops at the very first token that is
     # none of those -- concretely, the first positional token, which for a
     # per-instance invocation is `<name>`. It no longer walks the entire argv,
     # so a token that belongs to a forwarded command (`ai-sandbox <name>
-    # user-exec claude --help`) is never seen here. The same four flags are
+    # user-exec claude --help`) is never seen here. The same flags are
     # accepted again by the Phase 3 post-command scan below, so every
     # non-forwarding verb keeps the flag surface it has today.
     #
@@ -363,9 +367,17 @@ function parse_options() {
                 ;;
             --quiet|-q)
                 QUIET=1
+                QUIET_REQUESTED=1
+                ;;
+            --verbose|-v)
+                QUIET=0
+                QUIET_REQUESTED=0
                 ;;
             --help|-h)
                 CMD="help"
+                ;;
+            --version)
+                CMD="version"
                 ;;
             --)
                 # End of ai-sandbox's own options, universally. The remaining
@@ -390,11 +402,11 @@ function parse_options() {
     # We collect remaining positional args here, then process them below.
     local positional=("$@")
 
-    # If --help/-h was already set via leading flag, nothing else to do for CMD
-    if [ "${CMD}" = "help" ]; then
+    # If --help/-h or --version was already set via leading flag, nothing else to do for CMD
+    if [ "${CMD}" = "help" ] || [ "${CMD}" = "version" ]; then
         export SANDBOX_NAME SANDBOX_NAME_KIND SANDBOX_PROFILES CMD ARGS PROFILES MODE_OVERRIDE \
                NO_ISOLATE_CONFIG STATIC_PLAYGROUND CONFIG_FLAGS_PROVIDED AUTO_YES ENTER_AFTER_CREATE \
-               STATUS_JSON STATUS_TEST_CHECK QUIET \
+               STATUS_JSON STATUS_TEST_CHECK CLEAN_ALL QUIET QUIET_REQUESTED \
                CLI_MARKETPLACES CLI_PLUGINS CLI_ENABLE_ALL CLEAN_SLATE CLI_ALLOW_EGRESS CLI_ADD_HOST
         if [ -z "${QUIET:-}" ]; then
             QUIET=1
@@ -437,7 +449,7 @@ function parse_options() {
         local first_arg="${remaining[0]}"
 
         # Loud failure at the pre-command boundary. The Phase 1 prescan stops
-        # at the first token that is not one of its own four flags, so a
+        # at the first token that is not one of its own pre-command flags, so a
         # flag-looking token in the first operand slot is a token ai-sandbox
         # cannot classify: it is neither a pre-command option nor a usable
         # sandbox name / command word. Say so by name instead of letting
@@ -448,8 +460,8 @@ function parse_options() {
         # (still invalid) operand rather than a mis-placed ai-sandbox flag, so
         # the plain invalid-name error stays the accurate diagnosis there.
         if [ "${opts_terminated}" != "true" ] && [[ "${first_arg}" == -* ]]; then
-            echo "Error: '${first_arg}' is not one of ai-sandbox's pre-command options (--force, --yes/-y, --quiet/-q, --help/-h, --) — ai-sandbox's own pre-command option scanning ends at the first non-option token, and '${first_arg}' was read there as a sandbox name or command word. Put ai-sandbox's own flags after the command word (e.g. 'ai-sandbox <name> <verb> ${first_arg}')." 1>&2
-            exit 1
+            echo "Error: '${first_arg}' is not one of ai-sandbox's pre-command options (--force, --yes/-y, --quiet/-q, --verbose/-v, --help/-h, --version, --) — ai-sandbox's own pre-command option scanning ends at the first non-option token, and '${first_arg}' was read there as a sandbox name or command word. Put ai-sandbox's own flags after the command word (e.g. 'ai-sandbox <name> <verb> ${first_arg}')." 1>&2
+            exit "${AI_SANDBOX_EXIT_USAGE}"
         fi
 
         if [ "${first_arg}" = "ls" ]; then
@@ -471,7 +483,7 @@ function parse_options() {
             remaining=("${remaining[@]:1}")
             if [ "${#remaining[@]}" -eq 0 ]; then
                 echo "Error: 'instances' requires a sub-verb (ls or create)" 1>&2
-                exit 1
+                exit "${AI_SANDBOX_EXIT_USAGE}"
             fi
             local instances_verb="${remaining[0]}"
             remaining=("${remaining[@]:1}")
@@ -484,7 +496,7 @@ function parse_options() {
                     CMD="create"
                     if [ "${#remaining[@]}" -eq 0 ]; then
                         echo "Error: 'instances create' requires a sandbox name" 1>&2
-                        exit 1
+                        exit "${AI_SANDBOX_EXIT_USAGE}"
                     fi
                     SANDBOX_NAME="${remaining[0]}"
                     validate_sandbox_name "${SANDBOX_NAME}"
@@ -493,7 +505,7 @@ function parse_options() {
                     ;;
                 *)
                     echo "Error: 'instances ${instances_verb}' is not a recognized command (expected ls or create)" 1>&2
-                    exit 1
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
                     ;;
             esac
         elif [ "${first_arg}" = "profiles" ]; then
@@ -510,7 +522,7 @@ function parse_options() {
             remaining=("${remaining[@]:1}")
             if [ "${#remaining[@]}" -eq 0 ]; then
                 echo "Error: 'profiles' requires a sub-verb (ls or create)" 1>&2
-                exit 1
+                exit "${AI_SANDBOX_EXIT_USAGE}"
             fi
             local profiles_verb="${remaining[0]}"
             remaining=("${remaining[@]:1}")
@@ -523,7 +535,7 @@ function parse_options() {
                     CMD="profiles-create"
                     if [ "${#remaining[@]}" -eq 0 ]; then
                         echo "Error: 'profiles create' requires a profile name" 1>&2
-                        exit 1
+                        exit "${AI_SANDBOX_EXIT_USAGE}"
                     fi
                     SANDBOX_NAME="${remaining[0]}"
                     validate_sandbox_name "${SANDBOX_NAME}"
@@ -532,7 +544,7 @@ function parse_options() {
                     ;;
                 *)
                     echo "Error: 'profiles ${profiles_verb}' is not a recognized command (expected ls or create)" 1>&2
-                    exit 1
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
                     ;;
             esac
         else
@@ -617,9 +629,10 @@ function parse_options() {
     # Everything Phase 2 did not consume as a name / noun / verb, including
     # flags that preceded the command word inside the per-instance shape.
     local all_remaining=("${remaining[@]+"${remaining[@]}"}")
-    # Set when `--help`/`-h` is seen in ai-sandbox's own option space; handled
-    # after the loop so the short-circuit is expressed once (see below).
+    # Set when `--help`/`-h` or `--version` is seen in ai-sandbox's own option space;
+    # handled after the loop so the short-circuit is expressed once (see below).
     local help_requested=false
+    local version_requested=false
     local i=0
     while [ "${i}" -lt "${#all_remaining[@]}" ]; do
         local rarg="${all_remaining[${i}]}"
@@ -663,6 +676,11 @@ function parse_options() {
                 ;;
             --quiet|-q)
                 QUIET=1
+                QUIET_REQUESTED=1
+                ;;
+            --verbose|-v)
+                QUIET=0
+                QUIET_REQUESTED=0
                 ;;
             --help|-h)
                 # ai-sandbox's own help, same as a pre-command `--help`. Stop
@@ -676,11 +694,19 @@ function parse_options() {
                 help_requested=true
                 break
                 ;;
+            --version)
+                # ai-sandbox's own version, same as a pre-command `--version`.
+                # Stop scanning immediately, matching --help's behavior.
+                # Unreachable past the boundary.
+                CMD="version"
+                version_requested=true
+                break
+                ;;
             --profile)
                 i=$(( i + 1 ))
                 if [ "${i}" -ge "${#all_remaining[@]}" ]; then
                     echo "Error: --profile requires a profile name" 1>&2
-                    exit 1
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
                 fi
                 PROFILES+=("${all_remaining[${i}]}")
                 CONFIG_FLAGS_PROVIDED=true
@@ -689,26 +715,26 @@ function parse_options() {
                 i=$(( i + 1 ))
                 if [ "${i}" -ge "${#all_remaining[@]}" ]; then
                     echo "Error: --mode requires a value (mirror or static)" 1>&2
-                    exit 1
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
                 fi
                 MODE_OVERRIDE="${all_remaining[${i}]}"
                 if [ "${MODE_OVERRIDE}" != "mirror" ] && [ "${MODE_OVERRIDE}" != "static" ]; then
                     echo "Error: --mode must be 'mirror' or 'static' (got '${MODE_OVERRIDE}')" 1>&2
-                    exit 1
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
                 fi
                 CONFIG_FLAGS_PROVIDED=true
                 ;;
             --no-chromium)
                 echo "Error: --no-chromium has been removed. Chromium is opt-in via '--profile chromium'." 1>&2
-                exit 1
+                exit "${AI_SANDBOX_EXIT_USAGE}"
                 ;;
             --no-docker|-D)
                 echo "Error: --no-docker/-D has been removed. The Docker CLI is opt-in via '--profile docker'." 1>&2
-                exit 1
+                exit "${AI_SANDBOX_EXIT_USAGE}"
                 ;;
             --docker)
                 echo "Error: --docker has been removed. Use '--profile docker' instead." 1>&2
-                exit 1
+                exit "${AI_SANDBOX_EXIT_USAGE}"
                 ;;
             --no-isolate-config)
                 NO_ISOLATE_CONFIG=true
@@ -722,14 +748,14 @@ function parse_options() {
                 i=$(( i + 1 ))
                 if [ "${i}" -ge "${#all_remaining[@]}" ]; then
                     echo "Error: --add-marketplace requires a ref (https:// or file://)" 1>&2
-                    exit 1
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
                 fi
                 _ref="${all_remaining[${i}]}"
                 case "${_ref}" in
                     https://*|file://*) ;;
                     *)
                         echo "Error: --add-marketplace ref must start with https:// or file:// (got '${_ref}')" 1>&2
-                        exit 1
+                        exit "${AI_SANDBOX_EXIT_USAGE}"
                         ;;
                 esac
                 CLI_MARKETPLACES+=("${_ref}")
@@ -739,7 +765,7 @@ function parse_options() {
                 i=$(( i + 1 ))
                 if [ "${i}" -ge "${#all_remaining[@]}" ]; then
                     echo "Error: --enable-plugin requires a plugin name" 1>&2
-                    exit 1
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
                 fi
                 CLI_PLUGINS+=("${all_remaining[${i}]}")
                 CONFIG_FLAGS_PROVIDED=true
@@ -752,7 +778,7 @@ function parse_options() {
                 i=$(( i + 1 ))
                 if [ "${i}" -ge "${#all_remaining[@]}" ]; then
                     echo "Error: --allow-egress requires a spec (<host-or-ip-or-cidr>:<port>)" 1>&2
-                    exit 1
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
                 fi
                 _spec="${all_remaining[${i}]}"
                 # Reject anything but exactly one ':' up front -- this also
@@ -762,7 +788,7 @@ function parse_options() {
                 _colon_count="$(grep -o ':' <<< "${_spec}" | wc -l | tr -d ' ')"
                 if [ "${_colon_count}" -ne 1 ]; then
                     echo "Error: --allow-egress spec must contain exactly one ':' separating host from port (got '${_spec}')" 1>&2
-                    exit 1
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
                 fi
                 _egress_host="${_spec%%:*}"
                 _egress_port="${_spec##*:}"
@@ -773,11 +799,11 @@ function parse_options() {
                 # sites apply byte-for-byte the same rules.
                 if ! is_valid_egress_port "${_egress_port}"; then
                     echo "Error: --allow-egress port must be an integer 1-65535 (got '${_egress_port}' in '${_spec}')" 1>&2
-                    exit 1
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
                 fi
                 if ! is_valid_egress_host "${_egress_host}"; then
                     echo "Error: --allow-egress host part must be an IPv4 address, IPv4 CIDR, or hostname (got '${_egress_host}' in '${_spec}')" 1>&2
-                    exit 1
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
                 fi
                 CLI_ALLOW_EGRESS+=("${_spec}")
                 CONFIG_FLAGS_PROVIDED=true
@@ -786,7 +812,7 @@ function parse_options() {
                 i=$(( i + 1 ))
                 if [ "${i}" -ge "${#all_remaining[@]}" ]; then
                     echo "Error: --add-host requires a spec (<name>:<ip>)" 1>&2
-                    exit 1
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
                 fi
                 _spec="${all_remaining[${i}]}"
                 # Reject anything but exactly one ':' up front, matching the
@@ -794,7 +820,7 @@ function parse_options() {
                 _colon_count="$(grep -o ':' <<< "${_spec}" | wc -l | tr -d ' ')"
                 if [ "${_colon_count}" -ne 1 ]; then
                     echo "Error: --add-host spec must contain exactly one ':' separating name from ip (got '${_spec}')" 1>&2
-                    exit 1
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
                 fi
                 _add_host_name="${_spec%%:*}"
                 _add_host_ip="${_spec##*:}"
@@ -806,7 +832,7 @@ function parse_options() {
                 # sites apply byte-for-byte the same rules.
                 if ! is_valid_egress_hostname "${_add_host_name}"; then
                     echo "Error: --add-host name part must be a valid hostname (got '${_add_host_name}' in '${_spec}')" 1>&2
-                    exit 1
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
                 fi
                 # host.docker.internal is reserved: it is already the
                 # container's static host-gateway alias
@@ -822,11 +848,11 @@ function parse_options() {
                 # previously-saved config via is_valid_add_host_spec().
                 if is_reserved_add_host_name "${_add_host_name}"; then
                     echo "Error: --add-host name part 'host.docker.internal' is reserved -- it is already the container's static host-gateway alias and cannot be overridden via --add-host (got '${_spec}')" 1>&2
-                    exit 1
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
                 fi
                 if ! is_valid_ipv4_literal "${_add_host_ip}"; then
                     echo "Error: --add-host ip part must be an IPv4 address (got '${_add_host_ip}' in '${_spec}')" 1>&2
-                    exit 1
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
                 fi
                 CLI_ADD_HOST+=("${_spec}")
                 CONFIG_FLAGS_PROVIDED=true
@@ -844,6 +870,11 @@ function parse_options() {
                 ;;
             --test-check)
                 STATUS_TEST_CHECK=true
+                ;;
+            --all)
+                # Only meaningful for `clean` (removes every ai-sandbox:*
+                # image); rejected for any other verb after the loop below.
+                CLEAN_ALL=true
                 ;;
             *)
                 # If a flag (or flag+value pair) preceded the per-instance
@@ -884,17 +915,25 @@ function parse_options() {
         i=$(( i + 1 ))
     done
 
-    # `--help`/`-h` seen in ai-sandbox's own option space resolves to the
-    # global help command, with no instance context -- byte-identical to what
-    # `ai-sandbox --help` has always produced, so `ai-sandbox <name> --help`
-    # keeps printing help rather than resolving/verb-gating <name>. Clearing
-    # SANDBOX_NAME_KIND also makes Phase 3.5's verb-gating a no-op below, which
-    # is what keeps `ai-sandbox <unknown-name> --help` printing help instead of
-    # erroring, as it does today.
-    if [ "${help_requested}" = "true" ]; then
+    # `--help`/`-h` or `--version` seen in ai-sandbox's own option space
+    # resolves to the global help/version command, with no instance context --
+    # byte-identical to what `ai-sandbox --help` has always produced, so
+    # `ai-sandbox <name> --help` keeps printing help rather than
+    # resolving/verb-gating <name>. Clearing SANDBOX_NAME_KIND also makes
+    # Phase 3.5's verb-gating a no-op below, which is what keeps
+    # `ai-sandbox <unknown-name> --help` printing help instead of erroring, as
+    # it does today.
+    if [ "${help_requested}" = "true" ] || [ "${version_requested}" = "true" ]; then
         SANDBOX_NAME=""
         SANDBOX_NAME_KIND=""
         ARGS=()
+    fi
+
+    # `--all` is a `clean`-only flag. Skipped when help or --version was
+    # requested, since both short-circuit everything else the same way.
+    if [ "${CLEAN_ALL}" = "true" ] && [ "${help_requested}" != "true" ] && [ "${version_requested}" != "true" ] && [ "${CMD}" != "clean" ]; then
+        echo "Error: --all is only valid with the 'clean' command (got '${CMD}')" 1>&2
+        exit "${AI_SANDBOX_EXIT_USAGE}"
     fi
 
     # --- Phase 3.5: verb-gating for the flat per-name dispatch path ---
@@ -915,7 +954,7 @@ function parse_options() {
     if [ -n "${SANDBOX_NAME_KIND}" ]; then
         if [ "${SANDBOX_NAME_KIND}" = "unknown" ]; then
             echo "Error: '${SANDBOX_NAME}' is not a known instance or profile" 1>&2
-            exit 1
+            exit "${AI_SANDBOX_EXIT_USAGE}"
         elif [ "${SANDBOX_NAME_KIND}" = "profile" ]; then
             local profile_verb_ok=false pc
             for pc in ${PROFILE_COMMANDS}; do
@@ -926,7 +965,7 @@ function parse_options() {
             done
             if [ "${profile_verb_ok}" != "true" ]; then
                 echo "Error: '${SANDBOX_NAME}' is a profile, not an instance — 'ai-sandbox ${SANDBOX_NAME} ${CMD}' is not supported for profiles; only detail/delete are allowed" 1>&2
-                exit 1
+                exit "${AI_SANDBOX_EXIT_USAGE}"
             fi
         fi
         # SANDBOX_NAME_KIND = "instance": every PER_INSTANCE_COMMANDS word,
@@ -962,6 +1001,6 @@ function parse_options() {
     # subprocess boundary is crossed — same pattern as PROFILES.
     export SANDBOX_NAME SANDBOX_NAME_KIND SANDBOX_PROFILES CMD ARGS PROFILES MODE_OVERRIDE \
            NO_ISOLATE_CONFIG STATIC_PLAYGROUND CONFIG_FLAGS_PROVIDED AUTO_YES ENTER_AFTER_CREATE \
-           STATUS_JSON STATUS_TEST_CHECK QUIET \
+           STATUS_JSON STATUS_TEST_CHECK CLEAN_ALL QUIET QUIET_REQUESTED \
            CLI_MARKETPLACES CLI_PLUGINS CLI_ENABLE_ALL CLEAN_SLATE CLI_ALLOW_EGRESS CLI_ADD_HOST
 }
