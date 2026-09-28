@@ -1024,6 +1024,7 @@ function restore_saved_config() {
         local saved_profiles saved_mode saved_no_isolate saved_clean
         local saved_marketplaces saved_plugins saved_enable_all saved_allow_egress
         local saved_static_playground saved_add_host saved_claude_credentials
+        local saved_marketplaces_count saved_plugins_count saved_allow_egress_count
         ctr_name="$(sandbox_container_name)"
         saved_config_b64="$(docker inspect -f \
             '{{index .Config.Labels "ai.sandbox.config"}}' \
@@ -1056,14 +1057,28 @@ function restore_saved_config() {
         # `null` explicitly (rather than jq's `//` operator) because `//`
         # treats a `false` value itself as absent, which would otherwise make
         # an explicitly-saved `false` indistinguishable from a missing field.
+        #
+        # The join('|')/`IFS='|' read -ra` round-trip used for marketplaces,
+        # plugins, and allow_egress below is itself not count-preserving: an
+        # entry that itself contains a literal '|' (e.g. `["a|b", "c"]`)
+        # joins to "a|b|c" and splits back into three entries instead of two,
+        # silently changing the restored set (followup YjnD). Guard against
+        # this by also capturing each list's original `length` here and
+        # comparing it against the split result's element count at the
+        # restore site below; a mismatch means the round-trip is corrupted
+        # and the whole list is dropped (fail closed) rather than trusting a
+        # split that can no longer be mapped back to the original entries.
         saved_profiles="$(printf '%s' "${saved_config_json}" | jq -r '(.profiles // []) | join("|")' 2>/dev/null || true)"
         saved_mode="$(printf '%s' "${saved_config_json}" | jq -r '.mode // ""' 2>/dev/null || true)"
         saved_no_isolate="$(printf '%s' "${saved_config_json}" | jq -r 'if .no_isolate_config == null then "" else (.no_isolate_config | tostring) end' 2>/dev/null || true)"
         saved_clean="$(printf '%s' "${saved_config_json}" | jq -r 'if .clean_slate == null then "" else (.clean_slate | tostring) end' 2>/dev/null || true)"
         saved_marketplaces="$(printf '%s' "${saved_config_json}" | jq -r '(.marketplaces // []) | join("|")' 2>/dev/null || true)"
+        saved_marketplaces_count="$(printf '%s' "${saved_config_json}" | jq -r '(.marketplaces // []) | length' 2>/dev/null || true)"
         saved_plugins="$(printf '%s' "${saved_config_json}" | jq -r '(.plugins // []) | join("|")' 2>/dev/null || true)"
+        saved_plugins_count="$(printf '%s' "${saved_config_json}" | jq -r '(.plugins // []) | length' 2>/dev/null || true)"
         saved_enable_all="$(printf '%s' "${saved_config_json}" | jq -r 'if .enable_all_plugins == null then "" else (.enable_all_plugins | tostring) end' 2>/dev/null || true)"
         saved_allow_egress="$(printf '%s' "${saved_config_json}" | jq -r '(.allow_egress // []) | join("|")' 2>/dev/null || true)"
+        saved_allow_egress_count="$(printf '%s' "${saved_config_json}" | jq -r '(.allow_egress // []) | length' 2>/dev/null || true)"
         saved_static_playground="$(printf '%s' "${saved_config_json}" | jq -r 'if .static_playground == null then "" else (.static_playground | tostring) end' 2>/dev/null || true)"
         saved_add_host="$(printf '%s' "${saved_config_json}" | jq -r '(.add_host // []) | join("|")' 2>/dev/null || true)"
         saved_claude_credentials="$(printf '%s' "${saved_config_json}" | jq -r 'if .claude_credentials == null then "" else (.claude_credentials | tostring) end' 2>/dev/null || true)"
@@ -1128,6 +1143,16 @@ function restore_saved_config() {
             # it verbatim.
             local _restored_mp _validated_marketplaces=() _mp
             IFS='|' read -ra _restored_mp <<< "${saved_marketplaces}"
+            if [ "${#_restored_mp[@]}" -ne "${saved_marketplaces_count:-0}" ]; then
+                # Count-preserving check (followup YjnD): a literal '|' inside
+                # a saved marketplace ref makes the join/split round-trip
+                # produce more entries than the original JSON array had, and
+                # there is no way to recover which split pieces belonged
+                # together. Fail closed on the whole list rather than
+                # restoring a set of entries that don't match what was saved.
+                echo "Warning: dropping all restored marketplaces -- '|'-split produced ${#_restored_mp[@]} entries but the saved config had ${saved_marketplaces_count:-0}, indicating a literal '|' in an entry corrupted the round-trip" 1>&2
+                _restored_mp=()
+            fi
             for _mp in "${_restored_mp[@]}"; do
                 case "${_mp}" in
                     https://*|file://*)
@@ -1143,7 +1168,18 @@ function restore_saved_config() {
             fi
         fi
         if [ -n "${saved_plugins}" ]; then
-            IFS='|' read -ra CLI_PLUGINS <<< "${saved_plugins}"
+            local _restored_plugins
+            IFS='|' read -ra _restored_plugins <<< "${saved_plugins}"
+            if [ "${#_restored_plugins[@]}" -eq "${saved_plugins_count:-0}" ]; then
+                CLI_PLUGINS=("${_restored_plugins[@]}")
+            else
+                # Count-preserving check (followup YjnD): see the identical
+                # rationale on saved_marketplaces above -- a literal '|' in a
+                # saved plugin name corrupts the join/split round-trip, so
+                # drop the whole list (fail closed) rather than restore a
+                # split that no longer maps to the saved entries.
+                echo "Warning: dropping all restored plugins -- '|'-split produced ${#_restored_plugins[@]} entries but the saved config had ${saved_plugins_count:-0}, indicating a literal '|' in an entry corrupted the round-trip" 1>&2
+            fi
         fi
         if [ -n "${saved_enable_all}" ]; then
             CLI_ENABLE_ALL="${saved_enable_all}"
@@ -1158,6 +1194,16 @@ function restore_saved_config() {
             # restoring it verbatim.
             local _restored_ae _validated_allow_egress=() _ae
             IFS='|' read -ra _restored_ae <<< "${saved_allow_egress}"
+            if [ "${#_restored_ae[@]}" -ne "${saved_allow_egress_count:-0}" ]; then
+                # Count-preserving check (followup YjnD): see the identical
+                # rationale on saved_marketplaces above -- a literal '|' in a
+                # saved --allow-egress spec corrupts the join/split
+                # round-trip, so drop the whole list (fail closed) rather
+                # than restore a split that no longer maps to the saved
+                # entries.
+                echo "Warning: dropping all restored --allow-egress specs -- '|'-split produced ${#_restored_ae[@]} entries but the saved config had ${saved_allow_egress_count:-0}, indicating a literal '|' in an entry corrupted the round-trip" 1>&2
+                _restored_ae=()
+            fi
             for _ae in "${_restored_ae[@]}"; do
                 if is_valid_allow_egress_spec "${_ae}"; then
                     _validated_allow_egress+=("${_ae}")
