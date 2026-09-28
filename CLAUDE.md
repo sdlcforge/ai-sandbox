@@ -12,7 +12,7 @@ Read [`docs/architecture.md`](docs/architecture.md) for the full picture. The sh
 
 - Sources live in `src/`; `@liquid-labs/bash-rollup` bundles them into `bin/ai-sandbox.sh`. **Never edit the rollup output directly.** `bin/ai-sandbox.sh` is gitignored/untracked, so regenerating it via `make build` will not show up in `git diff --stat` or `git status`.
 - `src/index.sh` is the entry point and drives a sequence of explicit phases (parse options → preflights → flag validation → compose-file assembly → dispatch). Each module owns one phase.
-- Each unique build-flag combo produces its own `ai-sandbox:<variant>` image; `is_build_stale` uses the image's own `docker inspect .Created` timestamp — no marker file.
+- Each unique build-flag combo produces its own `ai-sandbox:<variant>` image; `is_build_stale` compares a content hash of the build inputs against the `ai.sandbox.build-inputs-hash` label baked onto the image at build time — no marker file, and no reliance on the image's own `docker inspect .Created` timestamp (a cache-hit rebuild never bumps `.Created`, so a timestamp comparison used to re-trigger "stale" forever after the first drift).
 - `__SOURCED__=1` guard in `index.sh` lets tests include the rolled-up script as a library.
 - Makefiles under `make/` are **generated** by `@sdlcforge/gen-make`; each fragment carries a "Do not edit manually" header.
 
