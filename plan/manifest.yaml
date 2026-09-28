@@ -1,4 +1,2 @@
 version: 1
-plans:
-    - slug: ssh-pinning-followups
-      status: working
+plans: []
