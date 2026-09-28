@@ -130,6 +130,40 @@ exists in any active worktree.
   do not remove it from `plan/followups.yaml` as part of this task; that is
   the manager's job after merge.
 
+## Status
+
+**Outcome:** succeeded — 2026-09-28.
+
+Added a new paragraph in `docs/architecture.md`'s "Config persistence and
+restore" section, immediately after the "Input vs. derived" paragraph (now
+~lines 1770-1801), naming and describing the **pin-with-liveness-fallback**
+pattern implemented by `select_ssh_render_source()` (`src/utils.sh`). The
+paragraph states plainly that this is the one place a persisted value
+(`ai.sandbox.ssh-auth-sock-host`) is deliberately fed forward into a rendered
+value (`AI_SANDBOX_SSH_AUTH_SOCK_HOST`), explains why the trust is bounded
+(scoped away for `create`/`fix-ssh`; dead recorded values fall back to
+live or fail closed for `start`/`enter`; the label is only trusted when a
+runtime liveness check corroborates it), distinguishes it by name/reference
+from the section's other two patterns (`restore_saved_config()`'s full
+round-trip restore, and `container_labels_match()`'s comparison-only use of
+persisted labels) without re-explaining either, and links to
+[SSH agent forwarding is decoupled from the host
+path](../../docs/architecture.md#ssh-agent-forwarding-is-decoupled-from-the-host-path)
+for the full per-state selection table rather than duplicating it.
+
+Searched `docs/architecture.md` for `resolved-design.md` references
+(Requirement 2); none were found, so no removal/repoint was needed.
+
+Validation: all checks in `## Validation` above passed. Only
+`docs/architecture.md` (plus this task document's own Status update) was
+touched.
+
+**Manager follow-up:** follow-up `VsYC` should be removed via
+`followups_remove` once this task's branch merges. This task does not modify
+`plan/followups.yaml` itself, per the operating contract.
+
+Affected file: `docs/architecture.md`.
+
 ## References
 
 - Follow-up `VsYC` (`plan/followups.yaml`, project root) — the original
