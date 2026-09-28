@@ -38,3 +38,35 @@ This task updates the architecture and spec documents to match the behaviour thi
 - The "SSH agent forwarding" section no longer says the compose file bind-mounts "the host's current socket" unconditionally.
 - The `80fo` sentence in `docs/ai-sandbox-profiles-spec.md` is unchanged (`git diff` shows no edit to it).
 - `make lint` passes, run on its own.
+
+## Status
+
+- **Outcome:** succeeded, 2026-09-27.
+- **Per-section review results:**
+  - `docs/architecture.md`:
+    - "SSH agent forwarding is decoupled from the host path" — **changed.** Rewrote the bullet list to describe the `AI_SANDBOX_SSH_AUTH_SOCK_HOST` render-source variable, the per-state selection table (no container/empty label, running, stopped+live, stopped+dead, stopped+both-dead fail-fast), `ssh_socket_is_live()`'s liveness check, `adopt_ssh_source_for_recreate()`'s recreate-time adoption, and a note that pinning is what makes `warn_if_ssh_mount_stale` actually reachable on `start`/`enter` now.
+    - "Config persistence and restore" — **changed.** Renamed the "Matches" heading and its body to `container_labels_match()`, inserted a new "The general drift predicate and the consent gate" block naming `container_config_drifted()` and `start_consent_gate()`, describing the stopped-instance prompt, both decline-abort conditions (dead SSH socket, sidecar-drop), the no-drift no-prompt case, and the one-time post-hash-algorithm-upgrade prompt; noted `running_config_matches()` is now a thin wrapper kept only for unit coverage. Updated the "Host-detected labels" and "Why restore and matches" paragraphs to the new function name and to "container (running or stopped)" phrasing.
+    - "Closing the restart gap" — **changed.** Parenthetical now names `container_config_drifted()`/`start_consent_gate()` instead of `running_config_matches()`.
+    - "Binding the marker to this boot" — **changed.** States plainly that `container_config_drifted()` now closes the volume-maps/dot-dir/marketplace-path/same-tag-rebuild gap, and reframes the marker-mtime check as defense-in-depth solely for the in-container-root forgery residual.
+    - "Docker access: proxy, not socket or DinD" — **changed.** Added a paragraph documenting `is_docker_proxy_label_true()`'s second caller inside `start_consent_gate()` and the sidecar-drop-decline abort, cross-referenced to the Matches section's consent-gate description.
+    - Exec-shim-label section — **changed.** Corrected the "never forces an unwanted recreate prompt" claim: the label's exclusion from `container_labels_match()` only means it doesn't *independently* add a prompt; `container_config_drifted()`'s image-ID comparison already makes a same-tag rebuild prompt-worthy.
+    - "Plugin mount generation" — **already correct**, no edit. It makes no claim about drift/recreate behavior (it's purely about mount-source precedence and defers to the profiles spec for the normative rules); no "outside container identity" or similar statement was found there.
+    - Scattered `running_config_matches()` mentions (add-host label, `AI_SANDBOX_GITHUB_CIDRS`, claude-credentials label — approximately the old lines 691/711/1565, plus the exec-shim one at ~1254) — **changed**, all renamed to `container_labels_match()`.
+  - `docs/ai-sandbox-profiles-spec.md`:
+    - "Declared mounts and mount-source precedence" ("Container identity: the `ai.sandbox.mounts` label" subsection, the "remains outside container identity" sentence) — **changed.** Corrected: host-derived mount drift (volume-maps, dot-dir, marketplace path) still doesn't touch the `ai.sandbox.mounts` label, but now surfaces through `container_config_drifted()`'s Compose config-hash comparison instead of being silent.
+    - "Why a file, not a label" — **changed.** Renamed the `running_config_matches()` reference to `container_labels_match()`.
+    - "Why write-after-success" / "Where it is written" — **changed.** Added that the `start`/`enter` arm's `_vo_write_mounts_state()` call is now conditional on the plain/confirmed-recreate branches and explicitly skipped on a declined stopped instance's keep branch, per phase-03/002's write-after-success rule.
+    - Scattered `running_config_matches()` mentions (character-restrictions field-separator note, the `ai.sandbox.mounts`/`ai.sandbox.profiles` label paragraphs) — **changed**, all renamed to `container_labels_match()`.
+    - No other "stopped instance recreates without a prompt" statement was found.
+  - `README.md` — **changed.** "SSH agent forwarding" section's opening no longer claims the host's *current* `SSH_AUTH_SOCK` is unconditionally bind-mounted; it now distinguishes instance-creation time from restarting an existing instance.
+  - `src/help.sh` — **changed.** `-y, --yes` help line broadened from "before stopping a container" to "before stopping or recreating a container", since it now also auto-confirms the stopped-instance recreate/keep prompt.
+- **Followups:** `80fo`'s sentence (`docs/ai-sandbox-profiles-spec.md`, the `network.allow` own-label claim near "Image tagging by profile") is confirmed unchanged (`git diff` shows no edit to that line) and remains open. `i3hO` and `hioY` are not described as fixed anywhere in this task's edits.
+- **Validation:**
+  - `grep -n "outside container identity" docs/`: no matches (was 2, both in `docs/ai-sandbox-profiles-spec.md`; both corrected).
+  - `grep -n "running_config_matches" docs/`: one match, `docs/architecture.md`'s "Matches" section, describing the retained no-production-caller thin wrapper — consistent with the landed code.
+  - Exec-shim-label section's claim: corrected.
+  - "Docker access" documents the second caller: added.
+  - "SSH agent forwarding" no longer claims an unconditional current-socket bind-mount.
+  - `80fo` sentence: unchanged (`git diff -- docs/ai-sandbox-profiles-spec.md` shows no hunk touching it).
+  - `make lint`: passed, run standalone, 0 shellcheck findings (`qa/shell-lint.txt` empty).
+- **Affected source files:** `docs/architecture.md`, `docs/ai-sandbox-profiles-spec.md`, `README.md`, `src/help.sh`.

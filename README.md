@@ -512,8 +512,12 @@ Two things can silently defeat the credential you supplied:
 
 The container reuses the host's `ssh-agent` so `git push`, `ssh`, and any
 tooling that needs your keys works inside the sandbox the same way it does on
-the host. The host's current `SSH_AUTH_SOCK` is bind-mounted to a stable
-in-container path, `/run/ai-sandbox/ssh-auth.sock`.
+the host. A newly created instance bind-mounts the host's current
+`SSH_AUTH_SOCK` to a stable in-container path, `/run/ai-sandbox/ssh-auth.sock`.
+Restarting an *existing* instance keeps using the socket path it was created
+with instead of picking up a live rotation (falling back to the current one
+only if that recorded path has gone dead) — see the next section for what
+that means when the two disagree.
 
 ### When `git push` suddenly stops working
 
