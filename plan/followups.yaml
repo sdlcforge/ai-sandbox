@@ -466,3 +466,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: Phase 3 task 003 (drift-regression-integration-specs), per this task's own Assumptions, is expected to add the durable real-Docker integration-spec proof for this corrected behavior. This task's validation (manual pty check plus the existing integration guards) is deliberately not a substitute for that permanent spec coverage.
+    - title: 'Full make test.integration run: 8 real (FAILE'
+      id: JHyx
+      date: "2026-09-28"
+      tags:
+        - type:ambiguity
+        - plan/phase:compose-hash-drift-detection
+        - plan/slug:start-restart-idempotency
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Full make test.integration run: 8 real (FAILED) examples outside this task''s own file, none caused by this task (this new spec file itself: 0 failures/0 warnings). clean_container_spec.sh (5 examples) is the documented, expected agent-session Keychain failure. ssh_socket_pinning_spec.sh''s ''running-container start is a no-op'' example is the already-documented pre-existing hioY defect from phase-03/002''s own Status section (is_build_stale() rebuilds on every start in this shared Docker host, and that example''s own dead-socket construction makes the incidental build --ssh fail) — reproduced again here, not fixed (out of scope). config_overlay_ownership_spec.sh (''sees a host in-place edit ... read-through survives'') and container_spec.sh (''still allows egress to a default-allow-listed host'', a curl timeout to https://github.com) both sort alphabetically before this task''s own file and share none of its instances/host-state files, so they cannot be side effects of this task; they read as pre-existing environmental flakiness (a real outbound-network timeout and an apparent overlay-refresh timing race) in this shared, multi-worktree Docker host. Not investigated further or fixed, per this task''s test-files-only scope. The remaining 15 WARNED entries across allow_egress_spec.sh, container_spec.sh, flow_tools_provision_spec.sh, host_access_spec.sh, lan_access_spec.sh, network_allow_spec.sh, and web_search_spec.sh are ShellSpec warnings (unasserted stderr/stdout on curl/network-reachability probes to real external/LAN hosts timing out), not example failures, and likewise untouched by and unrelated to this task.'
