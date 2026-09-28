@@ -36,3 +36,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 4
+          slug: make-kill-local-ai-safe
+          title: Make Kill Local AI Safe
+          path: phase-01-cli-sanity/004-make-kill-local-ai-safe.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
