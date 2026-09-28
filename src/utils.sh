@@ -74,6 +74,55 @@ function instance_exists() {
     [ -n "${existing}" ]
 }
 
+# require_tools <tool>...
+# Host-tool preflight: for the FIRST tool that `command -v` cannot find, print
+# one actionable error on stderr (the tool, which part of ai-sandbox needs it,
+# an install hint) and exit AI_SANDBOX_EXIT_PRECONDITION. Prints nothing on
+# success, even under -v. Call it before the command emits any output so a
+# missing tool never leaves partial output ahead of the error. Covers the CLI
+# only -- check_docker() (below) is what covers a stopped daemon.
+function require_tools() {
+    local tool needs hint
+    for tool in "$@"; do
+        if command -v "${tool}" > /dev/null 2>&1; then
+            continue
+        fi
+        case "${tool}" in
+            docker)
+                needs="runs sandboxes as Docker containers"
+                hint="install Docker Desktop (https://www.docker.com/products/docker-desktop/)"
+                ;;
+            jq)
+                needs="uses jq to read plugin manifests and build the persisted sandbox config"
+                hint="install it with: brew install jq"
+                ;;
+            node)
+                needs="uses Node.js to resolve profiles"
+                hint="install Node.js (https://nodejs.org/, or: brew install node)"
+                ;;
+            *)
+                needs="requires it"
+                hint="install it and make sure it is on your PATH"
+                ;;
+        esac
+        printf 'Error: required tool %s was not found on PATH. ai-sandbox %s; %s.\n' \
+            "'${tool}'" "${needs}" "${hint}" >&2
+        exit "${AI_SANDBOX_EXIT_PRECONDITION}"
+    done
+}
+
+# require_compose_v2
+# Docker Compose v2 (the `docker compose` plugin) preflight; run only for
+# commands that invoke `docker compose`. Assumes `docker` itself is present
+# (require_tools docker runs first). Same exit/stderr contract as require_tools.
+function require_compose_v2() {
+    if docker compose version > /dev/null 2>&1; then
+        return 0
+    fi
+    printf '%s\n' "Error: Docker Compose v2 (the 'docker compose' plugin) is not available. ai-sandbox drives its containers with 'docker compose'; update Docker Desktop, or install the Compose v2 plugin (https://docs.docker.com/compose/install/)." >&2
+    exit "${AI_SANDBOX_EXIT_PRECONDITION}"
+}
+
 function check_docker() {
     qecho -n "Checking docker is running... "
     if ! docker info > /dev/null 2>&1; then
