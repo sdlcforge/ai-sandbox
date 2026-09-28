@@ -54,7 +54,7 @@ phases:
             branch: plan/plugin-safety-preflight-01-004
             commit:
                 - 8eb156eea3ab5a3f0aee4fca99d7410a7c1c9a43
-            merge: null
+            merge: 59ff4adb5df94ab3360a8c8c68ec220f1ce0658e
     - number: 2
       slug: doc-updates
       title: Documentation Updates
