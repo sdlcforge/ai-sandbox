@@ -178,3 +178,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: test/destructive/clean_spec.sh was not run (requires interactive `make test.destructive`, which deletes docker images); run it manually before release to confirm clean and clean --all behavior against real docker.
+    - title: With docker absent, parse_options -> resolve_
+      id: 9zU3
+      date: "2026-09-28"
+      tags:
+        - type:ambiguity
+        - plan/phase:cli-sanity
+        - plan/slug:cli-sanity
+        - priority:unspecified
+        - effort:unspecified
+      text: With docker absent, parse_options -> resolve_name_kind classes a profile name as an instance (instance_exists returns 2), so `ai-sandbox <profile-name> detail` reports missing docker instead of using the profile-kind short-circuit; pre-existing, could be avoided by not depending on docker in resolve_name_kind when the docker CLI is absent.
