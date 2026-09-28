@@ -13,6 +13,7 @@ phases:
           path: phase-01-cli-sanity/001-define-exit-code-contract.md
           done: false
           tier: sonnet-med
+          digest: Added AI_SANDBOX_EXIT_* constants (usage 2, precondition 3, reserved 4, not-ready 5) and converted usage/precondition/readiness exit sites in src/; help gains an Exit codes section; 6 new specs; error text unchanged; --test-check, exec passthrough, declined prompts keep existing codes.
           git:
             branch: plan/cli-sanity-01-001
             commit:
