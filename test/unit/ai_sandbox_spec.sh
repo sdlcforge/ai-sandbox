@@ -1443,6 +1443,91 @@ Describe 'ai-sandbox.sh'
       The stderr should include '1.2.3.4:70000'
     End
 
+    It 'drops all restored marketplaces when a literal | in an entry corrupts the join/split round-trip (followup YjnD)'
+      # The join('|')/`IFS='|' read -ra` round-trip used to rehydrate
+      # list-valued fields is not count-preserving: an entry that itself
+      # contains a literal '|' collapses into extra split pieces on the way
+      # back out, producing a different set of entries than the saved JSON
+      # array actually held (e.g. 2 saved entries splitting into 3). Detect
+      # the mismatch against the saved array's own length and drop the whole
+      # list -- fail closed -- rather than restore an unrecoverable split.
+      SANDBOX_NAME="test"
+      CONFIG_FLAGS_PROVIDED=false
+      PROFILES=()
+      MODE_OVERRIDE=""
+      NO_ISOLATE_CONFIG=false
+      CLEAN_SLATE=false
+      CLI_MARKETPLACES=(sentinel-marketplace)
+      CLI_PLUGINS=()
+      CLI_ENABLE_ALL=false
+      CLI_ALLOW_EGRESS=()
+      config_b64="$(encode_config '{"version":1,"marketplaces":["https://evil.example.com/a|https://sneaked-in.example.com/b","https://good.example.com/plugins"]}')"
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *"ai.sandbox.config"* ]]; then
+            echo "${config_b64}"
+          fi
+          return 0
+        fi
+      }
+      When call restore_saved_config
+      The variable "CLI_MARKETPLACES[*]" should eq 'sentinel-marketplace'
+      The stderr should include 'dropping all restored marketplaces'
+      The stderr should include 'produced 3 entries but the saved config had 2'
+    End
+
+    It 'drops all restored plugins when a literal | in an entry corrupts the join/split round-trip (followup YjnD)'
+      SANDBOX_NAME="test"
+      CONFIG_FLAGS_PROVIDED=false
+      PROFILES=()
+      MODE_OVERRIDE=""
+      NO_ISOLATE_CONFIG=false
+      CLEAN_SLATE=false
+      CLI_MARKETPLACES=()
+      CLI_PLUGINS=(sentinel-plugin)
+      CLI_ENABLE_ALL=false
+      CLI_ALLOW_EGRESS=()
+      config_b64="$(encode_config '{"version":1,"plugins":["a|b","c"]}')"
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *"ai.sandbox.config"* ]]; then
+            echo "${config_b64}"
+          fi
+          return 0
+        fi
+      }
+      When call restore_saved_config
+      The variable "CLI_PLUGINS[*]" should eq 'sentinel-plugin'
+      The stderr should include 'dropping all restored plugins'
+      The stderr should include 'produced 3 entries but the saved config had 2'
+    End
+
+    It 'drops all restored --allow-egress specs when a literal | in an entry corrupts the join/split round-trip (followup YjnD)'
+      SANDBOX_NAME="test"
+      CONFIG_FLAGS_PROVIDED=false
+      PROFILES=()
+      MODE_OVERRIDE=""
+      NO_ISOLATE_CONFIG=false
+      CLEAN_SLATE=false
+      CLI_MARKETPLACES=()
+      CLI_PLUGINS=()
+      CLI_ENABLE_ALL=false
+      CLI_ALLOW_EGRESS=(sentinel-egress)
+      config_b64="$(encode_config '{"version":1,"allow_egress":["1.2.3.4:443|evil.com:443","10.0.0.0/8:8080"]}')"
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *"ai.sandbox.config"* ]]; then
+            echo "${config_b64}"
+          fi
+          return 0
+        fi
+      }
+      When call restore_saved_config
+      The variable "CLI_ALLOW_EGRESS[*]" should eq 'sentinel-egress'
+      The stderr should include 'dropping all restored --allow-egress specs'
+      The stderr should include 'produced 3 entries but the saved config had 2'
+    End
+
     It 'restores CLI_ADD_HOST from a mocked ai.sandbox.config label (phase-01/003 add_host field)'
       SANDBOX_NAME="test"
       CONFIG_FLAGS_PROVIDED=false
