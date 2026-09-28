@@ -57,7 +57,7 @@ phases:
           slug: run-plugin-preflight-on-create-and-fix-ssh
           title: Run Plugin Preflight On Create And Fix SSH
           path: phase-01-cli-sanity/005-run-plugin-preflight-on-create-and-fix-ssh.md
-          done: false
+          done: true
           tier: sonnet-med
           digest: Added plugin_preflight_applies(cmd, mode) so the host plugin-conflict preflight also runs on create and fix-ssh in mirror mode; refusal banner now goes to stderr with byte-identical text; staged HOME skips the check; 14 predicate cases plus banner/skip unit tests.
           git:
