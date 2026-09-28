@@ -42,6 +42,7 @@ phases:
             branch: plan/cli-sanity-01-003
             commit:
                 - 18e2f5e
+                - c74e979
             merge: null
         - number: 4
           slug: make-kill-local-ai-safe
