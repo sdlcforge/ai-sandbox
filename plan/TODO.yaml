@@ -85,7 +85,8 @@ phases:
           tier: sonnet-med
           git:
             branch: plan/cli-sanity-01-007
-            commit: []
+            commit:
+                - b4e0bb0
             merge: null
         - number: 8
           slug: add-prerequisites-preflight
