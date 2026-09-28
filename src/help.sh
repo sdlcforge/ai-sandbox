@@ -36,7 +36,8 @@ Global commands:
                                        --mode <mode>      mirror or static (default: mirror).
                                        --output <path>    Write to <path> instead of the default location.
                                        --plugins <names>  Comma-separated plugin names to include.
-  kill-local-ai                      Kill host claude/plugin processes that conflict with sandboxes.
+  kill-local-ai [--dry-run] [-y]     List, then (after confirmation) kill host claude/plugin processes
+                                      that conflict with sandboxes. --dry-run only lists.
   help, -h, --help                   Show this message.
 
 Per-instance commands (ai-sandbox <name> <command>):

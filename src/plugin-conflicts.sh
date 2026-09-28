@@ -97,12 +97,33 @@ function has_plugin_conflicts() {
     [ -n "${_PLUGIN_CONFLICTS_CLAUDE:-}" ] || [ -n "${_PLUGIN_CONFLICTS_WORKERS:-}" ]
 }
 
+# Returns 0 when the host plugin-conflict preflight applies to <cmd> in
+# <effective_mode>: only the verbs that start a container (start, enter, up,
+# create, fix-ssh) and only in mirror mode (static mode mounts no shared
+# ~/.claude state).
+function plugin_preflight_applies() {
+    local cmd="${1:-}" mode="${2:-}"
+    [ "${mode}" = "mirror" ] || return 1
+    case "${cmd}" in
+        start|enter|up|create|fix-ssh) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 # Check for host-side processes that would conflict with plugins running inside
 # the container. Exits nonzero (with PIDs + suggested `kill` commands) on conflict.
 # Bypass with AI_SANDBOX_SKIP_PLUGIN_CHECK=1.
 function check_host_plugin_conflicts() {
     if [ "${AI_SANDBOX_SKIP_PLUGIN_CHECK:-0}" = "1" ]; then
         qecho "Skipping host plugin-conflict check (AI_SANDBOX_SKIP_PLUGIN_CHECK=1)."
+        return 0
+    fi
+
+    # Mount-aware skip (mirrors do_status --test-check): under a staged $HOME
+    # the container mounts the staged ~/.claude, which cannot collide with the
+    # host's real one.
+    if [ "${EFFECTIVE_MODE:-mirror}" = "mirror" ] && home_differs_from_canonical_system_home; then
+        qecho "Skipping host plugin-conflict check (\$HOME differs from the canonical system home; staged home cannot collide)."
         return 0
     fi
 
@@ -114,23 +135,23 @@ function check_host_plugin_conflicts() {
         return 0
     fi
 
-    printf '\n'
-    printf 'ERROR: host processes would conflict with plugins running in the VM.\n'
-    printf 'Running claude or claude plugins on both host and VM can corrupt shared\n'
-    printf 'SQLite state (e.g. ~/.claude-mem). The container will not be started.\n\n'
-    [ -n "${claude_pids}" ] && printf 'Host claude processes:\n%s\n\n' "${claude_pids}"
-    [ -n "${worker_pids}" ] && printf 'Plugin worker processes:\n%s\n\n' "${worker_pids}"
+    printf '\n' >&2
+    printf 'ERROR: host processes would conflict with plugins running in the VM.\n' >&2
+    printf 'Running claude or claude plugins on both host and VM can corrupt shared\n' >&2
+    printf 'SQLite state (e.g. ~/.claude-mem). The container will not be started.\n\n' >&2
+    [ -n "${claude_pids}" ] && printf 'Host claude processes:\n%s\n\n' "${claude_pids}" >&2
+    [ -n "${worker_pids}" ] && printf 'Plugin worker processes:\n%s\n\n' "${worker_pids}" >&2
 
     local all_pids
     all_pids=$(printf '%s\n%s\n' "${claude_pids}" "${worker_pids}" \
         | awk 'NF {print $1}' | sort -un | tr '\n' ' ')
     if [ -n "${all_pids}" ]; then
-        printf 'To resolve, stop the offending processes. For example:\n'
-        printf '  kill %s\n\n' "${all_pids}"
-        printf 'or\n'
-        printf '  ai-sandbox kill-local-ai\n\n'
-        printf 'Or bypass with AI_SANDBOX_SKIP_PLUGIN_CHECK=1 if you know the\n'
-        printf 'matches are false positives (e.g. a shell with claude in its history).\n\n'
+        printf 'To resolve, stop the offending processes. For example:\n' >&2
+        printf '  kill %s\n\n' "${all_pids}" >&2
+        printf 'or\n' >&2
+        printf '  ai-sandbox kill-local-ai\n\n' >&2
+        printf 'Or bypass with AI_SANDBOX_SKIP_PLUGIN_CHECK=1 if you know the\n' >&2
+        printf 'matches are false positives (e.g. a shell with claude in its history).\n\n' >&2
     fi
     return 1
 }

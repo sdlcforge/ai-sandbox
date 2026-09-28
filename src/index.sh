@@ -85,8 +85,8 @@ if [ "${CMD}" = "help" ]; then
 fi
 
 if [ "${CMD}" = "kill-local-ai" ]; then
-    kill_local_ai || exit 1
-    exit 0
+    kill_local_ai "${ARGS[@]+"${ARGS[@]}"}"
+    exit $?
 fi
 
 if [ "${CMD}" = "profiles-ls" ]; then
@@ -342,11 +342,10 @@ else
 fi
 export EFFECTIVE_MODE
 
-# --- Phase: plugin-conflict pre-flight (start/enter/up, mirror mode only) ---
+# --- Phase: plugin-conflict pre-flight (start/enter/up/create/fix-ssh, mirror mode only) ---
 # Static mode doesn't mount ~/.claude from the host, so there's no shared SQLite
 # state that could be corrupted by concurrent host processes.
-if { [ "${CMD}" == "start" ] || [ "${CMD}" == "enter" ] || [ "${CMD}" == "up" ]; } \
-        && [ "${EFFECTIVE_MODE}" = "mirror" ]; then
+if plugin_preflight_applies "${CMD}" "${EFFECTIVE_MODE}"; then
     check_host_plugin_conflicts || exit "${AI_SANDBOX_EXIT_PRECONDITION}"
 fi
 

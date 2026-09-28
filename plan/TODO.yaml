@@ -47,22 +47,26 @@ phases:
           slug: make-kill-local-ai-safe
           title: Make Kill Local AI Safe
           path: phase-01-cli-sanity/004-make-kill-local-ai-safe.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: kill-local-ai now lists targets from the shared matcher, prompts on a TTY or refuses with exit 3 without TTY and without -y, supports --dry-run, exits 2 on unknown args, signals only PIDs confirmed up front; output to stderr; new test/unit/kill_local_spec.sh (8 examples).
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/cli-sanity-01-004
+            commit:
+                - 0b3ea52
+            merge: b882a5ba67a65f0830eddd2fa615145129be92f7
         - number: 5
           slug: run-plugin-preflight-on-create-and-fix-ssh
           title: Run Plugin Preflight On Create And Fix SSH
           path: phase-01-cli-sanity/005-run-plugin-preflight-on-create-and-fix-ssh.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: Added plugin_preflight_applies(cmd, mode) so the host plugin-conflict preflight also runs on create and fix-ssh in mirror mode; refusal banner now goes to stderr with byte-identical text; staged HOME skips the check; 14 predicate cases plus banner/skip unit tests.
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/cli-sanity-01-005
+            commit:
+                - b41504c
+            merge: 3c8cac81851d12638da7ac741970bc5df9edaa5a
         - number: 6
           slug: add-verbose-flag-and-build-notice
           title: Add Verbose Flag And Build Notice
@@ -77,11 +81,13 @@ phases:
           slug: scope-clean-to-instance
           title: Scope Clean To Instance
           path: phase-01-cli-sanity/007-scope-clean-to-instance.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: '`<name> clean` is now scoped to the instance''s own image(s) via do_clean_instance_images (skips images in use by other containers, notice to stderr); new `clean --all` is the confirmed global sweep (list+prompt, -y skips, non-TTY without -y refuses exit 3 before any teardown); --all parsed after command word, usage error (exit 2) for other commands; do_clean_images() unchanged.'
           git:
-            branch: null
-            commit: []
+            branch: plan/cli-sanity-01-007
+            commit:
+                - b4e0bb0
             merge: null
         - number: 8
           slug: add-prerequisites-preflight
