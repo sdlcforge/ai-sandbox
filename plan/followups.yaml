@@ -90,15 +90,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: '[phase-review re-review, phase-01-test-isolation-foundation, security-003 — minor, low confidence] test/integration/support/stage-home.sh uses a fixed, predictable path (${TMPDIR:-/tmp}/ai-sandbox-test-home) rather than mktemp -d (the pattern used elsewhere in this codebase for test $HOME staging). The fixed-path choice is deliberate and documented (image-tag/build-cache stability across make test.integration runs) and already carries a documented "not concurrency-safe" caveat. On a host where $TMPDIR (or /tmp) is writable by other local users, an attacker who pre-creates a symlink at that fixed path before this script runs could redirect the mkdir -p/file-write calls into an attacker-influenced location, which would then be bind-mounted into the container as the "isolated" $HOME. macOS''s per-user, non-world-writable $TMPDIR mitigates this in the project''s primary (macOS-first, single-user-workstation) target environment; realistic only on a shared/multi-tenant host with a world-writable temp directory. If this fixture is ever expected to run on such a host, consider a symlink-safe creation pattern (e.g. an ownership check on the resolved path before writing) before treating its content as trustworthy.'
-    - title: Per Requirement 3 (document the accepted limi
-      id: 0N1q
-      date: "2026-07-26"
-      tags:
-        - type:ambiguity
-        - plan/phase:spec-rollout-and-followup-closure
-        - priority:unspecified
-        - effort:unspecified
-      text: 'Per Requirement 3 (document the accepted limitation): two concurrent make test.integration runs will serialize (bounded ~180s wait) on these two files specifically — an accepted, intentional trade-off, not a regression, and not a complete instance of success criterion (b) for these two files. Visible for task 6''s full-suite live-run assessment.'
     - title: static-playground overlay UID defect
       id: XZgW
       date: "2026-09-04"
