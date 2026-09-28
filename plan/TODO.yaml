@@ -15,7 +15,8 @@ phases:
           tier: sonnet-med
           git:
             branch: plan/cli-sanity-01-001
-            commit: []
+            commit:
+                - 2bcb54b
             merge: null
         - number: 2
           slug: narrow-host-ai-process-matcher
