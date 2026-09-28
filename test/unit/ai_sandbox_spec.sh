@@ -826,6 +826,14 @@ Describe 'ai-sandbox.sh'
       The contents of file "${SHELLSPEC_TMPBASE}/clean_docker.log" should eq ''
     End
 
+    It 'skips an image outside the ai-sandbox repository'
+      QUIET=1
+      EXISTING_IMAGES=" ai-sandbox:mine ubuntu:24.04 "
+      When call do_clean_instance_images ubuntu:24.04 ai-sandbox:mine
+      The status should be success
+      The contents of file "${SHELLSPEC_TMPBASE}/clean_docker.log" should eq 'ai-sandbox:mine'
+    End
+
     It 'lists removed images under QUIET=0 and prints nothing on stdout under QUIET=1'
       QUIET=0
       When call do_clean_instance_images ai-sandbox:mine
@@ -872,6 +880,12 @@ Describe 'ai-sandbox.sh'
     It 'leaves CLEAN_ALL false without --all'
       When call parse_options clean
       The variable CLEAN_ALL should eq false
+    End
+
+    It 'exempts --version from the --all-only-with-clean check (version wins, exit 0)'
+      docker() { if [ "$1" = "ps" ]; then echo "ai-sandbox-stub"; fi; return 0; }
+      When run parse_options mybox detail --all --version
+      The status should be success
     End
 
     It 'rejects --all with another verb (exit 2)'
@@ -5318,6 +5332,23 @@ EOF
       The stderr should include 'macOS-only'
     End
 
+    It 'uses the "test-check" warning label by default'
+      uname() { printf 'Linux\n'; }
+      HOME="${TMPDIR_HDFCSH}"
+      When call home_differs_from_canonical_system_home
+      The status should be failure
+      The stderr should include 'Warning: test-check: '
+    End
+
+    It 'uses a caller-supplied warning label instead of "test-check" (still fails closed)'
+      uname() { printf 'Linux\n'; }
+      HOME="${TMPDIR_HDFCSH}"
+      When call home_differs_from_canonical_system_home plugin-preflight
+      The status should be failure
+      The stderr should include 'Warning: plugin-preflight: '
+      The stderr should not include 'test-check'
+    End
+
     It 'fails soft (warning, failure status) when HOME cannot be canonicalized (nonexistent directory)'
       uname() { printf 'Darwin\n'; }
       HOME="${TMPDIR_HDFCSH}/does-not-exist"
@@ -6776,13 +6807,19 @@ s.close()
 
     It 'errors when the name is missing'
       When run profiles_create "" --output /tmp/nope.yaml
-      The status should be failure
+      The status should eq 2
       The stderr should include 'a profile name is required'
+    End
+
+    It 'exits 2 on an unknown option'
+      When run profiles_create t --bogus
+      The status should eq 2
+      The stderr should include "unknown option '--bogus'"
     End
 
     It 'errors when the name contains a path separator'
       When run profiles_create bad/name --output /tmp/nope.yaml
-      The status should be failure
+      The status should eq 2
       The stderr should include "no '/' allowed"
     End
   End
@@ -6818,6 +6855,22 @@ s.close()
       When run profiles_create existing --output "${TMPDIR_PC}/nope.yaml"
       The status should be failure
       The stderr should include 'already exists. Choose a different name'
+    End
+  End
+
+  Describe 'do_create() — name validation (usage errors)'
+    It 'exits 2 when the name is longer than 40 characters'
+      SANDBOX_NAME="$(printf 'a%.0s' $(seq 1 41))"
+      When run do_create
+      The status should eq 2
+      The stderr should include 'exceeds 40 characters'
+    End
+
+    It 'exits 2 when the name has invalid characters'
+      SANDBOX_NAME="bad name"
+      When run do_create
+      The status should eq 2
+      The stderr should include 'is invalid'
     End
   End
 
@@ -9966,6 +10019,29 @@ time.sleep(30)
       The status should eq 3
       The output should eq ''
       The error should include "'docker'"
+    End
+
+    # A failing docker stub (every subcommand exits 1) fronts the real PATH so
+    # node/jq resolve; nothing real is touched. Verbs that start/build
+    # containers must fail on the Compose v2 check (exit 3); exec-class verbs
+    # must not even run it (they fail later, at the daemon check, not with exit 3).
+    rt_e2e_verb() {
+      printf '#!/bin/sh\nexit 1\n' > "${RT_DIR}/docker"
+      chmod +x "${RT_DIR}/docker"
+      env PATH="${RT_DIR}:${RT_SAVED_PATH}" "$PWD/bin/ai-sandbox.sh" "$@"
+    }
+    It 'end-to-end: a container-starting verb fails the Compose v2 check with exit 3'
+      When call rt_e2e_verb mybox start
+      The status should eq 3
+      The output should eq ''
+      The error should include 'Compose v2'
+    End
+
+    It 'end-to-end: an exec verb skips the Compose v2 check'
+      When call rt_e2e_verb mybox user-exec true
+      The status should not eq 3
+      The output should eq ''
+      The error should not include 'Compose v2'
     End
 
     It 'end-to-end: help still works with no docker/jq/node on PATH'

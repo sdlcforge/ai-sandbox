@@ -104,7 +104,7 @@ The former `--docker`, `--no-docker`, and `--no-chromium` flags were removed; us
 | 0 | Success. |
 | 1 | General runtime failure (also: a declined confirmation prompt). |
 | 2 | Usage error: bad or misplaced flag, bad value or name, unknown name or sub-verb. |
-| 3 | Precondition not met: host plugin conflict, Docker daemon unavailable, missing host tool. |
+| 3 | Precondition not met: host plugin conflict, Docker daemon unavailable, missing host tool, confirmation required but no TTY and no `-y`. |
 | 4 | Reserved: the instance is not running (not emitted yet). |
 | 5 | The container failed to finish initializing (readiness timeout or halt). |
 
@@ -133,8 +133,8 @@ after it is opaque in the same way as after a forwarding verb — e.g. `ai-sandb
 --clean` still resolves to the default `enter` command with `--clean` passed through unopened,
 and a second `--` is itself passed through as ordinary payload.
 
-The four flags handled before the command word — `--force`, `--yes`/`-y` (skip confirmation
-prompts), `--quiet`/`-q` (suppress informational output), and `--help`/`-h` — also keep working
+The flags handled before the command word (see "Where flags go" above: `--force`, `--yes`/`-y`,
+`--quiet`/`-q`, `--verbose`/`-v`, `--version`, and `--help`/`-h`) also keep working
 after any *non-forwarding* verb (e.g. `mybox delete --force`, `mybox stop -q`) and between the
 name and its verb (`mybox --force stop`), same as before this change. They are **not** accepted
 inside the two-word `instances`/`profiles` grammar (e.g. `ai-sandbox instances --force ls` now

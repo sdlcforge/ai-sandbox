@@ -73,7 +73,7 @@ command word or the instance name, e.g. 'ai-sandbox enter --no-isolate-config'):
 
 Options (global; also accepted before the command word):
   --force            Bypass host plugin-conflict pre-flight. Same as AI_SANDBOX_SKIP_PLUGIN_CHECK=1.
-  -y, --yes          Skip confirmation prompts before stopping or recreating a container.
+  -y, --yes          Skip confirmation prompts (stopping/recreating a container, clean --all, kill-local-ai).
   -q, --quiet        Suppress informational output and notices (errors still print).
   -v, --verbose      Show detailed progress output.
   --version          Print the ai-sandbox version and exit.
@@ -92,7 +92,8 @@ Exit codes:
   0  Success.
   1  General runtime failure (also: a declined confirmation prompt).
   2  Usage error (bad or misplaced flag, bad value or name, unknown name or sub-verb).
-  3  Precondition not met (host plugin conflict, Docker daemon unavailable).
+  3  Precondition not met (host plugin conflict, Docker daemon unavailable, missing host tool,
+     confirmation required but no TTY and no -y).
   4  Reserved: the instance is not running (not emitted yet).
   5  The container failed to finish initializing (readiness timeout or halt).
   'detail --test-check' exits 0 if startable, 1 otherwise.

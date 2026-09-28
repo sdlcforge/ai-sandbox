@@ -39,9 +39,9 @@
 # the caller's escape hatch for the no-verb shapes; a caller using a
 # forwarding verb never needs it.
 #
-# The Phase 1 prescan is bounded: it consumes only its own four flags
-# (`--force`, `--yes`/`-y`, `--quiet`/`-q`, `--verbose`/`-v`, `--help`/`-h`, `--version`) plus `--`, and
-# stops at the first token that is none of those -- for a per-instance
+# The Phase 1 prescan is bounded: it consumes only its own pre-command
+# flags (`--force`, `--yes`/`-y`, `--quiet`/`-q`, `--verbose`/`-v`, `--help`/`-h`, `--version`) plus
+# `--`, and stops at the first token that is none of those -- for a per-instance
 # invocation, `<name>`. Those same flags are therefore also accepted by
 # the Phase 3 post-command scan, so every non-forwarding verb keeps the flag
 # surface it has always had (`<name> delete --force`, `<name> stop -q`,
@@ -50,7 +50,7 @@
 # (`<name> --force stop`).
 #
 # One narrowing falls out of bounding the prescan, and it is deliberate: those
-# four flags are no longer accepted *inside* the two-word noun grammar, i.e.
+# pre-command flags are no longer accepted *inside* the two-word noun grammar, i.e.
 # between `instances`/`profiles` and its sub-verb or name
 # (`ai-sandbox instances --force ls`, `ai-sandbox instances create -y foo`).
 # The prescan now stops at `instances`, and the noun grammar has no promotion
@@ -58,7 +58,7 @@
 # those shapes now fail loudly ("not a recognized command" / "sandbox name
 # '--force' is invalid") instead of silently working. Every other flag already
 # behaved this way there (`ai-sandbox instances --mode static ls` has always
-# failed); the four prescan flags were the only exception. Write them before
+# failed); the prescan flags were the only exception. Write them before
 # the noun word (`ai-sandbox --force instances ls`) or after the name
 # (`ai-sandbox instances create foo --force`), both of which still work.
 #
@@ -337,12 +337,12 @@ function parse_options() {
     local -r RESERVED_NAMES="$(compute_reserved_names "${GLOBAL_COMMANDS}" "${PER_INSTANCE_COMMANDS}" "${NOUN_WORDS}" "${EXTRA_RESERVED_WORDS}")"
 
     # --- Phase 1: consume leading flags that apply before the command word ---
-    # Bounded prescan (phase-05 task 002): this loop consumes ONLY its own four
-    # flags plus the `--` terminator and stops at the very first token that is
+    # Bounded prescan (phase-05 task 002): this loop consumes ONLY its own
+    # pre-command flags plus the `--` terminator and stops at the very first token that is
     # none of those -- concretely, the first positional token, which for a
     # per-instance invocation is `<name>`. It no longer walks the entire argv,
     # so a token that belongs to a forwarded command (`ai-sandbox <name>
-    # user-exec claude --help`) is never seen here. The same four flags are
+    # user-exec claude --help`) is never seen here. The same flags are
     # accepted again by the Phase 3 post-command scan below, so every
     # non-forwarding verb keeps the flag surface it has today.
     #
@@ -449,7 +449,7 @@ function parse_options() {
         local first_arg="${remaining[0]}"
 
         # Loud failure at the pre-command boundary. The Phase 1 prescan stops
-        # at the first token that is not one of its own four flags, so a
+        # at the first token that is not one of its own pre-command flags, so a
         # flag-looking token in the first operand slot is a token ai-sandbox
         # cannot classify: it is neither a pre-command option nor a usable
         # sandbox name / command word. Say so by name instead of letting
@@ -929,9 +929,9 @@ function parse_options() {
         ARGS=()
     fi
 
-    # `--all` is a `clean`-only flag. Skipped when help was requested, since
-    # help short-circuits everything else the same way.
-    if [ "${CLEAN_ALL}" = "true" ] && [ "${help_requested}" != "true" ] && [ "${CMD}" != "clean" ]; then
+    # `--all` is a `clean`-only flag. Skipped when help or --version was
+    # requested, since both short-circuit everything else the same way.
+    if [ "${CLEAN_ALL}" = "true" ] && [ "${help_requested}" != "true" ] && [ "${version_requested}" != "true" ] && [ "${CMD}" != "clean" ]; then
         echo "Error: --all is only valid with the 'clean' command (got '${CMD}')" 1>&2
         exit "${AI_SANDBOX_EXIT_USAGE}"
     fi

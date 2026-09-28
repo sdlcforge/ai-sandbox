@@ -7,8 +7,9 @@
 # only signalled after confirmation (interactive prompt, or -y/--yes). Without
 # a TTY and without -y the command refuses (exit AI_SANDBOX_EXIT_PRECONDITION).
 # --dry-run lists the targets and exits 0 without signalling anything. Only the
-# PIDs confirmed up front are ever signalled: retries re-signal the confirmed
-# PIDs that are still alive, never a process that appeared after confirmation.
+# PIDs confirmed up front are ever signalled: every attempt re-derives the
+# current targets and signals confirmed ∩ current, never a process that
+# appeared or exited after confirmation.
 #
 # All progress output goes to stderr via printf so it shows under the default
 # QUIET=1. Retries up to 4 times, waiting 1s more on each attempt; returns
@@ -98,21 +99,31 @@ function kill_local_ai() {
         esac
     fi
 
-    local alive="${confirmed}" attempt current
+    local alive attempt current
     for attempt in 1 2 3 4; do
-        printf 'Attempt %s/4: killing host AI processes (%s)...\n' "${attempt}" "${alive//$'\n'/ }" >&2
-        # shellcheck disable=SC2086 # intentional word splitting across PIDs
-        kill ${alive} 2>/dev/null || true
-        sleep "${attempt}"
-        # Still-alive = confirmed PIDs the matcher still sees. PIDs outside the
-        # confirmed set are ignored, so a newly appeared process is never signalled.
+        # Re-derive at the top of EVERY attempt (including the first): signal
+        # only confirmed PIDs the matcher still sees. PIDs outside the confirmed
+        # set are ignored, and a confirmed PID that exited (its number possibly
+        # reused by an unrelated process) is never signalled.
         current=$(_kill_local_targets | awk '{print $1}')
         alive=$(printf '%s\n' "${confirmed}" | grep -Fxf <(printf '%s\n' "${current}") || true)
         if [ -z "${alive}" ]; then
             printf 'Stopped %s processes.\n' "${count}" >&2
             return 0
         fi
+        printf 'Attempt %s/4: killing host AI processes (%s)...\n' "${attempt}" "${alive//$'\n'/ }" >&2
+        # shellcheck disable=SC2086 # intentional word splitting across PIDs
+        kill ${alive} 2>/dev/null || true
+        sleep "${attempt}"
     done
+
+    # Final survivor check after the last kill attempt.
+    current=$(_kill_local_targets | awk '{print $1}')
+    alive=$(printf '%s\n' "${confirmed}" | grep -Fxf <(printf '%s\n' "${current}") || true)
+    if [ -z "${alive}" ]; then
+        printf 'Stopped %s processes.\n' "${count}" >&2
+        return 0
+    fi
 
     printf 'WARNING: failed to stop host AI processes after 4 attempts.\n' >&2
     printf 'Still running:\n' >&2

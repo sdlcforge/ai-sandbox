@@ -179,6 +179,15 @@ JSON
       The error should include '4242'
     End
 
+    It 'calls the home check with a non-test-check label so warnings are not mislabelled'
+      unset AI_SANDBOX_SKIP_PLUGIN_CHECK
+      EFFECTIVE_MODE=mirror
+      home_differs_from_canonical_system_home() { echo "label=$1" >&2; return 1; }
+      When call check_host_plugin_conflicts
+      The status should be failure
+      The error should include 'label=plugin-preflight'
+    End
+
     It 'skips without gathering when HOME differs from the canonical home'
       unset AI_SANDBOX_SKIP_PLUGIN_CHECK
       EFFECTIVE_MODE=mirror
