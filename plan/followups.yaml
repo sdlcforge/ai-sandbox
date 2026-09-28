@@ -191,14 +191,6 @@ items:
         - priority:low
         - effort:unspecified
       text: '[research finding, start-restart-idempotency plan, root-cause-investigation.md] docs/ai-sandbox-profiles-spec.md states that a profile''s `network.allow` entries carry their own `ai.sandbox.*` container label, but no such label actually exists in the codebase -- confirmed live: a `network.allow` edit changes Compose''s config-hash and silently recreates the container (see followup on host-side drift-detection gaps), but there is no `ai.sandbox.network-allow`-style label for running_config_matches() (or any comparison) to check against, unlike other config dimensions that follow the documented triad pattern (environment: entry / ai.sandbox.<field> label / running_config_matches() comparison). Either add the missing label (and wire it into the comparison, likely as part of fixing the broader drift-detection gap) or correct the spec doc to stop claiming it exists.'
-    - title: Unset SSH_AUTH_SOCK raw Docker error
-      id: i3hO
-      date: "2026-09-25"
-      tags:
-        - type:bug
-        - priority:low
-        - effort:unspecified
-      text: '[research finding, start-restart-idempotency plan, root-cause-investigation.md] `start`/`enter`/`create` with the host `SSH_AUTH_SOCK` unset fails hard with a raw Docker bind-mount error -- `invalid spec: :/run/ai-sandbox/ssh-auth.sock: empty section between colons` -- rather than a clear ai-sandbox-level error message explaining that an ssh-agent needs to be running (`eval $(ssh-agent) && ssh-add`) on the host first. Low severity (the user''s own ssh-agent is genuinely required, so this isn''t a false failure) but the error is confusing and doesn''t point at the actual remedy the way other preflight checks in this codebase do.'
     - title: 'Observed, out of scope: a handful of unrelate'
       id: h4Am
       date: "2026-09-26"
