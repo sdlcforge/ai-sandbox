@@ -88,7 +88,7 @@ phases:
             branch: plan/cli-sanity-01-007
             commit:
                 - b4e0bb0
-            merge: null
+            merge: d57d9852f2636e155daa8c85bf289a3fcd949145
         - number: 8
           slug: add-prerequisites-preflight
           title: Add Prerequisites Preflight
