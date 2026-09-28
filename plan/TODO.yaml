@@ -98,7 +98,7 @@ phases:
             branch: plan/start-restart-idempotency-03-004
             commit:
                 - c5cfdad
-            merge: null
+            merge: 983cd87baf3ea42de9f2eb9bf50c54440e94bba5
     - number: 4
       slug: doc-updates
       title: Documentation Updates
