@@ -126,16 +126,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Pre-existing (not introduced by this task): qecho() writes to stdout, not stderr, and resolve_github_cidrs()''s only call site captures its stdout via command substitution. Both the pre-existing ''could not fetch'' warning and this task''s new cache-write-failure warning would leak into AI_SANDBOX_GITHUB_CIDRS''s value if QUIET were ever 0 for create/start/enter/up/fix-ssh. Currently unreachable (no CLI flag sets QUIET=0 for those commands today), so out of scope for this task; would need a redesign of how this function''s informational output reaches the terminal.'
-    - title: Two pre-existing, unrelated make test.integra
-      id: b9Ke
-      date: "2026-09-24"
-      tags:
-        - type:ambiguity
-        - plan/phase:github-cidr-hardening
-        - plan/slug:github-cidr-hardening
-        - priority:unspecified
-        - effort:unspecified
-      text: 'Two pre-existing, unrelated make test.integration failures beyond the already-known docker_proxy_dropped_profile_spec.sh: docker_proxy_start_drift_spec.sh fails identically against both original and batched-restore versions (likely same root cause task 5 investigates, but task 5''s doc only names the dropped-profile spec explicitly); config_overlay_ownership_spec.sh failed once in the full-suite run but did not reproduce on a targeted re-run — an intermittent flake unrelated to this task''s scope.'
     - title: Checked the context-note lead about docker_pr
       id: 4ogo
       date: "2026-09-24"
