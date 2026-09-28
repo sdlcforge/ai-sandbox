@@ -85,8 +85,8 @@ if [ "${CMD}" = "help" ]; then
 fi
 
 if [ "${CMD}" = "kill-local-ai" ]; then
-    kill_local_ai || exit 1
-    exit 0
+    kill_local_ai "${ARGS[@]+"${ARGS[@]}"}"
+    exit $?
 fi
 
 if [ "${CMD}" = "profiles-ls" ]; then
