@@ -5,6 +5,7 @@ phases:
     - number: 1
       slug: cli-sanity
       title: CLI Sanity
+      diff_base: 1bf853e339d5d983aa4776aa8a50058bbeb8e757
       tasks:
         - number: 1
           slug: define-exit-code-contract
