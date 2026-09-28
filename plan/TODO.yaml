@@ -64,7 +64,7 @@ phases:
             branch: plan/cli-sanity-01-005
             commit:
                 - b41504c
-            merge: null
+            merge: 3c8cac81851d12638da7ac741970bc5df9edaa5a
         - number: 6
           slug: add-verbose-flag-and-build-notice
           title: Add Verbose Flag And Build Notice
