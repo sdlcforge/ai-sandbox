@@ -5,4 +5,14 @@ phases:
     - number: 1
       slug: cli-sanity
       title: CLI Sanity
-      tasks: []
+      tasks:
+        - number: 1
+          slug: define-exit-code-contract
+          title: Define Exit Code Contract
+          path: phase-01-cli-sanity/001-define-exit-code-contract.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
