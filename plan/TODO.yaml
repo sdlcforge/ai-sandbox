@@ -16,3 +16,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 2
+          slug: allow-plugin-acknowledgements
+          title: Add Allow-Plugin Flag And Persisted Acknowledgements
+          path: phase-01-capability-preflight/002-allow-plugin-acknowledgements.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
