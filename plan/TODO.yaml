@@ -37,6 +37,7 @@ phases:
           path: phase-01-capability-preflight/003-rewire-preflight-decision.md
           done: false
           tier: sonnet-high
+          digest: 'Replaced host-process refusal with check_plugin_safety per the decision matrix: refuses (exit 3) only for a denylisted item with a live host writer; warns for denied or unacknowledged unknown items; honours ack store and --allow-plugin. detail --test-check shares the refusal condition via plugin_safety_would_refuse. Removed check_host_plugin_conflicts and has_plugin_conflicts; updated stale references. Unit suite green (1053 examples, 0 failures); instances create not exercised end to end.'
           git:
             branch: plan/plugin-safety-preflight-01-003
             commit:
