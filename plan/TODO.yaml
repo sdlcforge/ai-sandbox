@@ -61,7 +61,8 @@ phases:
           tier: sonnet-med
           git:
             branch: plan/cli-sanity-01-005
-            commit: []
+            commit:
+                - b41504c
             merge: null
         - number: 6
           slug: add-verbose-flag-and-build-notice
