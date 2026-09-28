@@ -112,16 +112,16 @@ MOCK
     export QUIET=0
     When call resolve_github_cidrs
     The status should be success
-    # qecho() (src/utils.sh) prints to stdout, not stderr -- matching this
-    # module's existing "could not fetch" qecho call a few lines above the
-    # one this task adds -- so the warning shares this call's stdout with
-    # the resolved value itself; assert both are present via `include`
-    # rather than an exact `eq`, since a real caller only ever captures
-    # this combined stream (see resolve_github_cidrs()'s only call site,
-    # src/index.sh's `AI_SANDBOX_GITHUB_CIDRS="$(resolve_github_cidrs)"`).
-    The output should include '172.182.252.133/32'
-    The output should include 'could not write the GitHub ranges cache directory'
-    The output should include 'not being honored'
+    # qecho() (src/utils.sh) prints to stderr, not stdout (followup DfUj) --
+    # precisely so this warning cannot leak into resolve_github_cidrs()'s
+    # only call site, which captures this function's stdout via command
+    # substitution (src/index.sh's
+    # `AI_SANDBOX_GITHUB_CIDRS="$(resolve_github_cidrs)"`). The resolved
+    # value is asserted on stdout; the warning is asserted separately on
+    # stderr.
+    The output should eq '172.182.252.133/32'
+    The error should include 'could not write the GitHub ranges cache directory'
+    The error should include 'not being honored'
     The path "$(cache_file)" should not be exist
   End
 

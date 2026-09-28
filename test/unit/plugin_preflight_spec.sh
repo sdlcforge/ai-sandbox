@@ -51,7 +51,8 @@ JSON
       QUIET=0
       When call check_host_plugin_conflicts
       The status should be success
-      The output should include 'Skipping'
+      # qecho() writes to stderr, not stdout (followup DfUj).
+      The error should include 'Skipping'
     End
 
     It 'bypasses silently when AI_SANDBOX_SKIP_PLUGIN_CHECK=1 and QUIET=1'
