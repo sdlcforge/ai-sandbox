@@ -45,15 +45,6 @@ items:
         - effort:unspecified
         - plan/phase:firewall-enforcement
       text: '[phase-review re-review, phase-01-firewall-enforcement, arch-review-002] Whether Compose reliably recreates the dependent firewall-init sidecar in lockstep whenever ai-sandbox is implicitly recreated via plain `docker compose up -d` on config drift (e.g. a new --add-marketplace value, per running_config_matches()) was never exercised — only the explicit --force-recreate --no-deps ai-sandbox firewall-init pair in fix_ssh() was validated. Low risk (marker''s clear-before-poll design fails loud on a timeout, never silently unprotected) but unverified. Add an integration test or manual verification: change a config-drift-triggering option on a running instance via plain enter/start and confirm the firewall re-applies (or confirm the fail-loud timeout path if it doesn''t).'
-    - title: Token-file staleness on restart (fail-closed)
-      id: QuAe
-      date: "2026-07-10"
-      tags:
-        - type:bug
-        - priority:unspecified
-        - effort:unspecified
-        - plan/phase:firewall-enforcement
-      text: '[phase-01-firewall-enforcement, task 007] The nonce/token handshake''s expected-token file (written by 03-init-firewall) itself persists across restarts on the shared firewall-handshake volume, and the sidecar reads it on mere existence rather than a content sync to this exact boot. On a restart, if the sidecar reads the token before the current lifecycle''s 03-init-firewall overwrites a stale leftover value, the sidecar signs the completion marker with the wrong token. This is NOT a security regression (03-init-firewall''s content check correctly rejects the mismatched marker, same fail-closed timeout as always) but can cause a spurious full-timeout startup failure in a narrow restart-timing window. Implementer attempted a "wait for observed change" fix, empirically confirmed it closed this gap (6/6) but regressed Task 007''s own required inverted-race scenario (5/5 failed) — reverted rather than ship a broken fix. A proper fix needs a two-way ack protocol (sidecar acks the token it read; consumer only trusts a marker once the ack is confirmed) — larger design change, out of scope for a same-diff self-fix.'
     - title: 'Design note: only the disallowed-host probe i'
       id: Qp8z
       date: "2026-07-10"
