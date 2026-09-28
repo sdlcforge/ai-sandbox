@@ -28,3 +28,29 @@ Add `ai-sandbox --version` (the version part of audit finding M11). Today the fl
 - [CLI sanity findings](../notes/cli-sanity-findings.md): M11 evidence, and the constraint that Flow greps the help headings.
 - `src/options.sh`: the Phase 1 prescan, the `--help` handling in Phases 1 and 3, and `help_requested`.
 - The `src/index.sh` block "resolve script dir / project root (follows symlinks)".
+
+## Status
+
+**Implementation succeeded** (2026-09-28)
+
+All validation checks pass:
+- `make build` succeeds, `make lint` passes with no errors
+- `./bin/ai-sandbox.sh --version` prints `ai-sandbox 1.0.0-alpha.0` and exits 0
+- `PATH=/usr/bin:/bin ./bin/ai-sandbox.sh --version` works with minimal PATH (proves no docker/jq/node dependency)
+- Manual test of parse_options verifies:
+  - Phase 1 prescan sets `CMD=version` 
+  - `mybox stop --version` sets `CMD=version` with empty SANDBOX_NAME
+  - `mybox user-exec foo --version` passes `--version` through in ARGS
+- `git diff --name-only -- . ':!plan'` lists only `src/` and `test/` files
+
+**Files created/modified:**
+- `src/options.sh`: Added `--version` recognition in Phase 1 prescan and Phase 3 scanner, updated pre-command diagnostic message
+- `src/utils.sh`: Added `resolve_script_dir()` helper to factor out symlink-following logic, added `get_version()` helper to extract version from package.json using sed
+- `src/index.sh`: Added version short-circuit before docker preflight, refactored to use `resolve_script_dir()` helper
+- `src/help.sh`: Added `print_version()` function, updated help text with `--version` option
+- `test/unit/ai_sandbox_spec.sh`: Added unit tests for version flag parsing and get_version helper
+
+**Decisions made:**
+- `resolve_script_dir()` helper factors out the symlink-following logic from index.sh to avoid duplication when called from utils.sh's get_version function
+- Version extraction uses sed with a simple regex pattern matching the JSON "version" field, avoiding jq/node dependency
+- `--version` flag follows the same short-circuit pattern as `--help`, including clearing SANDBOX_NAME when used after a command word

@@ -1,5 +1,11 @@
 # shellcheck shell=bash
 
+function print_version() {
+    local version
+    version="$(get_version)" || return 1
+    printf 'ai-sandbox %s\n' "$version"
+}
+
 function print_help() {
     cat <<'EOF'
 ai-sandbox — run isolated, containerized AI dev environments.
@@ -38,6 +44,7 @@ Global commands:
                                        --plugins <names>  Comma-separated plugin names to include.
   kill-local-ai                      Kill host claude/plugin processes that conflict with sandboxes.
   help, -h, --help                   Show this message.
+  --version                          Print the ai-sandbox version and exit.
 
 Per-instance commands (ai-sandbox <name> <command>):
   enter              Start the container (if needed) and open a shell. (default)
@@ -62,6 +69,7 @@ Options (global):
   --force            Bypass host plugin-conflict pre-flight. Same as AI_SANDBOX_SKIP_PLUGIN_CHECK=1.
   -y, --yes          Skip confirmation prompts before stopping or recreating a container.
   -q, --quiet        Quieter output.
+  --version          Print the ai-sandbox version and exit.
 
 Options (detail only):
   --json             Emit machine-readable JSON.

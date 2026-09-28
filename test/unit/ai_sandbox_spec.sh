@@ -701,6 +701,49 @@ Describe 'ai-sandbox.sh'
     End
   End
 
+  Describe 'get_version()'
+    It 'returns the version field from package.json'
+      # Create a temporary fixture package.json with a known version
+      fixture_dir=$(mktemp -d)
+      trap "rm -rf $fixture_dir" EXIT
+      cat > "$fixture_dir/package.json" <<'FIXTURE'
+{
+  "name": "test-package",
+  "version": "2.5.3",
+  "description": "test"
+}
+FIXTURE
+      # Mock BASH_SOURCE to point to the fixture directory
+      BASH_SOURCE=("$fixture_dir/test.sh")
+      When call get_version
+      The output should eq '2.5.3'
+    End
+
+    It 'returns an error when package.json does not exist'
+      fixture_dir=$(mktemp -d)
+      trap "rm -rf $fixture_dir" EXIT
+      BASH_SOURCE=("$fixture_dir/test.sh")
+      When run get_version
+      The status should be failure
+      The stderr should include 'package.json not found'
+    End
+
+    It 'returns an error when package.json has no version field'
+      fixture_dir=$(mktemp -d)
+      trap "rm -rf $fixture_dir" EXIT
+      cat > "$fixture_dir/package.json" <<'FIXTURE'
+{
+  "name": "test-package",
+  "description": "test"
+}
+FIXTURE
+      BASH_SOURCE=("$fixture_dir/test.sh")
+      When run get_version
+      The status should be failure
+      The stderr should include 'version field not found'
+    End
+  End
+
   Describe 'term_forward_args()'
     # Backs the `-e TERM=...` forwarding shared by all four exec-shaped verbs:
     # user-exec/root-exec (src/index.sh's dispatch arm) and enter/attach (via
@@ -4193,6 +4236,26 @@ MOCK_DOCKER
         stub_name_as_instance
         When call parse_options mybox --help --profile
         The variable CMD should eq help
+      End
+
+      It 'sets CMD to version from --version before the name (Phase 1 prescan)'
+        When call parse_options --version
+        The variable CMD should eq version
+        The variable SANDBOX_NAME should eq ''
+      End
+
+      It "accepts --version after the non-forwarding verb stop"
+        stub_name_as_instance
+        When call parse_options mybox stop --version
+        The variable CMD should eq version
+        The variable SANDBOX_NAME should eq ''
+      End
+
+      It 'keeps --version in ARGS when it appears in a forwarding verb context'
+        stub_name_as_instance
+        When call parse_options mybox user-exec foo --version
+        The variable CMD should eq user-exec
+        The variable "ARGS[*]" should eq 'foo --version'
       End
 
       It '-q actually takes effect where the QUIET default would otherwise be 0 (CMD=detail)'

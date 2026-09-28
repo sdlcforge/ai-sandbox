@@ -25,6 +25,43 @@ function qecho() {
     if [ "${QUIET:-1}" = "0" ]; then echo "$@" >&2; fi
 }
 
+# Resolve the directory of a script file, following symlinks to the real location.
+# Takes the script path (typically $BASH_SOURCE[0]) and outputs the directory
+# containing the real script (not a symlink).
+function resolve_script_dir() {
+    local source="${1:-.}"
+    while [ -L "$source" ]; do
+        local dir
+        dir="$(cd -P "$(dirname "$source")" && pwd)"
+        source="$(readlink "$source")"
+        [[ $source != /* ]] && source="$dir/$source"
+    done
+    cd -P "$(dirname "$source")" && pwd
+}
+
+# Get the ai-sandbox version from package.json.
+# Returns the version string (e.g., "1.0.0-alpha.0") or exits with status 1 on error.
+function get_version() {
+    local script_dir
+    script_dir="$(resolve_script_dir "${BASH_SOURCE[0]}")"
+    local pkg_json="${script_dir}/../package.json"
+
+    if [ ! -f "$pkg_json" ]; then
+        echo "Error: package.json not found at $pkg_json" 1>&2
+        return 1
+    fi
+
+    local version
+    version="$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "$pkg_json")"
+
+    if [ -z "$version" ]; then
+        echo "Error: version field not found in package.json" 1>&2
+        return 1
+    fi
+
+    printf '%s\n' "$version"
+}
+
 # Returns the container name for the current SANDBOX_NAME.
 # All docker inspect / docker rm -f calls that target the running container
 # must use this helper rather than the literal string 'ai-sandbox'.
