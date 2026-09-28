@@ -108,7 +108,7 @@ phases:
           slug: reconcile-readme-and-help
           title: Reconcile README And Help
           path: phase-01-cli-sanity/009-reconcile-readme-and-help.md
-          done: false
+          done: true
           tier: sonnet-med
           digest: README CLI reference, Flags (placement rule + per-verb applicability) and new Exit codes section now match src/options.sh and tasks 001-008 as landed; the two broken README examples fixed to `enter <flag>`; help.sh gained shared Config options block, stop rewording, missing items; new test/unit/help_parity_spec.sh guards Flow heading lines and long-flag parity; full unit file 770 examples 0 failures.
           git:
