@@ -426,16 +426,6 @@ items:
         - plan/slug:start-restart-idempotency
         - effort:unspecified
       text: '[phase-review, phase-02-ssh-socket-pinning, security-001 — suggestion, non-blocking, defense-in-depth not an exploitable gap] select_ssh_render_source() (src/utils.sh:2052-2076) reads the ai.sandbox.ssh-auth-sock-host Docker label back and, for a Running container, re-exports it verbatim as AI_SANDBOX_SSH_AUTH_SOCK_HOST unconditionally (no liveness OR shape check); for a Stopped container it''s used after only a liveness check, never a shape/sanity check. That value is then interpolated unescaped into docker-compose.yaml''s bind-mount entry (${AI_SANDBOX_SSH_AUTH_SOCK_HOST}:/run/ai-sandbox/ssh-auth.sock) — the first place this label''s content is fed back into Compose as authoritative bind-mount data (previously it was only ever a comparison operand in _ssh_mount_is_fresh()). A label value containing a colon (e.g. from a corrupted/tampered label) would shift Docker''s SRC:DST:MODE bind-string parsing rather than failing closed on an implausible path. Not exploitable today (the label''s only writer is this same code path, running as the same local user), but recommend a minimal shape check (reject values containing '':'' or newlines, or require an absolute-path pattern) before trusting the recorded value, falling back to the live socket (same as the existing empty-label branch) when it fails.'
-    - title: REQUIREMENT 5 REPRODUCES AND LEAVES THE CONTA
-      id: fFHc
-      date: "2026-09-27"
-      tags:
-        - type:ambiguity
-        - plan/phase:compose-hash-drift-detection
-        - plan/slug:start-restart-idempotency
-        - priority:unspecified
-        - effort:unspecified
-      text: 'REQUIREMENT 5 REPRODUCES AND LEAVES THE CONTAINER BROKEN (not fixed, as instructed). Reproduction: create a docker-capability instance, stop it, run `start --profile base` (dropping docker capability) and decline. up -d --no-recreate --remove-orphans removes the docker-proxy sidecar; firewall-init restarts with stale docker-capability env and fails (iptables rule references the now-removed docker-socket-proxy host); 03-init-firewall never confirms; the container fails closed and exits. Recovery: a later plain start with no --profile recreates the proxy and starts normally. Possible directions (all need a user decision): (a) drop --remove-orphans on the keep branch; (b) render the keep branch from the container''s persisted composition (proxy-label fallback); (c) treat a sidecar-dropping decline like the dead-SSH-socket case and abort before up -d instead of starting broken.'
     - title: 'Harness caveat for later pty checks: the gate'
       id: dT9z
       date: "2026-09-27"
