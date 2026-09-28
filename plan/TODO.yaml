@@ -66,6 +66,7 @@ phases:
           path: phase-02-doc-updates/001-update-architecture-docs.md
           done: false
           tier: sonnet-high
+          digest: Rewrote architecture.md Concurrency invariant around shared-state paths, decision matrix, ack store and accepted risk; removed --force mentions; updated --test-check docs (plugin_safety_would_refuse); profiles-spec plugins note; next-steps.md preflight description. Grep checks pass.
           git:
             branch: plan/plugin-safety-preflight-02-001
             commit:
