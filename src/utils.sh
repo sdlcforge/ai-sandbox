@@ -1,5 +1,6 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2086 # we want word splitting for 'COMPOSE_FILES'
+# shellcheck disable=SC2034 # AI_SANDBOX_EXIT_* constants are the documented contract; some are reserved or consumed only by other sourced modules
 
 # Reset (never inherit) rather than default to 1: a caller-exported QUIET
 # (e.g. QUIET=0 or QUIET=yes in the invoking shell) must not leak into
@@ -8,6 +9,23 @@
 # parse_options() Phase 5 (src/options.sh) is what actually decides the
 # default (QUIET=0 for `detail`, QUIET=1 otherwise) once it sees this empty.
 export QUIET=
+
+# Documented exit-code contract (see "Exit codes:" in src/help.sh). Plain
+# assignments, not `readonly`: unit specs re-Include the rollup, and a
+# readonly re-assignment would abort the second Include.
+#   1 FAILURE      general runtime failure (the default)
+#   2 USAGE        command-line usage error (bad/misplaced flag, bad value or
+#                  name, unknown sub-verb, unknown name, removed flag)
+#   3 PRECONDITION ai-sandbox refused to proceed: a host precondition is unmet
+#                  (plugin conflict, Docker daemon unavailable)
+#   4 NOT_RUNNING  RESERVED for "the instance is not running"; not emitted yet
+#   5 NOT_READY    the container failed to finish initializing (readiness
+#                  timeout, or it stopped/halted during the wait)
+AI_SANDBOX_EXIT_FAILURE=1
+AI_SANDBOX_EXIT_USAGE=2
+AI_SANDBOX_EXIT_PRECONDITION=3
+AI_SANDBOX_EXIT_NOT_RUNNING=4
+AI_SANDBOX_EXIT_NOT_READY=5
 
 # Treats empty, unset, or non-numeric QUIET as quiet (fail-safe default),
 # and works under `set -u` since ${QUIET:-1} always yields a value.
@@ -2274,7 +2292,7 @@ function fix_ssh() {
     # reporting success, rather than declaring the fix done while the
     # recreated container is still initializing or -- per Phase 1 task 002's
     # adversarial verification -- about to halt on a firewall failure.
-    wait_for_container_ready || return 1
+    wait_for_container_ready || return "${AI_SANDBOX_EXIT_NOT_READY}"
     qecho "Container recreated with SSH_AUTH_SOCK=${SSH_AUTH_SOCK}"
 }
 

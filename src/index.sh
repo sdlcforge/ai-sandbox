@@ -57,7 +57,7 @@ if [ -n "${SANDBOX_NAME}" ] && [ "${SANDBOX_NAME_KIND:-}" = "profile" ]; then
             # name before parse_options() ever returns. Defensive fallback
             # only.
             echo "Error: '${SANDBOX_NAME}' is a profile, not an instance — 'ai-sandbox ${SANDBOX_NAME} ${CMD}' is not supported for profiles; only detail/delete are allowed" 1>&2
-            exit 1
+            exit "${AI_SANDBOX_EXIT_USAGE}"
             ;;
     esac
 fi
@@ -115,7 +115,7 @@ fi
 if [ "${CMD}" != "detail" ]; then
     if ! check_docker "starting..."; then
         docker desktop start
-        check_docker "bailing out." || exit 1
+        check_docker "bailing out." || exit "${AI_SANDBOX_EXIT_PRECONDITION}"
     fi
 fi
 
@@ -347,7 +347,7 @@ export EFFECTIVE_MODE
 # state that could be corrupted by concurrent host processes.
 if { [ "${CMD}" == "start" ] || [ "${CMD}" == "enter" ] || [ "${CMD}" == "up" ]; } \
         && [ "${EFFECTIVE_MODE}" = "mirror" ]; then
-    check_host_plugin_conflicts || exit 1
+    check_host_plugin_conflicts || exit "${AI_SANDBOX_EXIT_PRECONDITION}"
 fi
 
 AI_SANDBOX_CLEAN_SLATE="${CLEAN_SLATE:-false}"
@@ -906,7 +906,7 @@ if [ "${CMD}" == "start" ] || [ "${CMD}" == "enter" ]; then
     # `start`/`enter` report success while the boot is still initializing or
     # has already halted (see src/utils.sh's header comment on the
     # function).
-    wait_for_container_ready || exit 1
+    wait_for_container_ready || exit "${AI_SANDBOX_EXIT_NOT_READY}"
     warn_if_ssh_mount_stale
 
     run_enter_shell_if_requested
@@ -914,7 +914,7 @@ elif [ "${CMD}" == "attach" ]; then
     warn_if_ssh_mount_stale
     start_shell
 elif [ "${CMD}" == "fix-ssh" ]; then
-    fix_ssh || exit 1
+    fix_ssh || exit $?
 elif [ "${CMD}" == "build" ]; then
     do_build
 elif is_forwarding_verb "${CMD}"; then
