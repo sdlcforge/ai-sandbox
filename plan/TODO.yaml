@@ -26,3 +26,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 3
+          slug: add-version-flag
+          title: Add Version Flag
+          path: phase-01-cli-sanity/003-add-version-flag.md
+          done: false
+          tier: haiku-med
+          git:
+            branch: null
+            commit: []
+            merge: null
