@@ -85,7 +85,8 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/start-restart-idempotency-03-003
-            commit: []
+            commit:
+                - 1aaa4e8
             merge: null
         - number: 4
           slug: abort-sidecar-drop-decline
