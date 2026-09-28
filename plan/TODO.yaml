@@ -74,6 +74,7 @@ phases:
           path: phase-01-cli-sanity/006-add-verbose-flag-and-build-notice.md
           done: false
           tier: sonnet-med
+          digest: Added -v/--verbose (prescan + post-verb scan, follows -q pattern), QUIET_REQUESTED flag and a default-on notice() level silenced only by explicit -q; first-build and rebuild messages in ensure_image now use notice; help text and unit tests updated; full unit file 770 examples 0 failures; make lint clean.
           git:
             branch: plan/cli-sanity-01-006
             commit:
