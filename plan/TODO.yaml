@@ -25,7 +25,8 @@ phases:
           tier: sonnet-med
           git:
             branch: plan/cli-sanity-01-002
-            commit: []
+            commit:
+                - b771367
             merge: null
         - number: 3
           slug: add-version-flag
