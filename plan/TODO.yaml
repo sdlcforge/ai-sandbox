@@ -1,0 +1,8 @@
+slug: plugin-safety-preflight
+version: 1
+title: ""
+phases:
+    - number: 1
+      slug: capability-preflight
+      title: Capability-Based Plugin Safety Preflight
+      tasks: []
