@@ -43,7 +43,7 @@ phases:
             commit:
                 - 18e2f5e
                 - c74e979
-            merge: null
+            merge: c7fef57599d3c580c082776b2e8b2a92ae7f322b
         - number: 4
           slug: make-kill-local-ai-safe
           title: Make Kill Local AI Safe
