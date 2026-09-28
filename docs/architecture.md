@@ -252,8 +252,9 @@ baked-in plugin list.
 Plugins with persistent workers — most visibly `claude-mem`, which keeps a
 SQLite database in `~/.claude-mem` — corrupt their own state if both the host
 and the container have live writers. The preflight in
-`plugin-conflicts.sh:check_host_plugin_conflicts` refuses to start the
-container when it detects host-side `claude` or plugin-worker processes.
+`plugin-safety.sh:check_plugin_safety` refuses to start the
+container only when a denylisted plugin is loaded and a host-side `claude` or
+matching plugin-worker process is live; other flagged plugins produce a warning.
 
 Matching precision matters. Earlier versions used loose substring matching and
 flagged unrelated processes — most memorably `CURSOR_WORKSPACE_LABEL=
@@ -2133,8 +2134,8 @@ The `--test-check` mode is specifically designed as a gate for test harnesses
 silent and honors `AI_SANDBOX_SKIP_PLUGIN_CHECK` / `--force`.
 
 **Mount-aware `--test-check` (phase-01/003).** `--test-check`'s host-process
-conflict check (`gather_plugin_conflicts()`/`has_plugin_conflicts()`,
-`src/plugin-conflicts.sh`) exists to prevent a test run from mounting the
+conflict check (`plugin_safety_would_refuse()`,
+`src/plugin-safety.sh`, built on `gather_plugin_conflicts()`) exists to prevent a test run from mounting the
 live session's real, mutable `~/.claude`/`~/.claude-mem` state into a
 container while a host-side `claude`/plugin-worker process is also writing
 to it (see *Concurrency invariant* above). That hazard only exists when the
@@ -2147,7 +2148,7 @@ so the check can't be defeated by simply exporting a different `$HOME`
 while still mirroring the real profile through some other path. When the
 home is demonstrably different *and* `EFFECTIVE_MODE` resolves to `mirror`
 (the only mode that ever mounts host identity state — mirrors
-`check_host_plugin_conflicts()`'s own gate — `plugin_preflight_applies()`,
+`check_plugin_safety()`'s own gate — `plugin_preflight_applies()`,
 `src/plugin-conflicts.sh`, itself scoped to mirror mode only; the preflight
 applies the same staged-home skip, with a note under `-v`), there is no
 possible collision with the live session's real state, so `--test-check`

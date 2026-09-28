@@ -70,3 +70,9 @@ architectural_impact: true
 
 - After `check_plugin_safety` and the `index.sh` rewire, with the decision-matrix tests passing.
 - After the `status.sh` `--test-check` alignment and its tests.
+
+## Status
+
+- Outcome: succeeded (2026-09-28).
+- Validation: `make build`, `make lint`, `make test.unit` each pass (1053 examples, 0 failures). No `check_host_plugin_conflicts` or `has_plugin_conflicts` references remain in `src`, `test` or `docs`. Manual check from inside a live host claude session: `./bin/ai-sandbox.sh -v detail --test-check` printed exit 0 (no denylisted plugin enabled); the real preflight warned about `hooks:user` and `mcp:flow-mcp` and proceeded. `instances create` was not run (it would build and start a real container); the preflight was exercised directly instead. `make test.integration` was not run.
+- Files: `src/plugin-safety.sh` (`check_plugin_safety`, `plugin_safety_would_refuse`, shared `_ps_refusal_condition`), `src/plugin-conflicts.sh` (decision function and `has_plugin_conflicts` removed), `src/index.sh`, `src/status.sh`, `test/unit/plugin_preflight_spec.sh`, `test/unit/ai_sandbox_spec.sh`, `docs/architecture.md` (function-name references), three integration spec comments.

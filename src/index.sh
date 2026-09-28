@@ -372,10 +372,12 @@ fi
 export EFFECTIVE_MODE
 
 # --- Phase: plugin-conflict pre-flight (start/enter/up/create/fix-ssh, mirror mode only) ---
-# Static mode doesn't mount ~/.claude from the host, so there's no shared SQLite
-# state that could be corrupted by concurrent host processes.
+# Static mode doesn't mount ~/.claude from the host, so there's no shared state
+# that could be corrupted. check_plugin_safety (src/plugin-safety.sh) classifies
+# the loaded AI extensions by capability: it warns on unknown or denied items and
+# refuses only for a denylisted item with a live host writer.
 if plugin_preflight_applies "${CMD}" "${EFFECTIVE_MODE}"; then
-    check_host_plugin_conflicts || exit "${AI_SANDBOX_EXIT_PRECONDITION}"
+    check_plugin_safety || exit "${AI_SANDBOX_EXIT_PRECONDITION}"
 fi
 
 AI_SANDBOX_CLEAN_SLATE="${CLEAN_SLATE:-false}"
