@@ -40,7 +40,7 @@
 # forwarding verb never needs it.
 #
 # The Phase 1 prescan is bounded: it consumes only its own four flags
-# (`--force`, `--yes`/`-y`, `--quiet`/`-q`, `--help`/`-h`, `--version`) plus `--`, and
+# (`--force`, `--yes`/`-y`, `--quiet`/`-q`, `--verbose`/`-v`, `--help`/`-h`, `--version`) plus `--`, and
 # stops at the first token that is none of those -- for a per-instance
 # invocation, `<name>`. Those same flags are therefore also accepted by
 # the Phase 3 post-command scan, so every non-forwarding verb keeps the flag
@@ -100,6 +100,8 @@
 #   STATUS_TEST_CHECK — "true" if --test-check was passed (per-instance commands only)
 #   CLEAN_ALL     — "true" if --all was passed (valid only with `clean`)
 #   QUIET         — 0 (verbose) or 1 (quiet); defaults to 0 for `detail`, 1 otherwise
+#   QUIET_REQUESTED — 1 only when the last of -q/-v seen was an explicit
+#                   -q/--quiet (silences notice()); 0 otherwise
 #   CLI_MARKETPLACES — array of --add-marketplace refs (https:// or file://)
 #   CLI_PLUGINS   — array of --enable-plugin names
 #   CLI_ENABLE_ALL — "true" if --enable-all was passed
@@ -365,6 +367,11 @@ function parse_options() {
                 ;;
             --quiet|-q)
                 QUIET=1
+                QUIET_REQUESTED=1
+                ;;
+            --verbose|-v)
+                QUIET=0
+                QUIET_REQUESTED=0
                 ;;
             --help|-h)
                 CMD="help"
@@ -399,7 +406,7 @@ function parse_options() {
     if [ "${CMD}" = "help" ] || [ "${CMD}" = "version" ]; then
         export SANDBOX_NAME SANDBOX_NAME_KIND SANDBOX_PROFILES CMD ARGS PROFILES MODE_OVERRIDE \
                NO_ISOLATE_CONFIG STATIC_PLAYGROUND CONFIG_FLAGS_PROVIDED AUTO_YES ENTER_AFTER_CREATE \
-               STATUS_JSON STATUS_TEST_CHECK CLEAN_ALL QUIET \
+               STATUS_JSON STATUS_TEST_CHECK CLEAN_ALL QUIET QUIET_REQUESTED \
                CLI_MARKETPLACES CLI_PLUGINS CLI_ENABLE_ALL CLEAN_SLATE CLI_ALLOW_EGRESS CLI_ADD_HOST
         if [ -z "${QUIET:-}" ]; then
             QUIET=1
@@ -453,7 +460,7 @@ function parse_options() {
         # (still invalid) operand rather than a mis-placed ai-sandbox flag, so
         # the plain invalid-name error stays the accurate diagnosis there.
         if [ "${opts_terminated}" != "true" ] && [[ "${first_arg}" == -* ]]; then
-            echo "Error: '${first_arg}' is not one of ai-sandbox's pre-command options (--force, --yes/-y, --quiet/-q, --help/-h, --version, --) — ai-sandbox's own pre-command option scanning ends at the first non-option token, and '${first_arg}' was read there as a sandbox name or command word. Put ai-sandbox's own flags after the command word (e.g. 'ai-sandbox <name> <verb> ${first_arg}')." 1>&2
+            echo "Error: '${first_arg}' is not one of ai-sandbox's pre-command options (--force, --yes/-y, --quiet/-q, --verbose/-v, --help/-h, --version, --) — ai-sandbox's own pre-command option scanning ends at the first non-option token, and '${first_arg}' was read there as a sandbox name or command word. Put ai-sandbox's own flags after the command word (e.g. 'ai-sandbox <name> <verb> ${first_arg}')." 1>&2
             exit "${AI_SANDBOX_EXIT_USAGE}"
         fi
 
@@ -669,6 +676,11 @@ function parse_options() {
                 ;;
             --quiet|-q)
                 QUIET=1
+                QUIET_REQUESTED=1
+                ;;
+            --verbose|-v)
+                QUIET=0
+                QUIET_REQUESTED=0
                 ;;
             --help|-h)
                 # ai-sandbox's own help, same as a pre-command `--help`. Stop
@@ -989,6 +1001,6 @@ function parse_options() {
     # subprocess boundary is crossed — same pattern as PROFILES.
     export SANDBOX_NAME SANDBOX_NAME_KIND SANDBOX_PROFILES CMD ARGS PROFILES MODE_OVERRIDE \
            NO_ISOLATE_CONFIG STATIC_PLAYGROUND CONFIG_FLAGS_PROVIDED AUTO_YES ENTER_AFTER_CREATE \
-           STATUS_JSON STATUS_TEST_CHECK CLEAN_ALL QUIET \
+           STATUS_JSON STATUS_TEST_CHECK CLEAN_ALL QUIET QUIET_REQUESTED \
            CLI_MARKETPLACES CLI_PLUGINS CLI_ENABLE_ALL CLEAN_SLATE CLI_ALLOW_EGRESS CLI_ADD_HOST
 }

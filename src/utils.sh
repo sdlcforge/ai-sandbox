@@ -9,6 +9,10 @@
 # parse_options() Phase 5 (src/options.sh) is what actually decides the
 # default (QUIET=0 for `detail`, QUIET=1 otherwise) once it sees this empty.
 export QUIET=
+# 1 only when an explicit -q/--quiet was the last of -q/-v parsed; tells
+# "quiet by request" (silences notice()) apart from "quiet by default".
+# Reset at source time for the same no-leak reason as QUIET.
+export QUIET_REQUESTED=
 
 # Documented exit-code contract (see "Exit codes:" in src/help.sh). Plain
 # assignments, not `readonly`: unit specs re-Include the rollup, and a
@@ -41,6 +45,13 @@ AI_SANDBOX_EXIT_NOT_READY=5
 # output" ever required.
 function qecho() {
     if [ "${QUIET:-1}" = "0" ]; then echo "$@" >&2; fi
+}
+
+# Notice level: shown by default and under -v, suppressed only by an explicit
+# -q/--quiet (QUIET_REQUESTED=1). For things a user must not be left in the
+# dark about (e.g. a multi-minute first image build). Always stderr.
+function notice() {
+    if [ "${QUIET_REQUESTED:-}" != "1" ]; then echo "$@" >&2; fi
 }
 
 # Resolve the directory of a script file, following symlinks to the real location.
@@ -1881,7 +1892,7 @@ function is_build_stale() {
 
 function ensure_image() {
     if ! docker image inspect "${AI_SANDBOX_IMAGE_TAG}" >/dev/null 2>&1; then
-        qecho "Image not found, building..."
+        notice "Image ${AI_SANDBOX_IMAGE_TAG} not found, building... (the first build can take several minutes)"
         # do_build()'s own `docker compose build` prints its buildkit
         # progress straight to stdout with no QUIET awareness of its own
         # (confirmed via a live `start --quiet` stdout capture during the
@@ -1898,7 +1909,7 @@ function ensure_image() {
             do_build >/dev/null
         fi
     elif is_build_stale; then
-        qecho "Build inputs changed since last build, rebuilding..."
+        notice "Build inputs changed since last build, rebuilding image ${AI_SANDBOX_IMAGE_TAG}... (this can take several minutes)"
         if [ "${QUIET:-1}" = "0" ]; then
             do_build
         else

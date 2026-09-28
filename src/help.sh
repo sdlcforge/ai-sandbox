@@ -72,7 +72,8 @@ Per-instance commands (ai-sandbox <name> <command>):
 Options (global):
   --force            Bypass host plugin-conflict pre-flight. Same as AI_SANDBOX_SKIP_PLUGIN_CHECK=1.
   -y, --yes          Skip confirmation prompts before stopping or recreating a container.
-  -q, --quiet        Quieter output.
+  -q, --quiet        Suppress informational output and notices (errors still print).
+  -v, --verbose      Show detailed progress output.
   --version          Print the ai-sandbox version and exit.
 
 Options (detail only):
