@@ -182,15 +182,6 @@ items:
         - cross-repo/origin:flow
         - effort:unspecified
       text: '[src/, docker/, sandbox-volumes] When a profile declares a mount whose destination is nested under the invoking user''s $HOME (for example ${HOME}/.local/share/<something>), Docker materializes the intermediate parent directories -- here $HOME/.local and $HOME/.local/share -- as root-owned (drwxr-xr-x root root) inside the container, because the container''s own init has not yet run as the invoking user when Docker''s mount setup creates them. The invoking uid then cannot create any sibling path under them: mkdir -p $HOME/.local/state/... fails with Permission denied. sandbox-volumes reown does not reach this -- it reowns ~/.config only ("sandbox-volumes: reown config (/Users/zane/.config) -> owner zane"), leaving $HOME/.local root-owned. This is a generic hazard for any profile declaring a mount under $HOME, not specific to one consumer. A consumer can work around it with a non-recursive root-exec chown of the materialized parents, which is what the affected project now does -- but the natural place to fix it is where the mount is composed. Do not recurse into the mount destination itself: its contents correctly reflect the host directory and recursing fights the bind mount.'
-    - title: Three cosmetic CLI leftovers
-      id: 5bp3
-      date: "2026-09-13"
-      tags:
-        - type:enhancement
-        - priority:low
-        - cross-repo/origin:flow
-        - effort:unspecified
-      text: '[src/, bin/ai-sandbox.sh] Three small, independently-reproduced leftovers, each observed on every instance across a long verification pass. (a) <name> delete removes the container, network, and _firewall-handshake volume cleanly, but leaves ~/.cache/ai-sandbox/<instance>/ behind holding a 141-byte docker-compose.generated.yaml; every consumer ends up removing it by hand. (b) instances ls renders a spurious blank-named exited row for each "...-firewall-init-1" sidecar, so the instance count a reader sees is wrong. (c) <name> start prints Recreate / Recreated and genuinely recreates the container rather than restarting the stopped one, even with no configuration change requested -- which means there is no true "restart" verb on this CLI at all, and a caller that expects start to be a no-op against a running instance silently loses whatever was inside it. DECIDED (2026-09-25): (c) scope a real fix, not a documented limitation -- investigate why `docker compose up -d` (src/index.sh:859, no --force-recreate) has Compose recreate a stopped container even absent config drift, then add a stopped-container idempotency path mirroring the existing running-container drift check (running_config_matches(), src/index.sh:812-818). Candidate root causes to check first: generated-compose-file non-determinism (docker-compose.generated.yaml regenerated per invocation) and Compose''s own container config-hash label sensitivity. Needs its own investigation/implementation-plan scope; (a) and (b) remain simple cosmetic fixes, undecided on approach.'
     - title: '[pre-existing, outside this plan] src/tool-ve'
       id: C35w
       date: "2026-09-23"
@@ -301,3 +292,217 @@ items:
         - plan/phase:phase-02-mount-ancestor-guard
         - plan/slug:quiet-mode-mount-guard
       text: '[phase-review, phase-02-mount-ancestor-guard, security-001 — suggestion, non-blocking] The 13 new unit examples in test/unit/profile_installer_spec.sh each assert against one concrete, currently-reserved ancestor path (e.g. "/run", "/var/lib", "${HOME}"). They prove today''s fix rejects today''s specific ancestor set, but none directly exercises the derivation property Requirement 2 and the code comments claim: that a future addition to RESERVED_MOUNT_PREFIXES automatically brings its own ancestors into the rejected set via allReservedDestinations(), with no corresponding edit needed to reservedDestinationBelowAncestor(). That property currently holds only by code inspection (allReservedDestinations() concatenates the live RESERVED_MOUNT_PREFIXES array rather than a hard-coded copy), not by an automated regression test — a future edit that accidentally hard-codes or forks the ancestor set would not be caught until a real ancestor-bypass fixture were added by hand. Optional hardening: add a unit example (or a small Node-level test against the module''s internals) that proves reservedDestinationBelowAncestor()''s output is a pure function of allReservedDestinations()''s current contents, so a future drift would fail CI rather than only being caught by manual review.'
+    - title: Perpetual rebuild once profile YAML newer
+      id: hioY
+      date: "2026-09-25"
+      tags:
+        - type:optimization
+        - priority:low
+        - effort:unspecified
+      text: '[research finding, start-restart-idempotency plan, root-cause-investigation.md] is_build_stale''s staleness check compares source-file mtimes against the image''s own docker inspect .Created timestamp. Once any active profile YAML (or docker/ file) is newer than the first build, EVERY subsequent `start` rebuilds -- because a fully cache-hit BuildKit rebuild does not bump `.Created`, so the mtime comparison keeps finding the image "stale" forever, not just once. This is mostly harmless (a cache-hit rebuild is fast) but means `ensure_image` never stops re-triggering a build after that point. The real risk: if the build cache is ever pruned, that perpetual rebuild produces a NEW image ID, which is a genuine composition change and correctly recreates the container -- but the recreate then looks unrelated to anything the user did (no CLI flag or profile change), which is confusing without this context. Consider tracking build inputs with a content hash / marker rather than a one-shot mtime-vs-.Created comparison, or otherwise breaking the perpetual-restale loop once a cache-hit rebuild confirms no real change.'
+    - title: network.allow label doc mismatch
+      id: 80fo
+      date: "2026-09-25"
+      tags:
+        - type:ambiguity
+        - priority:low
+        - effort:unspecified
+      text: '[research finding, start-restart-idempotency plan, root-cause-investigation.md] docs/ai-sandbox-profiles-spec.md states that a profile''s `network.allow` entries carry their own `ai.sandbox.*` container label, but no such label actually exists in the codebase -- confirmed live: a `network.allow` edit changes Compose''s config-hash and silently recreates the container (see followup on host-side drift-detection gaps), but there is no `ai.sandbox.network-allow`-style label for running_config_matches() (or any comparison) to check against, unlike other config dimensions that follow the documented triad pattern (environment: entry / ai.sandbox.<field> label / running_config_matches() comparison). Either add the missing label (and wire it into the comparison, likely as part of fixing the broader drift-detection gap) or correct the spec doc to stop claiming it exists.'
+    - title: Unset SSH_AUTH_SOCK raw Docker error
+      id: i3hO
+      date: "2026-09-25"
+      tags:
+        - type:bug
+        - priority:low
+        - effort:unspecified
+      text: '[research finding, start-restart-idempotency plan, root-cause-investigation.md] `start`/`enter`/`create` with the host `SSH_AUTH_SOCK` unset fails hard with a raw Docker bind-mount error -- `invalid spec: :/run/ai-sandbox/ssh-auth.sock: empty section between colons` -- rather than a clear ai-sandbox-level error message explaining that an ssh-agent needs to be running (`eval $(ssh-agent) && ssh-add`) on the host first. Low severity (the user''s own ssh-agent is genuinely required, so this isn''t a false failure) but the error is confusing and doesn''t point at the actual remedy the way other preflight checks in this codebase do.'
+    - title: 'Observed, out of scope: a handful of unrelate'
+      id: h4Am
+      date: "2026-09-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:stopped-start-idempotency
+        - plan/slug:start-restart-idempotency
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Observed, out of scope: a handful of unrelated ai-sandbox-* containers/volumes (plugin-install-*, docker-proxy-*, flow-research-*, multi-capability-*, web-search-*) were already present on the host both before and after this task''s runs, presumably leftover from other concurrent/prior spec runs. Not created or touched by this task''s specs; flagging only for visibility since the task doc''s own validation checklist asks to check docker ps -a/docker network ls/docker volume ls.'
+    - title: plan/notes/root-cause-investigation.md docume
+      id: axGE
+      date: "2026-09-26"
+      tags:
+        - type:ambiguity
+        - plan/phase:stopped-start-idempotency
+        - plan/slug:start-restart-idempotency
+        - priority:unspecified
+        - effort:unspecified
+      text: plan/notes/root-cause-investigation.md documents a separate, still-open defect class (host-state inputs — SSH_AUTH_SOCK rotation, ANTHROPIC_API_KEY, volume-maps, plugin dot-dirs, network.allow — silently recreating or bypassing the running-instance consent gate). Explicitly out of this task's scope per the task doc's Purpose and scope; noted here only so it isn't lost.
+    - title: 'Doc link-chain scope: non-doc orphans'
+      id: rPxP
+      date: "2026-09-27"
+      tags:
+        - type:documentation
+        - priority:low
+        - plan/phase:stopped-start-idempotency
+        - plan/slug:start-restart-idempotency
+        - effort:unspecified
+      text: '[phase-review, phase-01-stopped-start-idempotency, link-chain check — minor, non-blocking, pre-existing, unrelated to this phase''s diff] The README-rooted doc reachability check found 3 files structurally unreachable from README.md: .claude/CLAUDE.md (auto-populated claude-mem/Claude-Code memory digest, not authored documentation), .claude/plans/adaptive-tickling-pascal.md (a saved Claude Code plan-mode artifact, referenced from docs/next-steps.md only as inline-code text, not a Markdown link), and test/fixtures/plugins/hello-world-marketplace/plugins/hello-world/skills/hello-world/SKILL.md (a test fixture mimicking a third-party plugin''s SKILL.md). No dangling forward-links were found; the real published doc set (README.md, CLAUDE.md, docs/architecture.md, docs/ai-sandbox-profiles-spec.md, docs/next-steps.md, profiles/README.md) is fully interconnected. None of these three are genuine "forgot to link" gaps — they''re tooling/memory/fixture artifacts that arguably shouldn''t be in scope for a link-chain check at all, the same way plan/ is already excluded. Recommend either explicitly scoping the link-chain check to exclude .claude/ and test/fixtures/ (mirroring the plan/ exclusion), or, if any of these three is meant to be discoverable documentation, linking it properly. No urgency.'
+    - title: test/integration/docker_proxy_fix_ssh_explici
+      id: RA5E
+      date: "2026-09-27"
+      tags:
+        - type:ambiguity
+        - plan/phase:ssh-socket-pinning
+        - plan/slug:start-restart-idempotency
+        - priority:unspecified
+        - effort:unspecified
+      text: test/integration/docker_proxy_fix_ssh_explicit_override_spec.sh fails 2 of 3 examples (docker-proxy label stays 'true' and DOCKER_HOST still resolves after `fix-ssh --profile base` against a docker-capable instance). Reproduced identically against the pre-task base commit (2590148, before any of this task's changes), so this is a pre-existing bug unrelated to SSH pinning — likely in should_force_proxy_label_fallback()/CONFIG_FLAGS_PROVIDED gating for fix-ssh (phase-01-fix-orphaned-sidecar-teardown/005 area), well outside this task's diff. Worth a dedicated followup or bug task.
+    - title: 'warn_if_ssh_mount_stale()''s call site in the '
+      id: cBrn
+      date: "2026-09-27"
+      tags:
+        - type:ambiguity
+        - plan/phase:ssh-socket-pinning
+        - plan/slug:start-restart-idempotency
+        - priority:unspecified
+        - effort:unspecified
+      text: warn_if_ssh_mount_stale()'s call site in the attach arm (src/index.sh) carried the same latent set -e bug independently of this plan — a user attaching to a running container with a genuinely stale SSH mount would previously have hit the same silent-exit-1 failure with no error message. The fix in src/utils.sh (same function) resolves this for attach too, as an incidental side effect not scoped to this task.
+    - title: Independently re-confirms followup hioY (is_b
+      id: VWuw
+      date: "2026-09-27"
+      tags:
+        - type:ambiguity
+        - plan/phase:ssh-socket-pinning
+        - plan/slug:start-restart-idempotency
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Independently re-confirms followup hioY (is_build_stale()''s mtime-vs-.Created staleness check never self-heals after a cache-hit rebuild) with a concrete new reproduction: it causes ssh_socket_pinning_spec.sh''s ''running, recorded socket dead, no drift'' example to fail in this environment because ensure_image() attempts an unwanted rebuild that requires a live SSH_AUTH_SOCK. No new followup filed — hioY already covers this and is already scoped out of this plan; recording the new reproduction evidence for whoever eventually picks up hioY.'
+    - title: The already-known docker_proxy_fix_ssh_explic
+      id: 8r8e
+      date: "2026-09-27"
+      tags:
+        - type:ambiguity
+        - plan/phase:ssh-socket-pinning
+        - plan/slug:start-restart-idempotency
+        - priority:unspecified
+        - effort:unspecified
+      text: The already-known docker_proxy_fix_ssh_explicit_override_spec.sh pre-existing failure (2 of 3 examples, flagged by task 001) reproduced identically; no new action taken.
+    - title: 'SSH pinning: architecture.md drift (2 spots)'
+      id: VsYC
+      date: "2026-09-27"
+      tags:
+        - type:documentation
+        - priority:low
+        - plan/phase:ssh-socket-pinning
+        - plan/slug:start-restart-idempotency
+        - effort:unspecified
+      text: '[phase-review, phase-02-ssh-socket-pinning, correctness + architecture lenses — minor, non-blocking; item (1) resolved by phase-04-doc-updates/001 (docs/architecture.md''s "SSH agent forwarding is decoupled from the host path" section was rewritten around the AI_SANDBOX_SSH_AUTH_SOCK_HOST render-source variable and its per-state selection table) — only item (2) remains open] docs/architecture.md''s "Config persistence and restore" section, "Input vs. derived" invariant (currently ~lines 1763-1768): the general invariant statement that persisted state is "never trusted across invocations" (only ever compared against, never fed from) still does not name select_ssh_render_source()''s "pin-with-liveness-fallback" pattern, which deliberately trusts the recorded container label forward into rendered config for a Running or live-Stopped container — a legitimate, deliberate third pattern (distinct from the existing full-persistence and env/label/comparison-triad patterns) that the doc doesn''t yet describe. Link plan/notes/resolved-design.md''s "SSH render source selection (phase 2)" table.'
+    - title: 'SSH pinning: redundant docker inspect calls'
+      id: Sitq
+      date: "2026-09-27"
+      tags:
+        - type:optimization
+        - priority:low
+        - plan/phase:ssh-socket-pinning
+        - plan/slug:start-restart-idempotency
+        - effort:unspecified
+      text: '[phase-review, phase-02-ssh-socket-pinning, efficiency-001 — minor, non-blocking] On the common idempotent start/enter path, select_ssh_render_source() (src/utils.sh:2050-2057) fetches container .State.Status and the ai.sandbox.ssh-auth-sock-host label via one docker inspect, but is_container_running() then re-fetches .State.Status via its own separate docker inspect, running_config_matches() calls is_container_running() again internally (a third .State.Status fetch) before its own separate multi-field inspect, and warn_if_ssh_mount_stale() -> _ssh_mount_is_fresh() re-fetches the same ssh-auth-sock-host label via a fourth docker inspect. Each round trip costs roughly ~15ms; small in absolute terms next to multi-second container-boot work, but a real redundant-IO pattern. Recommendation (optional, a trade-off against this codebase''s existing per-call-site fresh-fetch preference, e.g. running_config_matches() already re-derives is_container_running() rather than trusting a caller''s prior check): have select_ssh_render_source() cache the state/label it already fetched into internal vars for the remainder of the invocation, consulted by is_container_running() and _ssh_mount_is_fresh() when populated, falling back to their own inspect when unset.'
+    - title: 'SSH pinning: harden label shape check'
+      id: 6PgI
+      date: "2026-09-27"
+      tags:
+        - type:security
+        - priority:low
+        - plan/phase:ssh-socket-pinning
+        - plan/slug:start-restart-idempotency
+        - effort:unspecified
+      text: '[phase-review, phase-02-ssh-socket-pinning, security-001 — suggestion, non-blocking, defense-in-depth not an exploitable gap] select_ssh_render_source() (src/utils.sh:2052-2076) reads the ai.sandbox.ssh-auth-sock-host Docker label back and, for a Running container, re-exports it verbatim as AI_SANDBOX_SSH_AUTH_SOCK_HOST unconditionally (no liveness OR shape check); for a Stopped container it''s used after only a liveness check, never a shape/sanity check. That value is then interpolated unescaped into docker-compose.yaml''s bind-mount entry (${AI_SANDBOX_SSH_AUTH_SOCK_HOST}:/run/ai-sandbox/ssh-auth.sock) — the first place this label''s content is fed back into Compose as authoritative bind-mount data (previously it was only ever a comparison operand in _ssh_mount_is_fresh()). A label value containing a colon (e.g. from a corrupted/tampered label) would shift Docker''s SRC:DST:MODE bind-string parsing rather than failing closed on an implausible path. Not exploitable today (the label''s only writer is this same code path, running as the same local user), but recommend a minimal shape check (reject values containing '':'' or newlines, or require an absolute-path pattern) before trusting the recorded value, falling back to the live socket (same as the existing empty-label branch) when it fails.'
+    - title: 'Harness caveat for later pty checks: the gate'
+      id: dT9z
+      date: "2026-09-27"
+      tags:
+        - type:ambiguity
+        - plan/phase:compose-hash-drift-detection
+        - plan/slug:start-restart-idempotency
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Harness caveat for later pty checks: the gate now follows ensure_image, and followup hioY''s spurious rebuild consumes pty type-ahead before the prompt appears, so a pre-typed answer can be misread as a decline; delaying the input works around it. Task 003''s specs may need this.'
+    - title: Manual pty validation in this sandboxed dispa
+      id: KuGN
+      date: "2026-09-28"
+      tags:
+        - type:ambiguity
+        - plan/phase:compose-hash-drift-detection
+        - plan/slug:start-restart-idempotency
+        - priority:unspecified
+        - effort:unspecified
+      text: Manual pty validation in this sandboxed dispatched-agent session required AI_SANDBOX_SKIP_PLUGIN_CHECK=1 to bypass the host plugin-conflict preflight (multiple host flow-manager claude processes were detected, as expected in this concurrent Flow-dispatch environment). This is environment-specific to the validation session, not a code change, and does not affect the shipped behavior — noting it for visibility per this repo's own documented caveat about dispatched-agent Bash sessions and host-state preflights.
+    - title: Phase 3 task 003 (drift-regression-integratio
+      id: uck3
+      date: "2026-09-28"
+      tags:
+        - type:ambiguity
+        - plan/phase:compose-hash-drift-detection
+        - plan/slug:start-restart-idempotency
+        - priority:unspecified
+        - effort:unspecified
+      text: Phase 3 task 003 (drift-regression-integration-specs), per this task's own Assumptions, is expected to add the durable real-Docker integration-spec proof for this corrected behavior. This task's validation (manual pty check plus the existing integration guards) is deliberately not a substitute for that permanent spec coverage.
+    - title: 'Full make test.integration run: 8 real (FAILE'
+      id: JHyx
+      date: "2026-09-28"
+      tags:
+        - type:ambiguity
+        - plan/phase:compose-hash-drift-detection
+        - plan/slug:start-restart-idempotency
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Full make test.integration run: 8 real (FAILED) examples outside this task''s own file, none caused by this task (this new spec file itself: 0 failures/0 warnings). clean_container_spec.sh (5 examples) is the documented, expected agent-session Keychain failure. ssh_socket_pinning_spec.sh''s ''running-container start is a no-op'' example is the already-documented pre-existing hioY defect from phase-03/002''s own Status section (is_build_stale() rebuilds on every start in this shared Docker host, and that example''s own dead-socket construction makes the incidental build --ssh fail) — reproduced again here, not fixed (out of scope). config_overlay_ownership_spec.sh (''sees a host in-place edit ... read-through survives'') and container_spec.sh (''still allows egress to a default-allow-listed host'', a curl timeout to https://github.com) both sort alphabetically before this task''s own file and share none of its instances/host-state files, so they cannot be side effects of this task; they read as pre-existing environmental flakiness (a real outbound-network timeout and an apparent overlay-refresh timing race) in this shared, multi-worktree Docker host. Not investigated further or fixed, per this task''s test-files-only scope. The remaining 15 WARNED entries across allow_egress_spec.sh, container_spec.sh, flow_tools_provision_spec.sh, host_access_spec.sh, lan_access_spec.sh, network_allow_spec.sh, and web_search_spec.sh are ShellSpec warnings (unasserted stderr/stdout on curl/network-reachability probes to real external/LAN hosts timing out), not example failures, and likewise untouched by and unrelated to this task.'
+    - title: Measured runtime for this task's own file, ru
+      id: wlMQ
+      date: "2026-09-28"
+      tags:
+        - type:ambiguity
+        - plan/phase:compose-hash-drift-detection
+        - plan/slug:start-restart-idempotency
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Measured runtime for this task''s own file, run individually: 292 seconds (57 examples), per Requirement 6''s own ask to report it.'
+    - title: 'Drift predicate: 4 round trips on no-op path'
+      id: ZjSM
+      date: "2026-09-28"
+      tags:
+        - type:optimization
+        - plan/phase:compose-hash-drift-detection
+        - plan/slug:start-restart-idempotency
+        - priority:unspecified
+        - effort:unspecified
+      text: '[phase-review, phase-03-compose-hash-drift-detection, efficiency-001 — suggestion, deliberate per task 001''s own Requirement 2, recorded for visibility only] container_config_drifted() (src/utils.sh:1431-1467) issues 3 Docker/Compose round trips unconditionally, then — only once the hash and image already match, i.e. the single most common invocation (a plain enter/start against an already-correct instance) — calls container_labels_match() as a 4th round trip (a separate 17-field docker inspect), explicitly mandated by task 001''s Requirement 2 "because its fields can explain what differs." That per-field explanation is not actually consumed anywhere in the current diff (no phase-3 task surfaces per-field diff text in a prompt), so today the 4th round trip''s benefit is speculative while its cost is paid on every invocation reaching this point. No change requested against the explicit task-doc mandate; if a future task never ends up consuming the per-field explanation, consider gating that 4th round trip behind whatever feature actually surfaces the mismatching-field text, so the plain compose-hash + image-ID check remains the fast path for the common case.'
+    - title: 'Start/enter arm: 3 uncoalesced inspects'
+      id: RXAD
+      date: "2026-09-28"
+      tags:
+        - type:optimization
+        - plan/phase:compose-hash-drift-detection
+        - plan/slug:start-restart-idempotency
+        - priority:unspecified
+        - effort:unspecified
+      text: '[phase-review, phase-03-compose-hash-drift-detection, efficiency-002 — suggestion, low severity, extends a pre-existing pattern rather than introducing one] In the reordered start/enter arm (src/index.sh:846-853), cleanup_stale_container() (unchanged) issues its own docker inspect -f ''{{.State.Status}}''; container_config_drifted() issues a separate docker inspect for .Image + the compose-hash label; and is_container_running() (newly called at this position) issues a third docker inspect -f ''{{.State.Status}}'' against the same container, duplicating the field cleanup_stale_container() already fetched. Not recommending folding .State.Status into container_config_drifted()''s format string (that would blur its documented single-purpose, reusable-for-both-states contract for a one-round-trip saving, per task 002''s own Design note calling for "container_config_drifted and is_container_running once each"). The lower-risk opportunity: have cleanup_stale_container() hand its already-fetched status string back to its caller (return value or exported variable) so the immediately-following is_container_running() call can reuse it instead of re-querying Docker for the same field.'
+    - title: Sidecar-drop abort fails open on inspect err
+      id: 7Xsg
+      date: "2026-09-28"
+      tags:
+        - type:security
+        - plan/phase:compose-hash-drift-detection
+        - plan/slug:start-restart-idempotency
+        - priority:unspecified
+        - effort:unspecified
+      text: '[phase-review, phase-03-compose-hash-drift-detection, security-001 — minor, medium confidence] In start_consent_gate()''s stopped-decline branch (src/utils.sh), the new sidecar-drop abort condition uses is_docker_proxy_label_true() directly as a boolean predicate. That function''s own docker-inspect failure ("2>/dev/null || return 1") is indistinguishable from "the container genuinely has no docker-proxy sidecar" — both silently yield false. A transient docker-inspect failure at exactly this call site therefore causes the abort condition to be missed, falling through to the old, still-present START_UP_MODE=keep path and reproducing the exact "up -d --no-recreate --remove-orphans tears down the sidecar out from under the unchanged container" regression phase-03/004 exists to close. This is the opposite failure-mode discipline from the sibling container_config_drifted() predicate (same file, phase-03/001), which explicitly fails toward drift/prompt (and prints a warn: line) on an inspect failure. Impact is availability-only (a container needing manual recreation), not confidentiality/privilege-escalation, and the window is narrow (a docker daemon hiccup at exactly this call). Recommendation: give is_docker_proxy_label_true() (or a wrapper used only at this call site) a way to distinguish "inspected, label absent/false" from "inspect itself failed," and treat the latter the same way container_config_drifted() does — fail toward the abort and print a one-line warn: to stderr — rather than silently falling through to keep. Also worth documenting this specific failure mode in start_consent_gate()''s header comment alongside its other two "Returns 1" conditions.'
+    - title: 2-arg fast-path drift_rc off-by conflation
+      id: teFf
+      date: "2026-09-28"
+      tags:
+        - type:bug
+        - plan/phase:compose-hash-drift-detection
+        - plan/slug:start-restart-idempotency
+        - priority:unspecified
+        - effort:unspecified
+      text: '[phase-review, phase-03-compose-hash-drift-detection, correctness-004 — minor, low confidence; converted from an attempted immediate dispatch-simple-task fix that correctly halted] should_reset_firewall_handshake()''s two-argument fast path in src/utils.sh computes `! { [ "$1" = "true" ] && [ "$2" -ne 0 ]; }` (or equivalent), treating any nonzero $2 (container_config_drifted()''s drift_rc: 0=drift, 1=no drift, 2=no container) as "no drift" — conflating "no drift" (1) with "no container" (2). The zero-argument form''s equivalent expression cannot itself observe that (running, no-container) combination, so this is latent, not currently reachable (src/index.sh always derives its $1/$2 pair from is_container_running/container_config_drifted sampled against the same real container state). Recommendation: change the condition to explicitly check `[ "$2" -eq 1 ]` (no-drift) instead of `[ "$2" -ne 0 ]`. NOTE: this code lives only on the plan/start-restart-idempotency plan branch (phase-03 tasks 001/002/004''s work) — it does not exist on main yet. Do not dispatch a plan-less/ad-hoc fix against main; either fix it as part of this same plan (e.g. folded into whichever task or a follow-up task still touches src/utils.sh before merge) or pick it up as an ordinary main-branch followup once the plan''s phase-03 work has landed on main via plan close-out.'
