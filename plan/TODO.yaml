@@ -11,7 +11,7 @@ phases:
           slug: capability-classifier
           title: Build Capability Classifier For Loaded Plugins, MCP Servers And Hooks
           path: phase-01-capability-preflight/001-capability-classifier.md
-          done: false
+          done: true
           tier: sonnet-med
           digest: Added src/plugin-safety.sh with classify_loaded_ai_extensions and helpers per design note (scan sources, precedence, ids, class rules, allow/deny with official-marketplace verification, shared-path derivation, TSV output) plus plugin_worker_matches helper (reads PID COMMAND on stdin, excludes no PIDs; task 003 must do self/parent filtering) and a 40-example spec. Shared ~/.config uses fixed $HOME/.config, not XDG_CONFIG_HOME. Lint clean; 993 unit examples, 0 failures.
           git:
