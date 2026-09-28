@@ -54,7 +54,7 @@ phases:
             branch: plan/cli-sanity-01-004
             commit:
                 - 0b3ea52
-            merge: null
+            merge: b882a5ba67a65f0830eddd2fa615145129be92f7
         - number: 5
           slug: run-plugin-preflight-on-create-and-fix-ssh
           title: Run Plugin Preflight On Create And Fix SSH
