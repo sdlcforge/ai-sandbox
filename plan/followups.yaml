@@ -426,16 +426,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Harness caveat for later pty checks: the gate now follows ensure_image, and followup hioY''s spurious rebuild consumes pty type-ahead before the prompt appears, so a pre-typed answer can be misread as a decline; delaying the input works around it. Task 003''s specs may need this.'
-    - title: 'Docs such as docs/architecture.md, which may '
-      id: 5lwy
-      date: "2026-09-27"
-      tags:
-        - type:ambiguity
-        - plan/phase:compose-hash-drift-detection
-        - plan/slug:start-restart-idempotency
-        - priority:unspecified
-        - effort:unspecified
-      text: Docs such as docs/architecture.md, which may describe the old running-only gate, were left for phase 4 (doc updates); not checked or edited here.
     - title: Manual pty validation in this sandboxed dispa
       id: KuGN
       date: "2026-09-28"
