@@ -18,7 +18,7 @@ phases:
             branch: plan/ssh-pinning-followups-01-001
             commit:
                 - 0daa688
-            merge: null
+            merge: 7f99929fe355cda8098dfecbcf58c4d506ea8143
     - number: 2
       slug: ssh-render-source-doc
       title: Document SSH Render Source Pattern
