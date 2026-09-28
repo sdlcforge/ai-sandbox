@@ -145,16 +145,6 @@ items:
         - cross-repo/origin:flow
         - effort:unspecified
       text: '[docker/, cont-init.d/11-flow-tools-provision] The 11-flow-tools-provision cont-init stage fails when the mounted marketplace-source directory is a secondary git worktree (its .git is a file, not a directory), emitting "Error: ... is a secondary git worktree checkout (its .git is a file, not a directory). Run this from the canonical (non-worktree) checkout instead." and then "warn: provisioning failed for marketplace <name>." The stage exits 0, so this is warn-not-fail and does not block a container -- but it is the one thing that stage is load-bearing for, so a consumer''s own launcher is silently absent from the PATH of an interactive container shell (<instance> enter / attach) on any host whose marketplace snapshot happens to be a worktree checkout. Reproduced on every boot of every instance on such a host.'
-    - title: config_overlay_ownership_spec.sh's bounded-po
-      id: 6QWU
-      date: "2026-09-23"
-      tags:
-        - type:ambiguity
-        - plan/phase:decided-followup-fixes
-        - plan/slug:decided-followups
-        - priority:unspecified
-        - effort:unspecified
-      text: config_overlay_ownership_spec.sh's bounded-poll workaround is now redundant (the launcher already waits for the full chain) but still correct; left alone to keep this task's diff scoped — candidate for a follow-up cleanup task.
     - title: Doubled docker exec on stale-marker poll
       id: HgH0
       date: "2026-09-23"
