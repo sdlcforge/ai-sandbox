@@ -18,7 +18,7 @@ phases:
             branch: plan/plugin-safety-preflight-01-001
             commit:
                 - 028829d57edb1b97962c826d37801c9c058841f1
-            merge: null
+            merge: 15201341a56b636b9c0219c4e705a67f30c2745c
         - number: 2
           slug: allow-plugin-acknowledgements
           title: Add Allow-Plugin Flag And Persisted Acknowledgements
