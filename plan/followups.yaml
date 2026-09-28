@@ -366,16 +366,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: warn_if_ssh_mount_stale()'s call site in the attach arm (src/index.sh) carried the same latent set -e bug independently of this plan — a user attaching to a running container with a genuinely stale SSH mount would previously have hit the same silent-exit-1 failure with no error message. The fix in src/utils.sh (same function) resolves this for attach too, as an incidental side effect not scoped to this task.
-    - title: 'docs/architecture.md''s ''SSH agent forwarding '
-      id: bn3o
-      date: "2026-09-27"
-      tags:
-        - type:ambiguity
-        - plan/phase:ssh-socket-pinning
-        - plan/slug:start-restart-idempotency
-        - priority:unspecified
-        - effort:unspecified
-      text: 'docs/architecture.md''s ''SSH agent forwarding is decoupled from the host path'' section now slightly understates the mechanism (''docker-compose.yaml bind-mounts the host''s current socket'' is no longer quite true for an existing container). Not touched here: plan/phase-04-doc-updates/001-update-architecture-docs.md already exists as a dedicated future task for this exact class of drift.'
     - title: Independently re-confirms followup hioY (is_b
       id: VWuw
       date: "2026-09-27"
