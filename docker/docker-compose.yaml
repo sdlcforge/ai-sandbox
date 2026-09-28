@@ -6,6 +6,15 @@ services:
       dockerfile: ${AI_SANDBOX_DOCKERFILE:-Dockerfile}
       additional_contexts:
         tool-cache: ${TOOL_CACHE_DIR}
+      # Bakes the current build-inputs content hash onto the built IMAGE
+      # (distinct from the container-level `labels:` block below, which
+      # records the running container's config). do_build() (src/utils.sh)
+      # computes and exports BUILD_INPUTS_HASH right before this build runs;
+      # is_build_stale() reads this label back via `docker image inspect` on
+      # every later staleness check instead of comparing file mtimes against
+      # the image's own `.Created` timestamp (followup hioY).
+      labels:
+        ai.sandbox.build-inputs-hash: "${BUILD_INPUTS_HASH:-}"
       args:
         # Host environment variables
         HOST_ARCH: ${HOST_ARCH}

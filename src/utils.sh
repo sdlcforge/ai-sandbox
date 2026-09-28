@@ -1670,15 +1670,74 @@ function variant_image_tag() {
     printf 'ai-sandbox:%s\n' "$(profile_image_suffix)"
 }
 
+# Echoes a single deterministic sha256 hex digest over the current content of
+# every build input is_build_stale() (below) checks: the docker/ tree, the
+# assembled Dockerfile (when PROFILE_ASSEMBLED_DOCKERFILE is set), and each
+# profile input file (when PROFILE_INPUT_FILES is set) -- the exact same file
+# set the old mtime-based check walked, just hashed instead of stat'd.
+#
+# Recipe: collect the candidate paths (NUL-delimited, so filenames with
+# spaces/newlines can't corrupt the listing), sort them for traversal-order
+# stability, hash all of them in a single batched `shasum -a 256`/`cksum`
+# invocation (falling back to `cksum` when shasum is unavailable, matching
+# profile_image_suffix()'s own fallback above) rather than forking one
+# process per file -- a per-file loop measured at ~1.2s for this project's
+# ~40-file docker/ tree (almost entirely process-fork overhead, not hashing
+# work), against ~0.08s batched, and this runs on every is_build_stale()
+# check (i.e. every start/enter/create), not just on an actual rebuild -- and
+# reduce that combined listing down to one digest. Content-based, so an edit
+# that doesn't actually change a file's bytes (e.g. a touch, or a save with
+# no changes) does not move the hash.
+function compute_build_inputs_hash() {
+    local hash_cmd
+    if command -v shasum >/dev/null 2>&1; then
+        hash_cmd=(shasum -a 256)
+    else
+        hash_cmd=(cksum)
+    fi
+
+    {
+        find "${PROJECT_ROOT}/docker" -type f -print0 2>/dev/null
+
+        if [[ -n "${PROFILE_ASSEMBLED_DOCKERFILE:-}" && -f "${PROFILE_ASSEMBLED_DOCKERFILE}" ]]; then
+            printf '%s\0' "${PROFILE_ASSEMBLED_DOCKERFILE}"
+        fi
+
+        if [[ -n "${PROFILE_INPUT_FILES:-}" ]]; then
+            while IFS= read -r input_file; do
+                [[ -z "${input_file}" ]] && continue
+                [[ -f "${input_file}" ]] && printf '%s\0' "${input_file}"
+            done <<< "${PROFILE_INPUT_FILES}"
+        fi
+    } | sort -z | xargs -0 "${hash_cmd[@]}" | "${hash_cmd[@]}" | awk '{print $1}'
+}
+
 # Return 0 (stale) if the variant image is missing, its stored profile hash
-# label differs from the current PROFILE_COMPOSITION_HASH, or any input file
-# (docker/ tree, assembled Dockerfile, or profile input files) is newer than
-# the image's creation timestamp. Return 1 (fresh) otherwise.
+# label differs from the current PROFILE_COMPOSITION_HASH, or its stored
+# build-inputs-hash label differs from compute_build_inputs_hash()'s current
+# value. Return 1 (fresh) otherwise.
 #
 # Profile-hash label check: the label ai.sandbox.profile-hash is written into
 # the assembled Dockerfile by assemble-dockerfile.sh at build time. If the hash
 # stored in the image does not match the current PROFILE_COMPOSITION_HASH the
 # image was built from a different composition and must be rebuilt.
+#
+# Build-inputs-hash label check (followup hioY): this used to compare each
+# build input's mtime against the image's own `.Created` timestamp. That
+# broke permanently once BuildKit was involved: a fully cache-hit `build`
+# resolves to the same layers and does NOT bump `.Created`, so once any
+# tracked file's mtime crossed the original build's `.Created` value, this
+# check kept reporting "stale" on every single subsequent call forever, not
+# just once. Comparing a content hash instead is self-healing regardless of
+# build-cache state -- identical content always hashes identically, whether
+# or not `.Created` ever moved. do_build() (below) computes and labels the
+# image with this same hash at build time via BUILD_INPUTS_HASH (read by
+# docker/docker-compose.yaml's `build.labels`).
+#
+# Transition: an image built before this fix carries no
+# ai.sandbox.build-inputs-hash label at all (empty stored_hash). Treat that
+# the same as a mismatch -- stale exactly once, which forces the rebuild that
+# backfills the label; every check after that compares hashes normally.
 #
 # PROFILE_INPUT_FILES contract (set by Task 004's profile resolution phase):
 #   A newline-delimited list of absolute paths to profile YAML files and the src
@@ -1689,64 +1748,30 @@ function variant_image_tag() {
 #   sourced in Task 004): absolute path to the assembled Dockerfile. Checked in
 #   addition to docker/ when set and the path is outside docker/.
 function is_build_stale() {
-    local tag created tmp newer
+    local tag stored_profile_hash stored_hash current_hash
     tag="${AI_SANDBOX_IMAGE_TAG}"
-    created="$(docker image inspect --format='{{.Created}}' "${tag}" 2>/dev/null)" || return 0
+    docker image inspect "${tag}" >/dev/null 2>&1 || return 0
 
     # If a composition hash is known, verify the image was built from the same
-    # composition. A hash mismatch means the image is stale regardless of mtimes.
+    # composition. A hash mismatch means the image is stale regardless of the
+    # build-inputs hash below.
     if [[ -n "${PROFILE_COMPOSITION_HASH:-}" ]]; then
-        local stored_hash
-        stored_hash="$(docker image inspect \
+        stored_profile_hash="$(docker image inspect \
             --format '{{index .Config.Labels "ai.sandbox.profile-hash"}}' \
             "${tag}" 2>/dev/null)" || true
-        if [[ "${stored_hash}" != "${PROFILE_COMPOSITION_HASH}" ]]; then
+        if [[ "${stored_profile_hash}" != "${PROFILE_COMPOSITION_HASH}" ]]; then
             return 0  # stale: composition changed
         fi
     fi
 
-    tmp="$(mktemp)"
-    # touch -d accepts ISO 8601 on macOS (BSD) and Linux (GNU). On failure,
-    # treat as stale to force a rebuild rather than silently skipping.
-    if ! touch -d "${created}" "${tmp}" 2>/dev/null; then
-        rm -f "${tmp}"
-        return 0
+    stored_hash="$(docker image inspect \
+        --format '{{index .Config.Labels "ai.sandbox.build-inputs-hash"}}' \
+        "${tag}" 2>/dev/null)" || true
+    current_hash="$(compute_build_inputs_hash)"
+    if [[ -z "${stored_hash}" || "${stored_hash}" != "${current_hash}" ]]; then
+        return 0  # stale: build inputs changed, or a pre-upgrade image with no label
     fi
 
-    # Check docker/ tree (existing behavior).
-    newer="$(find "${PROJECT_ROOT}/docker" -type f -newer "${tmp}" -print -quit 2>/dev/null)"
-    if [[ -n "${newer}" ]]; then
-        rm -f "${tmp}"
-        return 0  # stale: docker/ file changed
-    fi
-
-    # Check the assembled Dockerfile when it lives outside docker/ (it may be in
-    # the XDG cache dir). PROFILE_ASSEMBLED_DOCKERFILE is set by profile-installer
-    # output sourced in Task 004's profile resolution phase.
-    if [[ -n "${PROFILE_ASSEMBLED_DOCKERFILE:-}" && -f "${PROFILE_ASSEMBLED_DOCKERFILE}" ]]; then
-        newer="$(find "${PROFILE_ASSEMBLED_DOCKERFILE}" -newer "${tmp}" -print -quit 2>/dev/null)"
-        if [[ -n "${newer}" ]]; then
-            rm -f "${tmp}"
-            return 0  # stale: assembled Dockerfile changed
-        fi
-    fi
-
-    # Check profile YAML files and their referenced src files. PROFILE_INPUT_FILES
-    # is a newline-delimited list of absolute paths exported by Task 004 from the
-    # installer's paths block output. When unset, skip (non-profile / legacy path).
-    if [[ -n "${PROFILE_INPUT_FILES:-}" ]]; then
-        while IFS= read -r input_file; do
-            [[ -z "${input_file}" ]] && continue
-            [[ ! -f "${input_file}" ]] && continue
-            newer="$(find "${input_file}" -newer "${tmp}" -print -quit 2>/dev/null)"
-            if [[ -n "${newer}" ]]; then
-                rm -f "${tmp}"
-                return 0  # stale: a profile input file changed
-            fi
-        done <<< "${PROFILE_INPUT_FILES}"
-    fi
-
-    rm -f "${tmp}"
     return 1  # fresh
 }
 
@@ -1780,6 +1805,12 @@ function ensure_image() {
 
 function do_build() {
     docker image rm -f "${AI_SANDBOX_IMAGE_TAG}" >/dev/null 2>&1 || true
+    # Recompute the build-inputs content hash right before building and export
+    # it so docker/docker-compose.yaml's `build.labels` block can bake it into
+    # the built image as ai.sandbox.build-inputs-hash. is_build_stale() (above)
+    # compares against this label on every later check -- see followup hioY.
+    export BUILD_INPUTS_HASH
+    BUILD_INPUTS_HASH="$(compute_build_inputs_hash)"
     # -p "${COMPOSE_PROJECT}" scopes the build to this instance's compose
     # project, matching every other compose invocation in the codebase (e.g.
     # start_shell() above, src/index.sh, src/create.sh) -- without it, this

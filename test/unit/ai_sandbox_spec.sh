@@ -549,10 +549,16 @@ Describe 'ai-sandbox.sh'
       export TOOL_CACHE_DIR="$(mktemp -d)"
       export AI_SANDBOX_IMAGE_TAG="ai-sandbox:profile-test"
       export COMPOSE_PROJECT="ai-sandbox-flow-rook"
+      # do_build() (called on the missing-image path below) now computes a
+      # build-inputs content hash via compute_build_inputs_hash(), which
+      # reads PROJECT_ROOT/docker -- set it here so that call doesn't trip
+      # `set -u` on an unset PROJECT_ROOT (followup hioY).
+      export PROJECT_ROOT="$(mktemp -d)"
+      mkdir -p "${PROJECT_ROOT}/docker"
       unset PROFILE_COMPOSITION_HASH
     }
     cleanup() {
-      rm -rf "$TOOL_CACHE_DIR"
+      rm -rf "$TOOL_CACHE_DIR" "$PROJECT_ROOT"
     }
     Before 'setup'
     After 'cleanup'
@@ -602,6 +608,17 @@ Describe 'ai-sandbox.sh'
   End
 
   Describe 'do_build()'
+    setup() {
+      export PROJECT_ROOT="$(mktemp -d)"
+      mkdir -p "${PROJECT_ROOT}/docker"
+      printf 'FROM scratch\n' > "${PROJECT_ROOT}/docker/Dockerfile"
+    }
+    cleanup() {
+      rm -rf "$PROJECT_ROOT"
+    }
+    Before 'setup'
+    After 'cleanup'
+
     It 'scopes the build to the current compose project (regression: missing -p flag)'
       # Without -p "${COMPOSE_PROJECT}", build resolves against Compose's
       # default project-name derivation instead of the named instance's
@@ -619,6 +636,27 @@ Describe 'ai-sandbox.sh'
       }
       When call do_build
       The output should include 'compose -p ai-sandbox-flow-rook -f docker-compose.yaml build'
+    End
+
+    # followup hioY: docker/docker-compose.yaml's `build.labels` block reads
+    # BUILD_INPUTS_HASH from the environment to bake ai.sandbox.build-inputs-hash
+    # onto the built image. do_build() must export a fresh, non-empty value
+    # before invoking `docker compose build` on every call, since is_build_stale()
+    # compares against exactly this value on the next check.
+    It 'exports a non-empty BUILD_INPUTS_HASH before invoking the build'
+      AI_SANDBOX_IMAGE_TAG="ai-sandbox:profile-test"
+      COMPOSE_FILES="-f docker-compose.yaml"
+      COMPOSE_PROJECT="ai-sandbox-flow-rook"
+      SSH_AUTH_SOCK="/tmp/ssh"
+      unset BUILD_INPUTS_HASH
+      docker() {
+        case "$1" in
+          image) [ "$2" = "rm" ] && return 0 ;;
+          compose) printf '%s\n' "${BUILD_INPUTS_HASH}" ;;
+        esac
+      }
+      When call do_build
+      The output should not eq ''
     End
   End
 
@@ -5452,6 +5490,57 @@ EOF
     End
   End
 
+  Describe 'compute_build_inputs_hash()'
+    setup() {
+      export PROJECT_ROOT="$(mktemp -d)"
+      mkdir -p "${PROJECT_ROOT}/docker"
+      unset PROFILE_INPUT_FILES
+      unset PROFILE_ASSEMBLED_DOCKERFILE
+    }
+    cleanup() {
+      rm -rf "$PROJECT_ROOT"
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'is unaffected by touching a docker/ file without changing its content (regression: followup hioY)'
+      printf 'FROM scratch\n' > "${PROJECT_ROOT}/docker/Dockerfile"
+      before_hash="$(compute_build_inputs_hash)"
+      # Bump the mtime far into the future without touching the content -- a
+      # cache-hit rebuild's own effect on the filesystem, roughly. The mtime
+      # comparison this replaces would have flagged this as stale forever;
+      # the content hash must not move.
+      touch -d '2099-01-01T00:00:00Z' "${PROJECT_ROOT}/docker/Dockerfile"
+      When call compute_build_inputs_hash
+      The output should eq "${before_hash}"
+    End
+
+    It 'changes when a docker/ file content actually changes'
+      printf 'FROM scratch\n' > "${PROJECT_ROOT}/docker/Dockerfile"
+      before_hash="$(compute_build_inputs_hash)"
+      printf 'FROM debian\n' > "${PROJECT_ROOT}/docker/Dockerfile"
+      When call compute_build_inputs_hash
+      The output should not eq "${before_hash}"
+    End
+
+    It 'changes when a PROFILE_INPUT_FILES entry content changes'
+      input_file="${PROJECT_ROOT}/profile-input.yaml"
+      printf 'name: original\n' > "${input_file}"
+      PROFILE_INPUT_FILES="${input_file}"
+      before_hash="$(compute_build_inputs_hash)"
+      printf 'name: changed\n' > "${input_file}"
+      When call compute_build_inputs_hash
+      The output should not eq "${before_hash}"
+    End
+
+    It 'is deterministic across repeated calls with unchanged inputs'
+      printf 'FROM scratch\n' > "${PROJECT_ROOT}/docker/Dockerfile"
+      before_hash="$(compute_build_inputs_hash)"
+      When call compute_build_inputs_hash
+      The output should eq "${before_hash}"
+    End
+  End
+
   Describe 'is_build_stale()'
     setup() {
       export PROJECT_ROOT="$(mktemp -d)"
@@ -5477,25 +5566,78 @@ EOF
       The status should be success
     End
 
-    It 'returns fresh when image is newer than all docker/ files'
-      # Create an old source file, then claim the image was built "now".
-      touch -t 202001010000 "${PROJECT_ROOT}/docker/Dockerfile"
-      # RFC3339 timestamp well in the future of the source file.
+    It 'returns fresh when the stored build-inputs-hash label matches the current hash'
+      touch "${PROJECT_ROOT}/docker/Dockerfile"
+      expected_hash="$(compute_build_inputs_hash)"
       docker() {
         case "$1 $2" in
-          "image inspect") echo "2099-01-01T00:00:00Z" ;;
+          "image inspect")
+            if [[ "$*" == *"build-inputs-hash"* ]]; then
+              echo "${expected_hash}"
+            else
+              return 0  # bare existence check
+            fi
+            ;;
         esac
       }
       When call is_build_stale
       The status should be failure
     End
 
-    It 'returns stale when a docker/ file is newer than the image'
+    It 'returns stale when a docker/ file changed since the stored build-inputs-hash label was written'
       touch "${PROJECT_ROOT}/docker/Dockerfile"
-      # Image "created" back in 2000 → source file is newer.
       docker() {
         case "$1 $2" in
-          "image inspect") echo "2000-01-01T00:00:00Z" ;;
+          "image inspect")
+            if [[ "$*" == *"build-inputs-hash"* ]]; then
+              echo "0000000000000000000000000000000000000000000000000000000000000000"
+            else
+              return 0
+            fi
+            ;;
+        esac
+      }
+      When call is_build_stale
+      The status should be success
+    End
+
+    # Regression for followup hioY: a fully cache-hit BuildKit rebuild never
+    # bumps the image's own `.Created` timestamp, so the old mtime-vs-.Created
+    # comparison kept reporting "stale" forever once any tracked file's mtime
+    # crossed the original build's `.Created` value. The hash comparison must
+    # stay "fresh" here even though the docker/ file's mtime is now far newer
+    # than any plausible `.Created` value -- is_build_stale() no longer reads
+    # `.Created` at all.
+    It "is self-healing regardless of file mtimes once the build-inputs hash matches (regression: perpetual rebuild, followup hioY)"
+      touch "${PROJECT_ROOT}/docker/Dockerfile"
+      expected_hash="$(compute_build_inputs_hash)"
+      touch -d '2099-01-01T00:00:00Z' "${PROJECT_ROOT}/docker/Dockerfile"
+      docker() {
+        case "$1 $2" in
+          "image inspect")
+            if [[ "$*" == *"build-inputs-hash"* ]]; then
+              echo "${expected_hash}"
+            else
+              return 0
+            fi
+            ;;
+        esac
+      }
+      When call is_build_stale
+      The status should be failure
+    End
+
+    It 'returns stale (exactly once, to backfill) when the image has no build-inputs-hash label (pre-upgrade image)'
+      touch "${PROJECT_ROOT}/docker/Dockerfile"
+      docker() {
+        case "$1 $2" in
+          "image inspect")
+            if [[ "$*" == *"build-inputs-hash"* ]]; then
+              echo ""  # no label -- image built before this fix
+            else
+              return 0
+            fi
+            ;;
         esac
       }
       When call is_build_stale
@@ -5503,18 +5645,14 @@ EOF
     End
 
     It 'returns stale when profile hash in image label differs from current'
-      touch -t 202001010000 "${PROJECT_ROOT}/docker/Dockerfile"
       PROFILE_COMPOSITION_HASH=newHash8
       docker() {
         case "$1 $2" in
           "image inspect")
-            # First call: .Created timestamp; second call: label value.
-            # Both cases are caught by "image inspect" — the label call returns
-            # a different (stale) hash to trigger the staleness check.
             if [[ "$*" == *"profile-hash"* ]]; then
               echo "oldHash8"
             else
-              echo "2099-01-01T00:00:00Z"
+              return 0
             fi
             ;;
         esac
@@ -5523,16 +5661,19 @@ EOF
       The status should be success
     End
 
-    It 'returns fresh when profile hash matches and no files changed'
-      touch -t 202001010000 "${PROJECT_ROOT}/docker/Dockerfile"
+    It 'returns fresh when profile hash matches and build-inputs hash matches'
+      touch "${PROJECT_ROOT}/docker/Dockerfile"
       PROFILE_COMPOSITION_HASH=a1b2c3d4
+      expected_hash="$(compute_build_inputs_hash)"
       docker() {
         case "$1 $2" in
           "image inspect")
             if [[ "$*" == *"profile-hash"* ]]; then
               echo "a1b2c3d4"
+            elif [[ "$*" == *"build-inputs-hash"* ]]; then
+              echo "${expected_hash}"
             else
-              echo "2099-01-01T00:00:00Z"
+              return 0
             fi
             ;;
         esac
@@ -5541,13 +5682,19 @@ EOF
       The status should be failure
     End
 
-    It 'returns stale when a PROFILE_INPUT_FILES entry is newer than the image'
+    It 'returns stale when a PROFILE_INPUT_FILES entry changed since the stored build-inputs-hash label was written'
       input_file="${PROJECT_ROOT}/profile-input.yaml"
-      touch "${input_file}"
+      printf 'name: original\n' > "${input_file}"
       PROFILE_INPUT_FILES="${input_file}"
       docker() {
         case "$1 $2" in
-          "image inspect") echo "2000-01-01T00:00:00Z" ;;
+          "image inspect")
+            if [[ "$*" == *"build-inputs-hash"* ]]; then
+              echo "0000000000000000000000000000000000000000000000000000000000000000"
+            else
+              return 0
+            fi
+            ;;
         esac
       }
       When call is_build_stale
