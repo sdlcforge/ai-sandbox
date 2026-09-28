@@ -35,7 +35,7 @@ phases:
           slug: add-version-flag
           title: Add Version Flag
           path: phase-01-cli-sanity/003-add-version-flag.md
-          done: false
+          done: true
           tier: haiku-med
           digest: 'Added ai-sandbox --version (reads package.json at runtime via sed; no docker/jq/node needed): recognized in option prescan and post-command scan, short-circuits before docker preflight, passes through for forwarding verbs; factored resolve_script_dir() helper; help text and unit tests added.'
           git:
