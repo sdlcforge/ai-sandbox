@@ -113,6 +113,6 @@ phases:
           done: false
           tier: sonnet-high
           git:
-            branch: null
+            branch: plan/start-restart-idempotency-04-001
             commit: []
             merge: null
