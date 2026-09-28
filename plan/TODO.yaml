@@ -79,7 +79,7 @@ phases:
             branch: plan/cli-sanity-01-006
             commit:
                 - 767ece4
-            merge: null
+            merge: f6e09969d8df5f26e8fcb802bdfc66a1c3fbeba5
         - number: 7
           slug: scope-clean-to-instance
           title: Scope Clean To Instance
