@@ -23,7 +23,7 @@ phases:
           slug: allow-plugin-acknowledgements
           title: Add Allow-Plugin Flag And Persisted Acknowledgements
           path: phase-01-capability-preflight/002-allow-plugin-acknowledgements.md
-          done: false
+          done: true
           tier: sonnet-high
           digest: Added --allow-plugin parsing, is_valid_plugin_ack_id validator and acknowledgement store functions; removed --force from options, help and unit tests. Two post-command --force positions (after a non-forwarding verb, after the created name) are not parse errors because the parser passes unknown post-command flags through as ARGS; --force before the name/noun exits 2. --allow-plugin does not set CONFIG_FLAGS_PROVIDED. build, lint, 1035 unit examples pass.
           git:
