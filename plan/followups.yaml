@@ -128,3 +128,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: Interpreter option scan in _classify_host_ai_processes cannot distinguish option arguments from scripts (e.g. `node --require x script.js` takes `x` as identity); known limitation of the stated matching rule, in src/plugin-conflicts.sh.
+    - title: Flow test stubs like `bash .../flow-test-XXXX
+      id: Dz8h
+      date: "2026-09-28"
+      tags:
+        - type:ambiguity
+        - plan/phase:cli-sanity
+        - plan/slug:cli-sanity
+        - priority:unspecified
+        - effort:unspecified
+      text: Flow test stubs like `bash .../flow-test-XXXX/bin/claude` are matched as claude processes per spec (src/plugin-conflicts.sh); informational.
