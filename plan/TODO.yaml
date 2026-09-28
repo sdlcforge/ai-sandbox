@@ -86,3 +86,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 9
+          slug: reconcile-readme-and-help
+          title: Reconcile README And Help
+          path: phase-01-cli-sanity/009-reconcile-readme-and-help.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
