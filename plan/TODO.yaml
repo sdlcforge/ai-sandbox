@@ -76,7 +76,8 @@ phases:
           tier: sonnet-med
           git:
             branch: plan/cli-sanity-01-006
-            commit: []
+            commit:
+                - 767ece4
             merge: null
         - number: 7
           slug: scope-clean-to-instance
