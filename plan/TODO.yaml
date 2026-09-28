@@ -50,7 +50,7 @@ phases:
           done: false
           tier: sonnet-low
           git:
-            branch: null
+            branch: plan/plugin-safety-preflight-01-004
             commit: []
             merge: null
     - number: 2
