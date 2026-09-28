@@ -46,3 +46,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 5
+          slug: run-plugin-preflight-on-create-and-fix-ssh
+          title: Run Plugin Preflight On Create And Fix SSH
+          path: phase-01-cli-sanity/005-run-plugin-preflight-on-create-and-fix-ssh.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
