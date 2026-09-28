@@ -112,7 +112,8 @@ phases:
           tier: sonnet-med
           git:
             branch: plan/cli-sanity-01-009
-            commit: []
+            commit:
+                - 179b10b
             merge: null
     - number: 2
       slug: doc-updates
