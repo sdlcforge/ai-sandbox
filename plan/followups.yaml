@@ -188,3 +188,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: With docker absent, parse_options -> resolve_name_kind classes a profile name as an instance (instance_exists returns 2), so `ai-sandbox <profile-name> detail` reports missing docker instead of using the profile-kind short-circuit; pre-existing, could be avoided by not depending on docker in resolve_name_kind when the docker CLI is absent.
+    - title: CLAUDE.md conventions (qecho/QUIET) do not ye
+      id: Zkoy
+      date: "2026-09-28"
+      tags:
+        - type:ambiguity
+        - plan/phase:cli-sanity
+        - plan/slug:cli-sanity
+        - priority:unspecified
+        - effort:unspecified
+      text: CLAUDE.md conventions (qecho/QUIET) do not yet mention notice(), QUIET_REQUESTED or -v; leave for phase-02 doc-updates.
