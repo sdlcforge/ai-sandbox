@@ -39,7 +39,8 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/plugin-safety-preflight-01-003
-            commit: []
+            commit:
+                - e7b4c49896d9f06ac98a7ea376ca19eeb1d238f3
             merge: null
         - number: 4
           slug: update-user-docs
