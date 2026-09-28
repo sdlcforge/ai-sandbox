@@ -1767,6 +1767,44 @@ composition, the CLI merge, `EFFECTIVE_MODE`/`EFFECTIVE_PROXY`/
 raw *inputs* need to survive between invocations; everything else is safe to
 recompute fresh every time and is never trusted across invocations.
 
+**The one bounded exception: pin-with-liveness-fallback
+(`select_ssh_render_source()`, `src/utils.sh`).** The SSH render source is
+the one place in the codebase where a persisted value is deliberately fed
+forward into a *rendered* value rather than only ever compared against a
+freshly-derived one: for a **Running** container (unconditionally) or a
+**Stopped** container whose recorded socket is still live
+(`ssh_socket_is_live()`), `select_ssh_render_source()` trusts the recorded
+`ai.sandbox.ssh-auth-sock-host` label straight into this invocation's
+`AI_SANDBOX_SSH_AUTH_SOCK_HOST`. This is deliberate and safe, not a violation
+of the invariant above, because the trust is bounded on every side: it's
+scoped away entirely for `create`/`fix-ssh`, which always render the live
+socket; a dead recorded value on a Stopped container falls back to the live
+socket instead (or fails closed for `start`/`enter` when the live value is
+itself dead), rather than ever rendering a value already known to be broken;
+and the label is only trusted after `_ssh_label_shape_ok()` confirms its
+shape — for a **Running** container that shape check, together with the
+container's own running state, is the whole gate, with no runtime liveness
+re-check; for a **Stopped** container the shape check is joined by an actual
+liveness corroboration, `ssh_socket_is_live()`, before the recorded value is
+trusted. That per-state validation is what distinguishes it from a naive
+"trust the label" bug: the persisted value only becomes the rendered value
+after passing the check appropriate to the container's state, never on an
+unchecked or malformed label. This is a third,
+distinct persistence pattern, separate from the other two documented in this
+section: unlike the full round-trip restore of the eleven
+`ai.sandbox.config`-label inputs described earlier in this section and
+detailed further in the Restore paragraph below (`restore_saved_config()`),
+which restores those inputs verbatim (with re-validation) and never
+derives-then-feeds-back, and unlike the `container_labels_match()` comparison
+pattern below, where a persisted label for a derived value (marketplaces,
+plugins, `--allow-egress`, ...) is only ever a comparison operand used to
+detect drift and prompt a recreate, never a source of the rendered value
+itself — the SSH render source is the only one of the three where the
+persisted value can become the rendered value directly. See [SSH agent
+forwarding is decoupled from the host
+path](#ssh-agent-forwarding-is-decoupled-from-the-host-path) above for the
+full per-state selection table and mechanism detail.
+
 **Restore (`restore_saved_config`, `src/utils.sh`).** Runs for every
 per-instance `CMD` except `create` — broadened from the original bare-
 `start`/`enter`-only trigger, since every other per-instance command (`stop`,
