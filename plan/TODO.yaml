@@ -93,7 +93,7 @@ phases:
           slug: add-prerequisites-preflight
           title: Add Prerequisites Preflight
           path: phase-01-cli-sanity/008-add-prerequisites-preflight.md
-          done: false
+          done: true
           tier: sonnet-med
           digest: 'Added require_tools/require_compose_v2 and a host-tool preflight block in src/index.sh: missing docker/jq/node gives one actionable stderr error and exit 3; missing Compose v2 has its own message; help/--help stay ungated; 9 unit examples, full unit file 739 examples 0 failures.'
           git:
