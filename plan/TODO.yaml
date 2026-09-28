@@ -5,6 +5,7 @@ phases:
     - number: 1
       slug: fix-ssh-proxy-fallback-bug
       title: Fix SSH Proxy Fallback Bug
+      diff_base: c6887af41bb38bb3c62d0b0febac783dc12a34ff
       tasks:
         - number: 1
           slug: fix-fix-ssh-proxy-label-regression
