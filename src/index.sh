@@ -848,7 +848,12 @@ if [ "${CMD}" == "start" ] || [ "${CMD}" == "enter" ]; then
     start_drift_rc=0
     container_config_drifted || start_drift_rc=$?
     start_running=false
-    if is_container_running; then
+    # Passes cleanup_stale_container()'s own already-fetched status back in
+    # (src/utils.sh) rather than letting is_container_running() make a third
+    # `docker inspect` for the same `.State.Status` field that function just
+    # read (container_config_drifted() above already makes the second, for
+    # .Image + the compose-hash label).
+    if is_container_running "${CLEANUP_STALE_CONTAINER_STATUS}"; then
         start_running=true
     fi
     # Sets START_UP_MODE (plain | recreate | keep); returns 1 on an abort

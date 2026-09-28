@@ -483,9 +483,24 @@ function is_container_running_or_stopped() {
 }
 
 # Return 0 if the ai-sandbox container is currently in `running` state, 1 otherwise.
+#
+# Optional $1: a status string an earlier `docker inspect` in this same call
+# chain already fetched (e.g. cleanup_stale_container()'s own
+# CLEANUP_STALE_CONTAINER_STATUS, src/index.sh's start/enter arm) -- when
+# passed (even as an empty string, meaning "no container"), it is trusted
+# as-is and no docker-inspect round trip is made. Distinguished from "not
+# passed" via `$#`, not `-z`, so an explicit empty string (the "container
+# was just removed" case) is not mistaken for "no cached value, query
+# fresh". Called with no argument everywhere else in this codebase, which
+# preserves the original always-query behavior for those call sites.
+# shellcheck disable=SC2120 # optional $1 -- most callers pass none, see above
 function is_container_running() {
     local state
-    state=$(docker inspect -f '{{.State.Status}}' "$(sandbox_container_name)" 2>/dev/null) || return 1
+    if [ "$#" -ge 1 ]; then
+        state="$1"
+    else
+        state=$(docker inspect -f '{{.State.Status}}' "$(sandbox_container_name)" 2>/dev/null) || return 1
+    fi
     [ "${state}" = "running" ]
 }
 
@@ -502,11 +517,26 @@ function is_container_running() {
 # this invocation's profile resolution would otherwise say the docker
 # capability is absent, even though the instance was actually created with
 # it -- see that call site's comment for the full rationale.
+#
+# Also sets the global DOCKER_PROXY_LABEL_INSPECT_FAILED to "true" when the
+# underlying docker-inspect itself failed (as opposed to succeeding and
+# finding the label absent/false), "false" otherwise -- every real call
+# resets it first. This function's own boolean return collapses both
+# outcomes into the same "false" for most callers (EFFECTIVE_PROXY
+# resolution above is one; a stub that replaces this whole function, as
+# several unit tests do, is another -- the flag is simply never touched
+# then, which is the correct "did not fail" default), which is the right
+# reading everywhere except start_consent_gate()'s sidecar-drop abort check
+# (below): a transient inspect failure at that exact call site must not be
+# silently read as "no sidecar to protect" (see that function's own header
+# comment), so it consults this flag instead of collapsing on the plain
+# boolean.
 function is_docker_proxy_label_true() {
     local label
+    DOCKER_PROXY_LABEL_INSPECT_FAILED=false
     label="$(docker inspect -f \
         '{{index .Config.Labels "ai.sandbox.docker-proxy"}}' \
-        "$(sandbox_container_name)" 2>/dev/null)" || return 1
+        "$(sandbox_container_name)" 2>/dev/null)" || { DOCKER_PROXY_LABEL_INSPECT_FAILED=true; return 1; }
     [ "${label}" = "true" ]
 }
 
@@ -1380,6 +1410,7 @@ function container_labels_match() {
 # wrapper no longer has a production caller and is kept for its unit
 # coverage of the running-state short-circuit.
 function running_config_matches() {
+    # shellcheck disable=SC2119 # no cached status available here; query fresh
     is_container_running || return 2
     container_labels_match
 }
@@ -1518,6 +1549,7 @@ function should_reset_firewall_handshake() {
         ! { [ "$1" = "true" ] && [ "$2" -ne 0 ]; }
         return
     fi
+    # shellcheck disable=SC2119 # no cached status available here; query fresh
     ! { is_container_running && ! container_config_drifted; }
 }
 
@@ -1864,12 +1896,21 @@ AI_SANDBOX_START_READY_TIMEOUT_DEFAULT=300
 # script, not interpolated into the script string, so they are expanded by
 # the container's shell, never by this one (same pattern
 # reset_firewall_handshake() above uses for marker_dir).
+#
+# `[ -f "$1" ] && [ ! -L "$1" ]` (not a bare `test -f`, which follows
+# symlinks) so a symlink planted at the marker path -- pointing at some other
+# regular file that happens to be old enough to look fresh -- is rejected as
+# "not a marker" rather than accepted. The freshness comparison also rejects
+# a future-dated marker (`marker_epoch -le now_epoch`, both read from the
+# same container clock as started_epoch): a marker planted or clock-skewed
+# ahead of "now" is exactly as untrustworthy as one planted before this
+# boot's StartedAt.
 function _boot_complete_marker_is_current() {
     local container="$1" marker="$2" started_at="$3"
     [ -n "${started_at}" ] || return 1
     # shellcheck disable=SC2016 # $1/$2 are expanded by the container's sh, not here
     docker exec -u root "${container}" sh -c \
-        'test -f "$1" && marker_epoch=$(stat -c %Y "$1" 2>/dev/null) && started_epoch=$(date -d "$2" +%s 2>/dev/null) && [ "${marker_epoch}" -ge "${started_epoch}" ]' \
+        'test -f "$1" && [ ! -L "$1" ] && marker_epoch=$(stat -c %Y "$1" 2>/dev/null) && started_epoch=$(date -d "$2" +%s 2>/dev/null) && now_epoch=$(date +%s 2>/dev/null) && [ "${marker_epoch}" -ge "${started_epoch}" ] && [ "${marker_epoch}" -le "${now_epoch}" ]' \
         sh "${marker}" "${started_at}" >/dev/null 2>&1
 }
 
@@ -1945,6 +1986,7 @@ function wait_for_container_ready() {
         # Marker absent, present but predates this boot, or its freshness
         # could not be confirmed -- fall through and keep polling, per this
         # function's header comment above.
+        # shellcheck disable=SC2119 # no cached status available here; query fresh
         if ! is_container_running; then
             echo "Error: sandbox '${SANDBOX_NAME:-<name>}' stopped while it was still initializing." >&2
             echo "       This usually means the egress firewall could not be confirmed for this boot. Check 'docker logs ${container}' (or its last lines) for the reason." >&2
@@ -1964,14 +2006,27 @@ function wait_for_container_ready() {
     done
 }
 
+# Sets CLEANUP_STALE_CONTAINER_STATUS to the `.State.Status` this function
+# itself just fetched (its caller's immediately-following is_container_
+# running() call, src/index.sh's start/enter arm, can pass this back in
+# rather than re-inspecting the same container a third time in that arm --
+# container_config_drifted() above already makes the second inspect for
+# .Image + the compose-hash label). Set to "" both when no container exists
+# yet and once this function has torn a stale one down below, since either
+# way there is no longer a "running" container to report. Exported (rather
+# than a plain shell global) for the same reason SSH_RECORDED_SOCK_DEAD
+# above is: a genuine cross-scope read, not an unused-assignment shellcheck
+# false positive.
 function cleanup_stale_container() {
     local state
+    export CLEANUP_STALE_CONTAINER_STATUS=""
     state=$(docker inspect -f '{{.State.Status}}' "$(sandbox_container_name)" 2>/dev/null) || return 0
     case "$state" in
         running|exited|paused)
             # Healthy states — let `docker compose up -d` handle the transition
             # (it will start a stopped/exited container without recreating it when
             # the config matches, and restart/recreate as needed otherwise).
+            CLEANUP_STALE_CONTAINER_STATUS="${state}"
             return 0
             ;;
         *)
@@ -2178,8 +2233,49 @@ function fix_ssh() {
 # label (not two round trips) where practical, mirroring
 # running_config_matches()'s own multi-field pattern above.
 #
+# Return 0 if $1 is shaped like a plausible absolute bind-mount source path:
+# starts with `/`, and contains neither `:` (docker-compose's
+# `${AI_SANDBOX_SSH_AUTH_SOCK_HOST}:/run/ai-sandbox/ssh-auth.sock` mount
+# syntax would misparse a `:` inside the substituted value) nor an embedded
+# newline. Guards select_ssh_render_source() below against re-exporting a
+# corrupted or tampered `ai.sandbox.ssh-auth-sock-host` label verbatim into
+# that unescaped interpolation.
+function _ssh_label_shape_ok() {
+    local val="${1:-}"
+    case "${val}" in
+        /*) ;;
+        *) return 1 ;;
+    esac
+    case "${val}" in
+        *:*|*$'\n'*) return 1 ;;
+    esac
+    return 0
+}
+
+# Preflight for select_ssh_render_source() below: for CMD in {create, start,
+# enter}, fail closed (printing the shared unreachable-agent message) rather
+# than rendering an empty AI_SANDBOX_SSH_AUTH_SOCK_HOST when SSH_AUTH_SOCK is
+# unset. An empty render value reaches docker/docker-compose.yaml's
+# `${AI_SANDBOX_SSH_AUTH_SOCK_HOST}:/run/ai-sandbox/ssh-auth.sock` bind-mount
+# entry unescaped, and Docker's own bind-mount parser then hard-fails with a
+# raw, ai-sandbox-opaque `invalid spec: :/run/ai-sandbox/ssh-auth.sock: empty
+# section between colons` error instead of a clear one. fix-ssh is excluded
+# here -- ssh_preflight() (fix_ssh(), above) already gates it, with its own
+# message, before this render matters to it.
+function _require_ssh_auth_sock_for_render() {
+    case "${CMD:-}" in
+        create|start|enter) ;;
+        *) return 0 ;;
+    esac
+    [ -n "${SSH_AUTH_SOCK:-}" ] && return 0
+    print_ssh_agent_unreachable_message
+    return 1
+}
+
 # Returns 1 (after printing the shared unreachable-agent message) only for
-# the CMD=start/CMD=enter dead/dead case -- every other outcome returns 0.
+# the CMD=start/CMD=enter dead/dead case, or the CMD=create/start/enter case
+# where SSH_AUTH_SOCK is unset entirely (_require_ssh_auth_sock_for_render()
+# above) -- every other outcome returns 0.
 function select_ssh_render_source() {
     export SSH_RECORDED_SOCK_DEAD=false
 
@@ -2189,6 +2285,7 @@ function select_ssh_render_source() {
     # 3) is to adopt whatever is live right now.
     case "${CMD:-}" in
         create|fix-ssh)
+            _require_ssh_auth_sock_for_render || return 1
             export AI_SANDBOX_SSH_AUTH_SOCK_HOST="${SSH_AUTH_SOCK:-}"
             return 0
             ;;
@@ -2200,6 +2297,7 @@ function select_ssh_render_source() {
         "{{.State.Status}}${sep}{{index .Config.Labels \"ai.sandbox.ssh-auth-sock-host\"}}" \
         "$(sandbox_container_name)" 2>/dev/null)"; then
         # No container yet for this name -- unchanged behaviour, render live.
+        _require_ssh_auth_sock_for_render || return 1
         export AI_SANDBOX_SSH_AUTH_SOCK_HOST="${SSH_AUTH_SOCK:-}"
         return 0
     fi
@@ -2207,19 +2305,34 @@ function select_ssh_render_source() {
 
     if [ -z "${recorded}" ]; then
         # Label empty or missing (e.g. a container created before this label
-        # existed) -- unchanged behaviour, render live.
+        # existed) -- unchanged behaviour, render live. Only preflighted when
+        # NOT running: a running container's `up -d` is a no-op regardless of
+        # this render value (see the "Pinning a RUNNING container" note
+        # above), so an unset SSH_AUTH_SOCK never reaches Docker's bind-mount
+        # setup in that case and blocking `enter`/`start` on it here would be
+        # a needless regression for a container that needs no SSH work this
+        # session.
+        if [ "${state}" != "running" ]; then
+            _require_ssh_auth_sock_for_render || return 1
+        fi
         export AI_SANDBOX_SSH_AUTH_SOCK_HOST="${SSH_AUTH_SOCK:-}"
         return 0
     fi
 
     if [ "${state}" = "running" ]; then
-        export AI_SANDBOX_SSH_AUTH_SOCK_HOST="${recorded}"
+        if _ssh_label_shape_ok "${recorded}"; then
+            export AI_SANDBOX_SSH_AUTH_SOCK_HOST="${recorded}"
+            return 0
+        fi
+        # Recorded label fails the shape check (e.g. corrupted/tampered) --
+        # same fallback path as the empty-label case above.
+        export AI_SANDBOX_SSH_AUTH_SOCK_HOST="${SSH_AUTH_SOCK:-}"
         return 0
     fi
 
     # Not running (stopped/exited/paused/created/...): pin to the recorded
-    # value only while it is itself live.
-    if ssh_socket_is_live "${recorded}"; then
+    # value only while it passes the shape check and is itself live.
+    if _ssh_label_shape_ok "${recorded}" && ssh_socket_is_live "${recorded}"; then
         export AI_SANDBOX_SSH_AUTH_SOCK_HOST="${recorded}"
         return 0
     fi
@@ -2311,7 +2424,16 @@ function adopt_ssh_source_for_recreate() {
 #     currently has: a no-recreate `up -d --no-recreate --remove-orphans`
 #     start would tear down the docker-socket-proxy sidecar the unchanged
 #     container still expects, so this aborts instead (phase-03/004, "Abort
-#     Decline On Sidecar Drop") rather than falling through to `keep`.
+#     Decline On Sidecar Drop") rather than falling through to `keep`;
+#   - stopped, drift, declined, and the docker-inspect
+#     is_docker_proxy_label_true() needs for this sidecar-drop check itself
+#     fails (DOCKER_PROXY_LABEL_INSPECT_FAILED, that function's own header
+#     comment above): fails toward the same abort as the "sidecar present"
+#     case above rather than silently falling through to `keep`, printing a
+#     one-line `warn:` to stderr, since is_docker_proxy_label_true()'s own
+#     plain boolean return is indistinguishable from "no sidecar" here and
+#     would otherwise reproduce the sidecar-torn-down-out-from-under-the-
+#     container regression this whole check exists to prevent.
 # Returns 0 otherwise.
 # shellcheck disable=SC2034 # START_UP_MODE is this function's output, read by src/index.sh's start/enter arm
 function start_consent_gate() {
@@ -2340,19 +2462,29 @@ function start_consent_gate() {
     # composition, already exported before command dispatch -- read as a
     # global here, same as SSH_RECORDED_SOCK_DEAD and SANDBOX_NAME above.
     # is_docker_proxy_label_true() (above) reads the persisted container's
-    # actual ai.sandbox.docker-proxy label. When the label is true but this
-    # invocation would resolve the capability away, a no-recreate `up -d
-    # --remove-orphans` (start_compose_up()'s `keep` mode) would drop the
-    # docker-socket-proxy sidecar out from under the unchanged container --
-    # phase-03/002's Requirement 5 regression (firewall-init then restarts
-    # against the missing sidecar and the container exits). Abort instead of
-    # falling through to `keep`, mirroring the dead-socket abort just above.
-    if [ "${EFFECTIVE_PROXY:-false}" != "true" ] && is_docker_proxy_label_true; then
-        sidecar_will_drop=true
-        # Plain stderr, not qecho: mirrors the dead-socket explanatory line
-        # above -- this explains why a decline will abort, so --quiet must
-        # not hide it.
-        echo "Declining this recreate will leave the sandbox unable to start, because dropping the docker capability would remove the docker-socket-proxy sidecar this stopped instance currently depends on." >&2
+    # actual ai.sandbox.docker-proxy label, also setting
+    # DOCKER_PROXY_LABEL_INSPECT_FAILED so this call site -- and only this
+    # one -- can tell "label absent/false" apart from "inspect itself
+    # failed" (that function's own header comment). When the label is true,
+    # or the inspect fails, but this invocation would resolve the capability
+    # away, a no-recreate `up -d --remove-orphans` (start_compose_up()'s
+    # `keep` mode) would drop the docker-socket-proxy sidecar out from under
+    # the unchanged container -- phase-03/002's Requirement 5 regression
+    # (firewall-init then restarts against the missing sidecar and the
+    # container exits). Abort instead of falling through to `keep`,
+    # mirroring the dead-socket abort just above.
+    if [ "${EFFECTIVE_PROXY:-false}" != "true" ]; then
+        DOCKER_PROXY_LABEL_INSPECT_FAILED=false
+        if is_docker_proxy_label_true; then
+            sidecar_will_drop=true
+            # Plain stderr, not qecho: mirrors the dead-socket explanatory line
+            # above -- this explains why a decline will abort, so --quiet must
+            # not hide it.
+            echo "Declining this recreate will leave the sandbox unable to start, because dropping the docker capability would remove the docker-socket-proxy sidecar this stopped instance currently depends on." >&2
+        elif [ "${DOCKER_PROXY_LABEL_INSPECT_FAILED:-false}" = "true" ]; then
+            sidecar_will_drop=true
+            echo "warn: could not inspect sandbox '${SANDBOX_NAME}' to check whether it currently has a docker-socket-proxy sidecar; treating this the same as 'yes, it does' rather than risk dropping one out from under it." >&2
+        fi
     fi
 
     if confirm_stop_running \
