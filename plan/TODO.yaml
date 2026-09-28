@@ -51,7 +51,8 @@ phases:
           tier: sonnet-low
           git:
             branch: plan/plugin-safety-preflight-01-004
-            commit: []
+            commit:
+                - 8eb156eea3ab5a3f0aee4fca99d7410a7c1c9a43
             merge: null
     - number: 2
       slug: doc-updates
