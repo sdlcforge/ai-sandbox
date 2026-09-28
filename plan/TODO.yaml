@@ -68,5 +68,6 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/plugin-safety-preflight-02-001
-            commit: []
+            commit:
+                - d172117d7dd1d55aabd541d28f3e432c3cee8358
             merge: null
