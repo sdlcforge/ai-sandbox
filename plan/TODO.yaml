@@ -15,7 +15,8 @@ phases:
           tier: sonnet-med
           git:
             branch: plan/plugin-safety-preflight-01-001
-            commit: []
+            commit:
+                - 028829d57edb1b97962c826d37801c9c058841f1
             merge: null
         - number: 2
           slug: allow-plugin-acknowledgements
