@@ -118,3 +118,13 @@ items:
         - priority:low
         - effort:unspecified
       text: restore_saved_config()'s saved_add_host / CLI_ADD_HOST restore path (src/utils.sh, join site ~line 1068 pre-fix, split site ~line 1183 pre-fix) uses the identical jq-join("|")-then-IFS='|'-split round-trip as marketplaces/plugins/allow_egress, and is subject to the identical delimiter-confusion bug (a literal "|" in a saved add_host entry produces a different split-entry count than the original JSON array). Followup YjnD's fix (count-preserving validation, applied to marketplaces/plugins/allow_egress in commit ffc6c94) intentionally did not touch add_host since it wasn't named in that followup's original scope. Recommend applying the same count-preserving guard (compare split-array length against the original JSON array's `jq 'length'`, drop-with-warning on mismatch) to add_host for consistency, using ffc6c94 as the template.
+    - title: Interpreter option scan in _classify_host_ai_
+      id: TkgQ
+      date: "2026-09-28"
+      tags:
+        - type:ambiguity
+        - plan/phase:cli-sanity
+        - plan/slug:cli-sanity
+        - priority:unspecified
+        - effort:unspecified
+      text: Interpreter option scan in _classify_host_ai_processes cannot distinguish option arguments from scripts (e.g. `node --require x script.js` takes `x` as identity); known limitation of the stated matching rule, in src/plugin-conflicts.sh.
