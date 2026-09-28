@@ -5,4 +5,14 @@ phases:
     - number: 1
       slug: capability-preflight
       title: Capability-Based Plugin Safety Preflight
-      tasks: []
+      tasks:
+        - number: 1
+          slug: capability-classifier
+          title: Build Capability Classifier For Loaded Plugins, MCP Servers And Hooks
+          path: phase-01-capability-preflight/001-capability-classifier.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
