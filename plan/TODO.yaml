@@ -51,7 +51,8 @@ phases:
           tier: sonnet-med
           git:
             branch: plan/cli-sanity-01-004
-            commit: []
+            commit:
+                - 0b3ea52
             merge: null
         - number: 5
           slug: run-plugin-preflight-on-create-and-fix-ssh
