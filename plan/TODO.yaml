@@ -21,11 +21,13 @@ phases:
           slug: narrow-host-ai-process-matcher
           title: Narrow Host AI Process Matcher
           path: phase-01-cli-sanity/002-narrow-host-ai-process-matcher.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: Replaced pgrep matching in kill_local_ai() and gather_plugin_conflicts() with a shared identity-based awk classifier (_classify_host_ai_processes; argv[0] or first non-option arg for interpreters); added list_host_ai_pids and list_installed_plugin_paths; fixture tests cover must/must-not match cases.
           git:
-            branch: null
-            commit: []
+            branch: plan/cli-sanity-01-002
+            commit:
+                - b771367
             merge: null
         - number: 3
           slug: add-version-flag
