@@ -11,8 +11,18 @@ export QUIET=
 
 # Treats empty, unset, or non-numeric QUIET as quiet (fail-safe default),
 # and works under `set -u` since ${QUIET:-1} always yields a value.
+#
+# Writes to stderr, not stdout (followup DfUj): informational qecho() output
+# must never be able to pollute a caller's command-substitution capture of a
+# function's stdout return value. resolve_github_cidrs() (src/github-ranges.sh)
+# is exactly that case -- its only call site captures its own stdout via
+# `AI_SANDBOX_GITHUB_CIDRS="$(resolve_github_cidrs)"` (src/index.sh), so any
+# qecho() warning it emits while QUIET=0 would otherwise leak into the
+# captured CIDR list. Every other qecho() call site is unaffected: stderr is
+# still visible on an interactive terminal, which is all "informational
+# output" ever required.
 function qecho() {
-    if [ "${QUIET:-1}" = "0" ]; then echo "$@"; fi
+    if [ "${QUIET:-1}" = "0" ]; then echo "$@" >&2; fi
 }
 
 # Returns the container name for the current SANDBOX_NAME.

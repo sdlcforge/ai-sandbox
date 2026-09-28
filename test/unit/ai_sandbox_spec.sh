@@ -10,7 +10,8 @@ Describe 'ai-sandbox.sh'
       QUIET=0
       docker() { if [ "$1" = "info" ]; then return 0; fi; }
       When call check_docker
-      The output should include 'confirmed.'
+      # qecho() writes to stderr, not stdout (followup DfUj).
+      The error should include 'confirmed.'
       The status should be success
     End
 
@@ -18,7 +19,8 @@ Describe 'ai-sandbox.sh'
       QUIET=0
       docker() { if [ "$1" = "info" ]; then return 1; fi; }
       When call check_docker "starting..."
-      The output should include 'starting...'
+      # qecho() writes to stderr, not stdout (followup DfUj).
+      The error should include 'starting...'
       The status should be failure
     End
 
@@ -26,7 +28,8 @@ Describe 'ai-sandbox.sh'
       QUIET=0
       docker() { if [ "$1" = "info" ]; then return 1; fi; }
       When call check_docker ""
-      The output should include 'NOT running.'
+      # qecho() writes to stderr, not stdout (followup DfUj).
+      The error should include 'NOT running.'
       The status should be failure
     End
 
@@ -58,7 +61,8 @@ Describe 'ai-sandbox.sh'
       # would be wrong for one of the two branches.
       curl() { touch "${!#}"; return 0; }
       When call download_tool "https://example.com/tool.tar.gz" "tool.tar.gz"
-      The output should include 'Downloading tool.tar.gz'
+      # qecho() writes to stderr, not stdout (followup DfUj).
+      The error should include 'Downloading tool.tar.gz'
       The status should be success
     End
 
@@ -66,7 +70,8 @@ Describe 'ai-sandbox.sh'
       QUIET=0
       touch "${TOOL_CACHE_DIR}/tool.tar.gz"
       When call download_tool "https://example.com/tool.tar.gz" "tool.tar.gz"
-      The output should include 'already exists'
+      # qecho() writes to stderr, not stdout (followup DfUj).
+      The error should include 'already exists'
       The status should be success
     End
   End
@@ -576,7 +581,8 @@ Describe 'ai-sandbox.sh'
       COMPOSE_FILES="-f docker-compose.yaml"
       SSH_AUTH_SOCK="/tmp/ssh"
       When call ensure_image
-      The output should include 'Image not found'
+      # qecho() writes to stderr, not stdout (followup DfUj).
+      The error should include 'Image not found'
       The variable built should eq true
     End
 
@@ -6487,7 +6493,8 @@ s.close()
       }
       COMPOSE_FILES="-f docker-compose.yaml"
       When call cleanup_stale_container
-      The output should include 'Cleaning up stale container'
+      # qecho() writes to stderr, not stdout (followup DfUj).
+      The error should include 'Cleaning up stale container'
       The variable downed should eq true
     End
 
@@ -6510,7 +6517,8 @@ s.close()
       }
       export COMPOSE_FILES="-f docker-compose.yaml"
       When call cleanup_stale_container
-      The output should include 'Cleaning up stale container'
+      # qecho() writes to stderr, not stdout (followup DfUj).
+      The error should include 'Cleaning up stale container'
       The variable removed should eq true
     End
   End
@@ -6842,7 +6850,8 @@ s.close()
       }
       When call wait_for_container_ready
       The status should be failure
-      The output should include "Waiting for 'test' to finish initializing"
+      # qecho() writes to stderr, not stdout (followup DfUj).
+      The error should include "Waiting for 'test' to finish initializing"
       The stderr should include 'timed out after 2s'
     End
 
