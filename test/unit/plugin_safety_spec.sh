@@ -410,4 +410,110 @@ Describe 'plugin safety classifier (src/plugin-safety.sh)'
       The output should equal ''
     End
   End
+
+  Describe 'acknowledgement store'
+    Describe 'plugin_ack_store_path()'
+      It 'uses XDG_CONFIG_HOME when set'
+        export XDG_CONFIG_HOME="$HOME/xdg"
+        When call plugin_ack_store_path
+        The output should equal "$HOME/xdg/ai-sandbox/allowed-plugins"
+      End
+
+      It 'falls back to the .config dir under HOME when XDG_CONFIG_HOME is unset'
+        unset XDG_CONFIG_HOME
+        When call plugin_ack_store_path
+        The output should equal "$HOME/.config/ai-sandbox/allowed-plugins"
+      End
+    End
+
+    Describe 'list_acknowledged_plugins()'
+      Before 'unset XDG_CONFIG_HOME'
+
+      It 'succeeds with no output when the file is missing'
+        When call list_acknowledged_plugins
+        The status should be success
+        The output should equal ''
+      End
+
+      It 'skips comments and blank lines and trims whitespace'
+        mkdir -p "$HOME/.config/ai-sandbox"
+        printf '# a comment\n\nfoo\n   \n  # indented comment\n  bar  \nmcp:srv\n' > "$HOME/.config/ai-sandbox/allowed-plugins"
+        When call list_acknowledged_plugins
+        The line 1 of output should equal 'foo'
+        The line 2 of output should equal 'bar'
+        The line 3 of output should equal 'mcp:srv'
+        The lines of output should equal 3
+      End
+    End
+
+    Describe 'record_plugin_acknowledgements()'
+      Before 'unset XDG_CONFIG_HOME'
+
+      It 'creates the directory and records a new id with a stderr message'
+        When call record_plugin_acknowledgements foo
+        The status should be success
+        The stderr should equal "Recorded acknowledgement for 'foo' in $HOME/.config/ai-sandbox/allowed-plugins."
+        The contents of file "$HOME/.config/ai-sandbox/allowed-plugins" should equal 'foo'
+      End
+
+      It 'honors XDG_CONFIG_HOME for the store location'
+        export XDG_CONFIG_HOME="$HOME/xdg"
+        When call record_plugin_acknowledgements foo
+        The stderr should include "in $HOME/xdg/ai-sandbox/allowed-plugins."
+        The contents of file "$HOME/xdg/ai-sandbox/allowed-plugins" should equal 'foo'
+      End
+
+      It 'appends only ids not already present, deduplicating within one call too'
+        mkdir -p "$HOME/.config/ai-sandbox"
+        printf '# keep\nfoo\n' > "$HOME/.config/ai-sandbox/allowed-plugins"
+        When call record_plugin_acknowledgements foo bar bar hooks:user
+        The stderr should equal "Recorded acknowledgement for 'bar' in $HOME/.config/ai-sandbox/allowed-plugins.
+Recorded acknowledgement for 'hooks:user' in $HOME/.config/ai-sandbox/allowed-plugins."
+        The contents of file "$HOME/.config/ai-sandbox/allowed-plugins" should equal "# keep
+foo
+bar
+hooks:user"
+      End
+
+      It 'prints nothing and leaves the store untouched when every id is already present'
+        mkdir -p "$HOME/.config/ai-sandbox"
+        printf 'foo\n' > "$HOME/.config/ai-sandbox/allowed-plugins"
+        When call record_plugin_acknowledgements foo
+        The stderr should equal ''
+        The contents of file "$HOME/.config/ai-sandbox/allowed-plugins" should equal 'foo'
+      End
+
+      It 'refuses to record an invalid id'
+        When call record_plugin_acknowledgements 'bad id'
+        The stderr should include "not recording invalid acknowledgement id 'bad id'"
+        The path "$HOME/.config/ai-sandbox/allowed-plugins" should not be exist
+      End
+    End
+
+    Describe 'is_valid_plugin_ack_id()'
+      Parameters
+        foo success
+        my.plugin_1-x success
+        mcp:server-1 success
+        hooks:user success
+        hooks:project success
+        hooks:local success
+        hooks:global failure
+        hooks: failure
+        mcp: failure
+        'a b' failure
+        'a/b' failure
+        'x:y' failure
+      End
+      It "classifies '$1' as $2"
+        When call is_valid_plugin_ack_id "$1"
+        The status should be "$2"
+      End
+
+      It 'rejects an empty id'
+        When call is_valid_plugin_ack_id ''
+        The status should be failure
+      End
+    End
+  End
 End

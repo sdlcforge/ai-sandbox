@@ -58,3 +58,13 @@ Add the `--allow-plugin <id>` config option and the persisted per-item acknowled
 - After the `--force` removal and its test updates.
 - After the store functions and their tests.
 - After the help text and parity test.
+
+## Status
+
+- Outcome: succeeded (2026-09-28).
+- `--allow-plugin <id>` parsed in the Phase 3 config scan of `src/options.sh` into `CLI_ALLOW_PLUGIN` (does not set `CONFIG_FLAGS_PROVIDED`; `src/index.sh` never references it, so it stays out of `AI_SANDBOX_CONFIG_JSON`, labels, `running_config_matches()` and `restore_saved_config()`). Config options are accepted after any verb by the existing parser, so no per-verb gating was added.
+- `src/plugin-safety.sh`: added `is_valid_plugin_ack_id`, `plugin_ack_store_path`, `list_acknowledged_plugins`, `record_plugin_acknowledgements` (invalid ids are skipped with a warning rather than written to the store).
+- `--force` removed from `src/options.sh` (both cases, comments, pre-command error text), `src/help.sh` and `test/unit/ai_sandbox_spec.sh`; `--allow-plugin` added to help; SKIP env help line reworded. README.md and docs/architecture.md still mention `--force` (tasks 004 / phase 02).
+- Note: a bare `--force` before the name or noun word is a usage error (exit 2). After a verb or created name the parser already passes any unrecognized flag through as an opaque `ARGS` token (same as `--bogus`), so it is not an error there; tests assert it is not consumed and leaves `AI_SANDBOX_SKIP_PLUGIN_CHECK` unset.
+- Validation: `make build`, `make lint`, `make test.unit` pass; help/`--force`/grep checks as in the report.
+- Files: `src/options.sh`, `src/help.sh`, `src/plugin-safety.sh`, `test/unit/ai_sandbox_spec.sh`, `test/unit/plugin_safety_spec.sh`.
