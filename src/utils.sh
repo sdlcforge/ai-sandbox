@@ -2740,3 +2740,16 @@ function list_installed_plugins() {
         | sed -E 's/@[^@]+$//' \
         | sort -u
 }
+
+# List installed claude plugin install paths (the `installPath` of each recorded
+# install), one per line. These can sit outside ~/.claude. Returns nothing if
+# the manifest is missing.
+function list_installed_plugin_paths() {
+    local manifest="${HOME}/.claude/plugins/installed_plugins.json"
+    if [ ! -f "${manifest}" ]; then
+        return 0
+    fi
+    jq -r '.plugins // {} | .[] | arrays | .[] | objects | .installPath | strings' \
+        "${manifest}" 2>/dev/null \
+        | sort -u
+}
