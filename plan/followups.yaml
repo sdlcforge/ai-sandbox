@@ -222,3 +222,11 @@ items:
         - priority:low
         - effort:unspecified
       text: '[plugin-safety-preflight phase-01 review, security-002/004/005 + correctness-004/005] Minor hardening candidates in src/plugin-safety.sh and src/options.sh, all warning-suppression only (denied items can never be acked): (1) flow@sdlcforge is allowlisted on the key string alone, unlike official entries which verify known_marketplaces.json; also official verification does not check installPath lies under the marketplace install location. (2) Capability detection knows only hooks/mcp/lsp/bin; a plugin with other runtime components would classify safe, so default unrecognised manifest keys to unknown. (3) Acks are keyed by bare plugin name, so they survive version/capability changes and cover same-named plugins from other marketplaces; the store is unlocked plain text and a relative XDG_CONFIG_HOME would write relative to CWD (ignore non-absolute). (4) A profile-declared bare plugin name equal to a denylisted plugin (e.g. claude-mem without @thedotmack) classifies unknown (warn) rather than denied. (5) --allow-plugin is silently accepted and dropped on verbs/modes where the preflight does not run (stop, detail, static mode); consider a notice.'
+    - title: next-steps.md describes old preflight
+      id: 0AXi
+      date: "2026-09-28"
+      tags:
+        - type:documentation
+        - priority:low
+        - effort:unspecified
+      text: '[plugin-safety-preflight phase-01 review, doc-currency] docs/next-steps.md lines ~10-12 still say the preflight in src/plugin-conflicts.sh only prevents the container starting when host claude or plugin workers are running. The preflight now lives in src/plugin-safety.sh (check_plugin_safety, called from src/index.sh) and refuses only when a denylisted plugin is loaded and a host writer is live, warning otherwise. Reword. (docs/architecture.md --force mentions at lines ~74, 79, 2134 are covered by the pending phase-02 architecture docs task.)'
