@@ -26,3 +26,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 3
+          slug: rewire-preflight-decision
+          title: Replace Process Check With Capability-Based Preflight Decision
+          path: phase-01-capability-preflight/003-rewire-preflight-decision.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
