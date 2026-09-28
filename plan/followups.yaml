@@ -138,3 +138,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: Flow test stubs like `bash .../flow-test-XXXX/bin/claude` are matched as claude processes per spec (src/plugin-conflicts.sh); informational.
+    - title: shellspec on this machine reads `-e` as an en
+      id: 10Xb
+      date: "2026-09-28"
+      tags:
+        - type:ambiguity
+        - plan/phase:cli-sanity
+        - plan/slug:cli-sanity
+        - priority:unspecified
+        - effort:unspecified
+      text: shellspec on this machine reads `-e` as an environment option, so task docs' suggested `-e 'pattern'` runs the whole ~365s file; use `--example '*pattern*'` for a truly targeted run. Later task docs using `-e` (plan/phase-01-cli-sanity) will be equally slow.
