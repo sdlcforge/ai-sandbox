@@ -138,16 +138,6 @@ items:
         - plan/slug:start-restart-idempotency
         - effort:unspecified
       text: '[phase-review, phase-02-ssh-socket-pinning, correctness + architecture lenses — minor, non-blocking; item (1) resolved by phase-04-doc-updates/001 (docs/architecture.md''s "SSH agent forwarding is decoupled from the host path" section was rewritten around the AI_SANDBOX_SSH_AUTH_SOCK_HOST render-source variable and its per-state selection table) — only item (2) remains open] docs/architecture.md''s "Config persistence and restore" section, "Input vs. derived" invariant (currently ~lines 1763-1768): the general invariant statement that persisted state is "never trusted across invocations" (only ever compared against, never fed from) still does not name select_ssh_render_source()''s "pin-with-liveness-fallback" pattern, which deliberately trusts the recorded container label forward into rendered config for a Running or live-Stopped container — a legitimate, deliberate third pattern (distinct from the existing full-persistence and env/label/comparison-triad patterns) that the doc doesn''t yet describe. Link plan/notes/resolved-design.md''s "SSH render source selection (phase 2)" table.'
-    - title: 'SSH pinning: redundant docker inspect calls'
-      id: Sitq
-      date: "2026-09-27"
-      tags:
-        - type:optimization
-        - priority:low
-        - plan/phase:ssh-socket-pinning
-        - plan/slug:start-restart-idempotency
-        - effort:unspecified
-      text: 'DECIDED (2026-09-28): leave as-is, no fix planned. [phase-review, phase-02-ssh-socket-pinning, efficiency-001] On the common idempotent start/enter path, select_ssh_render_source() (src/utils.sh) fetches container .State.Status and the ai.sandbox.ssh-auth-sock-host label via one docker inspect, but is_container_running() then re-fetches .State.Status via its own separate docker inspect, running_config_matches() calls is_container_running() again internally (a third .State.Status fetch) before its own separate multi-field inspect, and warn_if_ssh_mount_stale() -> _ssh_mount_is_fresh() re-fetches the same ssh-auth-sock-host label via a fourth docker inspect. Each round trip costs roughly ~15ms. Decision rationale: this redundancy is an accepted trade-off against this codebase''s deliberate, established convention that each function always re-derives state fresh rather than trusting a caller''s prior fetch -- running_config_matches() already re-derives is_container_running() internally rather than trusting the caller, for exactly this reason. ~60ms total is negligible next to multi-second container-boot work, and introducing request-scoped caching here would create a second, inconsistent pattern alongside that convention. Not to be revisited unless the codebase''s fresh-fetch convention itself changes.'
     - title: 2-arg fast-path drift_rc off-by conflation
       id: teFf
       date: "2026-09-28"
