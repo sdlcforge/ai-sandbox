@@ -173,16 +173,6 @@ items:
         - cross-repo/origin:flow
         - effort:unspecified
       text: '[src/, docker/, sandbox-volumes] When a profile declares a mount whose destination is nested under the invoking user''s $HOME (for example ${HOME}/.local/share/<something>), Docker materializes the intermediate parent directories -- here $HOME/.local and $HOME/.local/share -- as root-owned (drwxr-xr-x root root) inside the container, because the container''s own init has not yet run as the invoking user when Docker''s mount setup creates them. The invoking uid then cannot create any sibling path under them: mkdir -p $HOME/.local/state/... fails with Permission denied. sandbox-volumes reown does not reach this -- it reowns ~/.config only ("sandbox-volumes: reown config (/Users/zane/.config) -> owner zane"), leaving $HOME/.local root-owned. This is a generic hazard for any profile declaring a mount under $HOME, not specific to one consumer. A consumer can work around it with a non-recursive root-exec chown of the materialized parents, which is what the affected project now does -- but the natural place to fix it is where the mount is composed. Do not recurse into the mount destination itself: its contents correctly reflect the host directory and recursing fights the bind mount.'
-    - title: '[pre-existing, outside this plan] src/tool-ve'
-      id: C35w
-      date: "2026-09-23"
-      tags:
-        - type:ambiguity
-        - plan/phase:fail-closed-boot-ordering
-        - plan/slug:decided-followups
-        - priority:unspecified
-        - effort:unspecified
-      text: '[pre-existing, outside this plan] src/tool-versions.sh''s curl | jq pipeline never falls back (pipeline exit status is jq''s) - when GitHub API is rate-limited, versions resolve empty and make build 404s. Worked around locally (not committed); likely needs its own followup.'
     - title: '[pre-existing, minor] firewall_fail_closed_sp'
       id: yQdC
       date: "2026-09-23"
