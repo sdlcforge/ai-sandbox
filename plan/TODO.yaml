@@ -97,7 +97,8 @@ phases:
           tier: sonnet-med
           git:
             branch: plan/cli-sanity-01-008
-            commit: []
+            commit:
+                - 79f4428
             merge: null
         - number: 9
           slug: reconcile-readme-and-help
