@@ -208,3 +208,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: help_parity_spec covers long flags only; short-flag help text (-y, -q, -v, -h) is not machine-checked.
+    - title: Matcher misses bun run / value-taking opts
+      id: 3D6r
+      date: "2026-09-28"
+      tags:
+        - type:bug
+        - plan/phase:phase-01-cli-sanity
+        - plan/slug:cli-sanity
+        - priority:unspecified
+        - effort:unspecified
+      text: 'src/plugin-conflicts.sh:47-58 (_classify_host_ai_processes): the interpreter identity rule (first non-option argument) misses `bun run <plugin-script>` (identity becomes ''run'') and interpreters with separate-value options (`node -r x <script>`, `--require/--import/--loader`, `python -X`, `zsh -o`). A missed worker lets the plugin-conflict preflight pass. Task-002 spec sanctions this gap. Refine: skip values of known value-taking options; treat leading `run` for bun/deno as transparent; add fixture lines to plugin_preflight_spec.sh. Decide whether the residual gap is acceptable first.'
