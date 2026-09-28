@@ -47,7 +47,7 @@ phases:
           slug: make-kill-local-ai-safe
           title: Make Kill Local AI Safe
           path: phase-01-cli-sanity/004-make-kill-local-ai-safe.md
-          done: false
+          done: true
           tier: sonnet-med
           digest: kill-local-ai now lists targets from the shared matcher, prompts on a TTY or refuses with exit 3 without TTY and without -y, supports --dry-run, exits 2 on unknown args, signals only PIDs confirmed up front; output to stderr; new test/unit/kill_local_spec.sh (8 examples).
           git:
