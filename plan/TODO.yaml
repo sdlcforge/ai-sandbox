@@ -19,4 +19,14 @@ phases:
     - number: 2
       slug: ssh-render-source-doc
       title: Document SSH Render Source Pattern
-      tasks: []
+      tasks:
+        - number: 1
+          slug: document-ssh-pin-with-liveness-fallback-pattern
+          title: Document Ssh Pin-With-Liveness-Fallback Pattern
+          path: phase-02-ssh-render-source-doc/001-document-ssh-pin-with-liveness-fallback-pattern.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
