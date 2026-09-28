@@ -698,4 +698,87 @@ Describe 'bin/profile-installer.js'
       The output should include '"mounts"'
     End
   End
+
+  Describe 'ancestor-derivation regression: reservedDestinationBelowAncestor() tracks allReservedDestinations()'
+    # The 13 "rejects a dst of <ancestor>" examples above each pin one of
+    # today's concrete reserved-prefix ancestors (/run, /var/lib, ${HOME},
+    # ...). They prove today's fix rejects today's specific ancestor set, but
+    # none of them would fail if a future edit accidentally hard-coded or
+    # forked reservedDestinationBelowAncestor()'s own ancestor list instead of
+    # deriving it from allReservedDestinations() (bin/profile-installer.js) --
+    # the exact property the surrounding comments there claim. Proving that
+    # property black-box (via the CLI only) isn't possible: there is no CLI
+    # surface for injecting a new reserved prefix. Instead, load the real
+    # module's internals directly (profile-installer.js has no module.exports
+    # and unconditionally calls main() at EOF, so it must be loaded via
+    # Node's Module machinery with that trailing call stripped, not a plain
+    # `require`), inject one synthetic extra reserved destination into the
+    # loaded copy's RESERVED_MOUNT_PREFIXES source text, and confirm
+    # reservedDestinationBelowAncestor() recognizes the synthetic
+    # destination's strict ancestor -- something only genuine derivation from
+    # allReservedDestinations() (not a hard-coded/forked list, which could
+    # never have heard of the synthetic destination) can produce. Negative
+    # control confirmed by hand: forking reservedDestinationBelowAncestor()'s
+    # loop onto a hard-coded snapshot of today's RESERVED_MOUNT_PREFIXES
+    # makes this example fail (the synthetic ancestor comes back
+    # unrecognized), so a future fork/hard-code regresses this test rather
+    # than only being caught by manual review.
+    probe_ancestor_derivation() {
+      INSTALLER_PATH="$installer" node <<'NODE_EOF'
+const fs = require('fs');
+const path = require('path');
+const Module = require('module');
+
+const file = path.resolve(process.env.INSTALLER_PATH);
+let src = fs.readFileSync(file, 'utf8');
+
+// Loading the file as-is would run its CLI (main() is invoked
+// unconditionally at EOF); strip that call so loading it only defines
+// functions in module scope.
+src = src.replace(/\nmain\(\);\s*$/, '\n');
+
+// Inject one synthetic reserved destination that appears nowhere else in
+// the source, so any pass below can only be explained by genuine
+// derivation from the (now-extended) allReservedDestinations() output, not
+// by a coincidental match against a real reserved path.
+const marker = '/zz-ancestor-derivation-test-marker';
+const injected = `${marker}/child`;
+const needle = "'/var/lib/ai-sandbox-firewall',\n];";
+if (!src.includes(needle)) {
+  console.log('PROBE-ERROR: RESERVED_MOUNT_PREFIXES literal shape changed; update the injection needle');
+  process.exit(1);
+}
+src = src.replace(needle, `'/var/lib/ai-sandbox-firewall',\n  '${injected}',\n];`);
+
+src += '\nmodule.exports = { allReservedDestinations, reservedDestinationBelowAncestor };\n';
+
+const m = new Module(file, module);
+m.filename = file;
+m.paths = Module._nodeModulePaths(path.dirname(file));
+m._compile(src, file);
+
+const { allReservedDestinations, reservedDestinationBelowAncestor } = m.exports;
+
+const results = [
+  ['injected destination present in allReservedDestinations()', allReservedDestinations().includes(injected)],
+  ['strict ancestor of the injected destination is recognized', reservedDestinationBelowAncestor(marker) === injected],
+  ['an unrelated sibling path is not recognized as an ancestor', reservedDestinationBelowAncestor(`${marker}-sibling`) === null],
+  ['the injected destination itself is not treated as its own ancestor', reservedDestinationBelowAncestor(injected) === null],
+];
+
+const failed = results.filter(([, ok]) => !ok).map(([label]) => label);
+if (failed.length > 0) {
+  console.log(`PROBE-FAIL: ${failed.join('; ')}`);
+  process.exit(1);
+}
+console.log('PROBE-OK');
+NODE_EOF
+    }
+
+    It 'recognizes a strict ancestor of a synthetic reserved destination injected at load time, with no matching edit to reservedDestinationBelowAncestor()'
+      When call probe_ancestor_derivation
+      The status should be success
+      The output should equal 'PROBE-OK'
+    End
+  End
 End

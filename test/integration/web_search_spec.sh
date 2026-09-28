@@ -72,12 +72,24 @@ Describe 'web-search capability (--profile web-search)' integration
       Skip if 'network probe opted out via AI_SANDBOX_SKIP_EGRESS_NET' [ -n "${AI_SANDBOX_SKIP_EGRESS_NET:-}" ]
       When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://${private_host}"
       The status should not be success
+      # curl's '000' no-connection sentinel (see the reachability example
+      # above): no TLS handshake ever completed, proving the block, not just
+      # a nonzero curl exit for some unrelated reason. `-S` (paired with `-s`)
+      # keeps curl's own diagnostic on stderr even with the progress meter
+      # silenced -- asserted loosely (curl's exact wording depends on how the
+      # firewall drops the packet: a timeout vs. an immediate refusal) so
+      # this doesn't couple to one specific failure mode.
+      The output should include '000'
+      The stderr should include 'curl:'
     End
 
     It 'still blocks a non-443 port to an otherwise-web-search-allowed public host'
       Skip if 'network probe opted out via AI_SANDBOX_SKIP_EGRESS_NET' [ -n "${AI_SANDBOX_SKIP_EGRESS_NET:-}" ]
       When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' http://${public_host}"
       The status should not be success
+      # Same '000' sentinel: the non-443 port never connected.
+      The output should include '000'
+      The stderr should include 'curl:'
     End
   End
 
@@ -122,6 +134,10 @@ Describe 'web-search capability (--profile web-search)' integration
       Skip if 'network probe opted out via AI_SANDBOX_SKIP_EGRESS_NET' [ -n "${AI_SANDBOX_SKIP_EGRESS_NET:-}" ]
       When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://${public_host}"
       The status should not be success
+      # Same '000' sentinel: without --profile web-search, the public host
+      # never connected either.
+      The output should include '000'
+      The stderr should include 'curl:'
     End
   End
 End
