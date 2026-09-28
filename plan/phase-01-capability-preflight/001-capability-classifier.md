@@ -67,3 +67,10 @@ architectural_impact: true
 
 - After the scan functions and their tests pass.
 - After classification and shared-path output and their tests pass.
+
+## Status
+
+- Outcome: succeeded (2026-09-28).
+- Validation: `make build` ok and `source ./plugin-safety.sh` follows `plugin-conflicts.sh` in `src/index.sh`; `make lint` clean (no new disables); `shellspec test/unit/plugin_safety_spec.sh` 40 examples, 0 failures; `make test.unit` 993 examples, 0 failures; `src/plugin-conflicts.sh` unchanged; real-host smoke run exited 0.
+- Files: `src/plugin-safety.sh`, `src/index.sh`, `test/unit/plugin_safety_spec.sh`.
+- Decisions: shared `~/.config/<name>` uses the fixed `$HOME/.config` (the mounted path), not `XDG_CONFIG_HOME`. A bare profile plugin name resolves to the first installed key of that name, else stays bare (never matches a list). `plugin_worker_matches <name> <installPath>` lives in `src/plugin-safety.sh`, reads `PID COMMAND` lines on stdin and prints matching worker lines with no PID exclusion (task 003 passes its own filtering). No extra capability markers added beyond the design note.

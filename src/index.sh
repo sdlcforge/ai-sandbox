@@ -6,6 +6,7 @@ set -euo pipefail
 source ./utils.sh
 source ./github-ranges.sh
 source ./plugin-conflicts.sh
+source ./plugin-safety.sh
 source ./volume-override.sh
 source ./tool-versions.sh
 source ./xquartz.sh
