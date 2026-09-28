@@ -98,14 +98,6 @@ items:
         - cross-repo/origin:flow
         - effort:unspecified
       text: '[docker/, cont-init.d/11-flow-tools-provision] The 11-flow-tools-provision cont-init stage fails when the mounted marketplace-source directory is a secondary git worktree (its .git is a file, not a directory), emitting "Error: ... is a secondary git worktree checkout (its .git is a file, not a directory). Run this from the canonical (non-worktree) checkout instead." and then "warn: provisioning failed for marketplace <name>." The stage exits 0, so this is warn-not-fail and does not block a container -- but it is the one thing that stage is load-bearing for, so a consumer''s own launcher is silently absent from the PATH of an interactive container shell (<instance> enter / attach) on any host whose marketplace snapshot happens to be a worktree checkout. Reproduced on every boot of every instance on such a host.'
-    - title: Perpetual rebuild once profile YAML newer
-      id: hioY
-      date: "2026-09-25"
-      tags:
-        - type:optimization
-        - priority:low
-        - effort:unspecified
-      text: 'DECIDED (2026-09-28): fix by content-hashing build inputs, not by patching the mtime comparison. [research finding, start-restart-idempotency plan, root-cause-investigation.md] is_build_stale''s staleness check compares source-file mtimes against the image''s own docker inspect .Created timestamp. Once any active profile YAML (or docker/ file) is newer than the first build, EVERY subsequent `start` rebuilds -- because a fully cache-hit BuildKit rebuild does not bump `.Created`, so the mtime comparison keeps finding the image "stale" forever, not just once. This is mostly harmless (a cache-hit rebuild is fast) but means `ensure_image` never stops re-triggering a build after that point. The real risk: if the build cache is ever pruned, that perpetual rebuild produces a NEW image ID, which is a genuine composition change and correctly recreates the container -- but the recreate then looks unrelated to anything the user did (no CLI flag or profile change), which is confusing without this context. Implementation: replace the mtime-vs-.Created comparison with a content hash of the build inputs (source files, profile YAML, docker/ files), stored as an image label at build time and recomputed/compared on each is_build_stale() check -- self-healing regardless of build-cache state, no reliance on .Created advancing.'
     - title: plan/notes/root-cause-investigation.md docume
       id: axGE
       date: "2026-09-26"
