@@ -126,16 +126,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Pre-existing (not introduced by this task): qecho() writes to stdout, not stderr, and resolve_github_cidrs()''s only call site captures its stdout via command substitution. Both the pre-existing ''could not fetch'' warning and this task''s new cache-write-failure warning would leak into AI_SANDBOX_GITHUB_CIDRS''s value if QUIET were ever 0 for create/start/enter/up/fix-ssh. Currently unreachable (no CLI flag sets QUIET=0 for those commands today), so out of scope for this task; would need a redesign of how this function''s informational output reaches the terminal.'
-    - title: Checked the context-note lead about docker_pr
-      id: 4ogo
-      date: "2026-09-24"
-      tags:
-        - type:ambiguity
-        - plan/phase:github-cidr-hardening
-        - plan/slug:github-cidr-hardening
-        - priority:unspecified
-        - effort:unspecified
-      text: 'Checked the context-note lead about docker_proxy_start_drift_spec.sh sharing this root cause: it passed cleanly in isolation (3 examples, 0 failures) and already avoids the qecho/QUIET pitfall via a documented workaround. No fix made there (out of scope); recording as a lead result, not resolved or dismissed.'
     - title: Perpetual rebuild once profile YAML newer
       id: hioY
       date: "2026-09-25"
