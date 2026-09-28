@@ -1,0 +1,439 @@
+# shellcheck shell=bash
+
+# Capability-based plugin safety classifier (scan + classify only).
+#
+# Contract: plan/notes/preflight-design.md and plan/notes/mirror-mode-shared-state.md.
+# This module makes no preflight decision, prints no refusal text and adds no
+# CLI flags; it only answers "what AI extensions would be loaded, and how risky
+# is each one?" for the preflight (and its tests) to consume.
+#
+# Public entry points:
+#   classify_loaded_ai_extensions   tab-separated classifier output (see below)
+#   plugin_worker_matches           host worker-process matcher for one plugin
+
+# --- Allowlist and denylist (V1) -------------------------------------------
+# Plugin entries are full <plugin>@<marketplace> keys. Matching always compares
+# both parts; a bare name never matches.
+
+PLUGIN_SAFETY_ALLOWLIST=(
+    # Allowlisted by explicit user decision. Its hooks and the flow-mcp server
+    # work on git-tracked plan files. Whether it keeps a cross-host database is
+    # out of scope here (Flow followup beAJ covers the audit).
+    'flow@sdlcforge'
+    # A remote HTTP MCP server with no local state. Honoured only when the
+    # official marketplace verifies (see _ps_official_marketplace_verified).
+    'github@claude-plugins-official'
+    # Hooks that write per-session state files. Honoured only when the official
+    # marketplace verifies.
+    'security-guidance@claude-plugins-official'
+)
+
+PLUGIN_SAFETY_DENYLIST=(
+    # SQLite database in ~/.claude-mem, shared read-write across the VM
+    # boundary. Matched on plugin AND marketplace: a claude-mem plugin from any
+    # other marketplace is classified by its capabilities instead.
+    'claude-mem@thedotmack'
+)
+
+# Standalone MCP server / hooks-block ids (mcp:<name>, hooks:<scope>). The V1
+# lists hold none, so every standalone item classifies as `unknown`.
+PLUGIN_SAFETY_ALLOWLIST_ITEMS=()
+PLUGIN_SAFETY_DENYLIST_ITEMS=()
+
+# The one marketplace whose allowlist entries need source verification, and the
+# GitHub repo it must be recorded as in known_marketplaces.json.
+PLUGIN_SAFETY_OFFICIAL_MARKETPLACE='claude-plugins-official'
+PLUGIN_SAFETY_OFFICIAL_REPO='anthropics/claude-plugins-official'
+
+# --- Small helpers ----------------------------------------------------------
+
+# Returns 0 when <needle> equals one of the remaining arguments.
+function _ps_in_list() {
+    local needle="$1" item
+    shift
+    for item in "$@"; do
+        if [ "${item}" = "${needle}" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Prints <file> when it exists and holds a JSON object; otherwise prints
+# nothing. A file that exists but does not parse as a JSON object produces one
+# warning line on stderr. A missing file is skipped silently. Call once per file
+# so each malformed file warns exactly once.
+function _ps_valid_json_file() {
+    local file="$1"
+    [ -f "${file}" ] || return 0
+    if jq -e 'type == "object"' "${file}" >/dev/null 2>&1; then
+        printf '%s\n' "${file}"
+    else
+        printf 'Warning: plugin-safety: could not parse %s; skipping\n' "${file}" >&2
+    fi
+}
+
+# --- Scan: plugins ----------------------------------------------------------
+
+# Enumerate loaded plugins from the three settings files (user, project, local;
+# an empty argument skips that scope). Precedence is local over project over
+# user: the last scope that mentions a key decides, and only keys whose winning
+# value is exactly `true` are loaded. Prints "<name@marketplace>\t<scope>" where
+# scope is the winning (enabling) scope. Keys are sanitised to
+# [A-Za-z0-9._@-] so they cannot break the line format.
+#
+# Args: $1 user settings.json, $2 project settings.json, $3 local settings.
+function _ps_enumerate_loaded_plugins() {
+    local scope file
+    {
+        for scope in user project local; do
+            case "${scope}" in
+                user) file="${1:-}" ;;
+                project) file="${2:-}" ;;
+                *) file="${3:-}" ;;
+            esac
+            [ -n "${file}" ] || continue
+            jq -r --arg s "${scope}" '
+                (.enabledPlugins // {})
+                | if type == "object" then to_entries[] else empty end
+                | [$s, (.key | gsub("[^A-Za-z0-9._@-]"; "_")), (.value == true | tostring)]
+                | @tsv' "${file}" 2>/dev/null || true
+        done
+    } | awk -F '\t' '
+        NF == 3 { if (!($2 in val)) order[++n] = $2; val[$2] = $3; sc[$2] = $1 }
+        END { for (i = 1; i <= n; i++) if (val[order[i]] == "true") print order[i] "\t" sc[order[i]] }'
+}
+
+# Resolve one profile-declared plugin entry to a key. An entry that already
+# has an @marketplace suffix is used as is. A bare name resolves to the first
+# installed key with that name; when none is installed it stays bare (and so
+# can never match an allow/deny entry, which need the marketplace).
+#
+# Args: $1 installed_plugins.json ("" if unavailable), $2 entry.
+function _ps_resolve_profile_key() {
+    local installed="$1" entry="$2" found=""
+    case "${entry}" in
+        *@*) printf '%s\n' "${entry}"; return 0 ;;
+    esac
+    if [ -n "${installed}" ]; then
+        found=$(jq -r --arg n "${entry}" '
+            (.plugins // {}) | keys[] | select(sub("@[^@]+$"; "") == $n)' \
+            "${installed}" 2>/dev/null | sed -n '1p' || true)
+    fi
+    printf '%s\n' "${found:-${entry}}"
+}
+
+# Enumerate profile-declared plugins (AI_SANDBOX_PLUGINS, "|"-joined) as
+# "<key>\tprofile" lines. Entries are sanitised like settings keys.
+#
+# Args: $1 installed_plugins.json ("" if unavailable).
+function _ps_enumerate_profile_plugins() {
+    local installed="${1:-}" entry
+    [ -n "${AI_SANDBOX_PLUGINS:-}" ] || return 0
+    while IFS= read -r entry; do
+        entry=$(printf '%s' "${entry}" | tr -c 'A-Za-z0-9._@-' '_')
+        [ -n "${entry}" ] || continue
+        printf '%s\tprofile\n' "$(_ps_resolve_profile_key "${installed}" "${entry}")"
+    done < <(printf '%s\n' "${AI_SANDBOX_PLUGINS}" | tr '|,' '\n')
+}
+
+# Print the recorded installPath for <key> (first install), or nothing.
+#
+# Args: $1 installed_plugins.json ("" if unavailable), $2 key.
+function _ps_install_path() {
+    local installed="$1" key="$2"
+    [ -n "${installed}" ] || return 0
+    jq -r --arg k "${key}" '
+        (.plugins[$k] // [])
+        | if type == "array" then (map(objects | .installPath | strings) | .[0] // empty) else empty end' \
+        "${installed}" 2>/dev/null || true
+}
+
+# Print the runtime capabilities of the plugin rooted at <dir> as a comma list
+# in the order hooks,mcp,lsp,bin, or "-" when the plugin is declarative-only,
+# or "unreadable" when <dir> is not an accessible directory. Declarative parts
+# (skills/, commands/, agents/, output-styles/) never add a capability. A
+# malformed plugin.json warns once and contributes no markers.
+function _ps_detect_capabilities() {
+    local dir="$1" manifest flags caps=""
+    local m_hooks=false m_mcp=false m_lsp=false
+    if [ ! -d "${dir}" ] || [ ! -r "${dir}" ] || [ ! -x "${dir}" ]; then
+        printf 'unreadable\n'
+        return 0
+    fi
+    manifest="${dir}/.claude-plugin/plugin.json"
+    if [ -f "${manifest}" ]; then
+        if flags=$(jq -r 'if type == "object"
+                then [has("hooks"), has("mcpServers"), has("lspServers")] | map(tostring) | join(" ")
+                else error("not an object") end' "${manifest}" 2>/dev/null); then
+            read -r m_hooks m_mcp m_lsp <<< "${flags}"
+        else
+            printf 'Warning: plugin-safety: could not parse %s; skipping\n' "${manifest}" >&2
+        fi
+    fi
+    if [ "${m_hooks}" = true ] || [ -f "${dir}/hooks/hooks.json" ]; then
+        caps="hooks"
+    fi
+    if [ "${m_mcp}" = true ] || [ -f "${dir}/.mcp.json" ]; then
+        caps="${caps:+${caps},}mcp"
+    fi
+    if [ "${m_lsp}" = true ] || [ -f "${dir}/.lsp.json" ]; then
+        caps="${caps:+${caps},}lsp"
+    fi
+    if [ -d "${dir}/bin" ]; then
+        caps="${caps:+${caps},}bin"
+    fi
+    printf '%s\n' "${caps:--}"
+}
+
+# True when the official marketplace is recorded in known_marketplaces.json as
+# the GitHub repo anthropics/claude-plugins-official.
+#
+# Args: $1 known_marketplaces.json ("" if unavailable).
+function _ps_official_marketplace_verified() {
+    local known="${1:-}"
+    [ -n "${known}" ] || return 1
+    jq -e --arg m "${PLUGIN_SAFETY_OFFICIAL_MARKETPLACE}" --arg r "${PLUGIN_SAFETY_OFFICIAL_REPO}" '
+        .[$m].source | (.source == "github" and .repo == $r)' \
+        "${known}" >/dev/null 2>&1
+}
+
+# Denylist test on the full key (plugin and marketplace together).
+function _ps_is_denied_plugin() {
+    _ps_in_list "$1" ${PLUGIN_SAFETY_DENYLIST[@]+"${PLUGIN_SAFETY_DENYLIST[@]}"}
+}
+
+# Allowlist test on the full key. Entries under the official marketplace apply
+# only when that marketplace verifies.
+#
+# Args: $1 key, $2 known_marketplaces.json ("" if unavailable).
+function _ps_is_allowed_plugin() {
+    local key="$1" known="${2:-}"
+    _ps_in_list "${key}" ${PLUGIN_SAFETY_ALLOWLIST[@]+"${PLUGIN_SAFETY_ALLOWLIST[@]}"} || return 1
+    if [ "${key##*@}" = "${PLUGIN_SAFETY_OFFICIAL_MARKETPLACE}" ]; then
+        _ps_official_marketplace_verified "${known}" || return 1
+    fi
+    return 0
+}
+
+# Print the class (denied|allowed|safe|unknown) for a plugin key given its
+# capabilities string. First matching rule wins: denied, allowed, safe (no
+# runtime capabilities), unknown.
+#
+# Args: $1 key, $2 capabilities, $3 known_marketplaces.json ("" if unavailable).
+function _ps_apply_lists() {
+    local key="$1" caps="$2" known="${3:-}"
+    if _ps_is_denied_plugin "${key}"; then
+        printf 'denied\n'
+    elif _ps_is_allowed_plugin "${key}" "${known}"; then
+        printf 'allowed\n'
+    elif [ "${caps}" = "-" ]; then
+        printf 'safe\n'
+    else
+        printf 'unknown\n'
+    fi
+}
+
+# --- Shared-state paths -----------------------------------------------------
+
+# List the shared-state paths that exist for a plugin (comma list, or "-"):
+#   ~/.claude/plugins/data/<name>-<marketplace>/   (needs a marketplace)
+#   ~/.<name>/
+#   ~/.config/<name>/                              (only with NO_ISOLATE_CONFIG=true)
+# The ~/.<name> path derives from the plugin name alone, so it does not depend
+# on the marketplace.
+#
+# Args: $1 name, $2 marketplace ("" if unknown).
+function _ps_shared_paths() {
+    local name="$1" marketplace="${2:-}" out="" p
+    if [ -n "${marketplace}" ]; then
+        p="${HOME}/.claude/plugins/data/${name}-${marketplace}"
+        if [ -d "${p}" ]; then
+            out="${p}"
+        fi
+    fi
+    p="${HOME}/.${name}"
+    if [ -d "${p}" ]; then
+        out="${out:+${out},}${p}"
+    fi
+    if [ "${NO_ISOLATE_CONFIG:-}" = "true" ]; then
+        p="${HOME}/.config/${name}"
+        if [ -d "${p}" ]; then
+            out="${out:+${out},}${p}"
+        fi
+    fi
+    printf '%s\n' "${out:--}"
+}
+
+# --- Scan: standalone MCP servers and hooks blocks --------------------------
+
+# Enumerate standalone MCP servers as "<name>\t<scope>" lines, deduplicated
+# with local over project over user precedence. Server names are sanitised to
+# [A-Za-z0-9._-].
+#
+# Args: $1 ~/.claude.json, $2 project .mcp.json ("" skips a source).
+function _ps_enumerate_mcp_servers() {
+    local claude_json="${1:-}" project_mcp="${2:-}"
+    {
+        if [ -n "${claude_json}" ]; then
+            jq -r '(.mcpServers // {}) | if type == "object" then keys[] else empty end
+                | ["user", gsub("[^A-Za-z0-9._-]"; "_")] | @tsv' "${claude_json}" 2>/dev/null || true
+        fi
+        if [ -n "${project_mcp}" ]; then
+            jq -r '(.mcpServers // {}) | if type == "object" then keys[] else empty end
+                | ["project", gsub("[^A-Za-z0-9._-]"; "_")] | @tsv' "${project_mcp}" 2>/dev/null || true
+        fi
+        if [ -n "${claude_json}" ]; then
+            jq -r --arg p "${PWD}" '(.projects[$p].mcpServers // {})
+                | if type == "object" then keys[] else empty end
+                | ["local", gsub("[^A-Za-z0-9._-]"; "_")] | @tsv' "${claude_json}" 2>/dev/null || true
+        fi
+    } | awk -F '\t' 'NF == 2 { s[$2] = $1 } END { for (k in s) print k "\t" s[k] }'
+}
+
+# Enumerate non-empty `hooks` objects as "hooks:<scope>\t<scope>" lines.
+#
+# Args: $1 user settings.json, $2 project settings.json, $3 local settings.json
+# ("" skips a scope).
+function _ps_enumerate_hooks_blocks() {
+    local scope file
+    for scope in user project local; do
+        case "${scope}" in
+            user) file="${1:-}" ;;
+            project) file="${2:-}" ;;
+            *) file="${3:-}" ;;
+        esac
+        [ -n "${file}" ] || continue
+        if jq -e '(.hooks | type == "object" and length > 0)' "${file}" >/dev/null 2>&1; then
+            printf 'hooks:%s\t%s\n' "${scope}" "${scope}"
+        fi
+    done
+}
+
+# --- Row builders -----------------------------------------------------------
+
+# Print one classifier line for a plugin.
+#
+# Args: $1 key, $2 source label, $3 installed_plugins.json, $4 known_marketplaces.json
+# (either may be "" when unavailable).
+function _ps_plugin_row() {
+    local key="$1" scope="$2" installed="${3:-}" known="${4:-}"
+    local name="${key%@*}" marketplace="" ipath="" caps class
+    case "${key}" in
+        *@*) marketplace="${key##*@}" ;;
+    esac
+    local id="${name//[^A-Za-z0-9._-]/_}"
+    ipath=$(_ps_install_path "${installed}" "${key}")
+    if [ -z "${ipath}" ]; then
+        if [ "${scope}" = "profile" ]; then
+            caps="not-installed"
+        else
+            caps="unreadable"
+        fi
+    else
+        caps=$(_ps_detect_capabilities "${ipath}")
+    fi
+    class=$(_ps_apply_lists "${key}" "${caps}" "${known}")
+    # A rule-decided class with no readable install reports no capabilities
+    # rather than a misleading marker; only `unknown` keeps the marker.
+    case "${class}:${caps}" in
+        denied:unreadable | denied:not-installed | allowed:unreadable | allowed:not-installed)
+            caps="-" ;;
+    esac
+    printf '%s\t%s\t%s\t%s\t%s\n' "${id}" "${class}" "${caps}" \
+        "$(_ps_shared_paths "${id}" "${marketplace}")" "${scope}"
+}
+
+# Print one classifier line for a standalone MCP server or hooks block. Never
+# `safe`; `unknown` unless the id is on an item list.
+#
+# Args: $1 id (mcp:<name> | hooks:<scope>), $2 capability (mcp|hooks), $3 scope.
+function _ps_standalone_row() {
+    local id="$1" cap="$2" scope="$3" class=unknown
+    if _ps_in_list "${id}" ${PLUGIN_SAFETY_DENYLIST_ITEMS[@]+"${PLUGIN_SAFETY_DENYLIST_ITEMS[@]}"}; then
+        class=denied
+    elif _ps_in_list "${id}" ${PLUGIN_SAFETY_ALLOWLIST_ITEMS[@]+"${PLUGIN_SAFETY_ALLOWLIST_ITEMS[@]}"}; then
+        class=allowed
+    fi
+    printf '%s\t%s\t%s\t-\t%s\n' "${id}" "${class}" "${cap}" "${scope}"
+}
+
+# --- Public: classifier -----------------------------------------------------
+
+# Classify every loaded AI extension. Takes no arguments; reads HOME, PWD,
+# XDG_CONFIG_HOME (not used: shared config is the fixed ~/.config bind),
+# NO_ISOLATE_CONFIG and AI_SANDBOX_PLUGINS.
+#
+# Writes one line per item to stdout, sorted by id:
+#   <id>\t<class>\t<capabilities or ->\t<shared paths or ->\t<source label>
+# class is safe|allowed|denied|unknown; source label is user|project|local|profile.
+# Returns 0 even when nothing is loaded. Malformed JSON files warn once on
+# stderr and are skipped.
+function classify_loaded_ai_extensions() {
+    local u_settings p_settings l_settings claude_json project_mcp installed known
+    u_settings=$(_ps_valid_json_file "${HOME}/.claude/settings.json")
+    p_settings=$(_ps_valid_json_file "${PWD}/.claude/settings.json")
+    l_settings=$(_ps_valid_json_file "${PWD}/.claude/settings.local.json")
+    claude_json=$(_ps_valid_json_file "${HOME}/.claude.json")
+    project_mcp=$(_ps_valid_json_file "${PWD}/.mcp.json")
+    installed=$(_ps_valid_json_file "${HOME}/.claude/plugins/installed_plugins.json")
+    known=$(_ps_valid_json_file "${HOME}/.claude/plugins/known_marketplaces.json")
+
+    local plugins profile_plugins mcp hooks rows="" key scope name
+    plugins=$(_ps_enumerate_loaded_plugins "${u_settings}" "${p_settings}" "${l_settings}")
+    profile_plugins=$(_ps_enumerate_profile_plugins "${installed}")
+    mcp=$(_ps_enumerate_mcp_servers "${claude_json}" "${project_mcp}")
+    hooks=$(_ps_enumerate_hooks_blocks "${u_settings}" "${p_settings}" "${l_settings}")
+
+    while IFS=$'\t' read -r key scope; do
+        [ -n "${key}" ] || continue
+        rows="${rows}$(_ps_plugin_row "${key}" "${scope}" "${installed}" "${known}")"$'\n'
+    done <<< "${plugins}"
+
+    # Profile-declared plugins that settings already load are not scanned twice.
+    while IFS=$'\t' read -r key scope; do
+        [ -n "${key}" ] || continue
+        if printf '%s\n' "${plugins}" | cut -f1 | grep -qxF -- "${key}"; then
+            continue
+        fi
+        rows="${rows}$(_ps_plugin_row "${key}" "${scope}" "${installed}" "${known}")"$'\n'
+    done <<< "${profile_plugins}"
+
+    while IFS=$'\t' read -r name scope; do
+        [ -n "${name}" ] || continue
+        rows="${rows}$(_ps_standalone_row "mcp:${name}" mcp "${scope}")"$'\n'
+    done <<< "${mcp}"
+
+    while IFS=$'\t' read -r name scope; do
+        [ -n "${name}" ] || continue
+        rows="${rows}$(_ps_standalone_row "${name}" hooks "${scope}")"$'\n'
+    done <<< "${hooks}"
+
+    [ -n "${rows}" ] || return 0
+    printf '%s' "${rows}" | sed '/^$/d' | LC_ALL=C sort -t "$(printf '\t')" -k1,1 -k5,5
+}
+
+# --- Public: worker-process matcher ----------------------------------------
+
+# Filter host "PID COMMAND" lines (stdin) down to the plugin worker processes
+# that belong to one plugin, printing each surviving "PID COMMAND" line. Task
+# 003 uses it to decide whether a live `worker` belongs to a denied plugin.
+#
+# Reuses _classify_host_ai_processes' strict program-identity rules unchanged:
+# a worker matches when its identity lies under <installPath> or under the
+# plugin cache directory (~/.claude/plugins/cache/<marketplace>/<name>), or its
+# identity basename equals <name>. No substring or any-token matching. No PIDs
+# are excluded (the caller owns that).
+#
+# Args: $1 plugin name, $2 installPath ("" when unknown).
+function plugin_worker_matches() {
+    local name="${1:-}" ipath="${2:-}" paths="" d
+    [ -n "${name}" ] || return 0
+    paths="${ipath}"
+    for d in "${HOME}/.claude/plugins/cache/"*"/${name}"; do
+        [ -d "${d}" ] || continue
+        paths="${paths:+${paths}$'\n'}${d}"
+    done
+    _classify_host_ai_processes "" "${name}" "${paths}" "" "" \
+        | sed -n 's/^worker //p'
+}
