@@ -115,7 +115,7 @@ phases:
             branch: plan/cli-sanity-01-009
             commit:
                 - 179b10b
-            merge: null
+            merge: 571ca1856b78f836e31ed934194cb1815501bd93
     - number: 2
       slug: doc-updates
       title: Documentation Updates
