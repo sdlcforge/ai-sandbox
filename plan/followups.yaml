@@ -192,16 +192,6 @@ items:
         - plan/slug:start-restart-idempotency
         - effort:unspecified
       text: '[phase-review, phase-02-ssh-socket-pinning, efficiency-001 — minor, non-blocking] On the common idempotent start/enter path, select_ssh_render_source() (src/utils.sh:2050-2057) fetches container .State.Status and the ai.sandbox.ssh-auth-sock-host label via one docker inspect, but is_container_running() then re-fetches .State.Status via its own separate docker inspect, running_config_matches() calls is_container_running() again internally (a third .State.Status fetch) before its own separate multi-field inspect, and warn_if_ssh_mount_stale() -> _ssh_mount_is_fresh() re-fetches the same ssh-auth-sock-host label via a fourth docker inspect. Each round trip costs roughly ~15ms; small in absolute terms next to multi-second container-boot work, but a real redundant-IO pattern. Recommendation (optional, a trade-off against this codebase''s existing per-call-site fresh-fetch preference, e.g. running_config_matches() already re-derives is_container_running() rather than trusting a caller''s prior check): have select_ssh_render_source() cache the state/label it already fetched into internal vars for the remainder of the invocation, consulted by is_container_running() and _ssh_mount_is_fresh() when populated, falling back to their own inspect when unset.'
-    - title: 'Harness caveat for later pty checks: the gate'
-      id: dT9z
-      date: "2026-09-27"
-      tags:
-        - type:ambiguity
-        - plan/phase:compose-hash-drift-detection
-        - plan/slug:start-restart-idempotency
-        - priority:unspecified
-        - effort:unspecified
-      text: 'Harness caveat for later pty checks: the gate now follows ensure_image, and followup hioY''s spurious rebuild consumes pty type-ahead before the prompt appears, so a pre-typed answer can be misread as a decline; delaying the input works around it. Task 003''s specs may need this.'
     - title: Manual pty validation in this sandboxed dispa
       id: KuGN
       date: "2026-09-28"
