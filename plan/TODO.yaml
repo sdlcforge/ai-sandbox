@@ -37,7 +37,7 @@ phases:
           path: phase-01-cli-sanity/003-add-version-flag.md
           done: true
           tier: haiku-med
-          digest: 'Added ai-sandbox --version (reads package.json at runtime via sed; no docker/jq/node needed): recognized in option prescan and post-command scan, short-circuits before docker preflight, passes through for forwarding verbs; factored resolve_script_dir() helper; help text and unit tests added.'
+          digest: 'Added ai-sandbox --version (reads package.json at runtime via sed; no docker/jq/node needed): recognized in option prescan and post-command scan, short-circuits before docker preflight, passes through for forwarding verbs; factored resolve_script_dir(); tests fixed (fixtures copy utils.sh under bin/ with package.json one level up; quoted traps); make lint clean, full unit file 736 examples 0 failures.'
           git:
             branch: plan/cli-sanity-01-003
             commit:
