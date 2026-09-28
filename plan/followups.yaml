@@ -118,3 +118,123 @@ items:
         - priority:low
         - effort:unspecified
       text: restore_saved_config()'s saved_add_host / CLI_ADD_HOST restore path (src/utils.sh, join site ~line 1068 pre-fix, split site ~line 1183 pre-fix) uses the identical jq-join("|")-then-IFS='|'-split round-trip as marketplaces/plugins/allow_egress, and is subject to the identical delimiter-confusion bug (a literal "|" in a saved add_host entry produces a different split-entry count than the original JSON array). Followup YjnD's fix (count-preserving validation, applied to marketplaces/plugins/allow_egress in commit ffc6c94) intentionally did not touch add_host since it wasn't named in that followup's original scope. Recommend applying the same count-preserving guard (compare split-array length against the original JSON array's `jq 'length'`, drop-with-warning on mismatch) to add_host for consistency, using ffc6c94 as the template.
+    - title: Interpreter option scan in _classify_host_ai_
+      id: TkgQ
+      date: "2026-09-28"
+      tags:
+        - type:ambiguity
+        - plan/phase:cli-sanity
+        - plan/slug:cli-sanity
+        - priority:unspecified
+        - effort:unspecified
+      text: Interpreter option scan in _classify_host_ai_processes cannot distinguish option arguments from scripts (e.g. `node --require x script.js` takes `x` as identity); known limitation of the stated matching rule, in src/plugin-conflicts.sh.
+    - title: Flow test stubs like `bash .../flow-test-XXXX
+      id: Dz8h
+      date: "2026-09-28"
+      tags:
+        - type:ambiguity
+        - plan/phase:cli-sanity
+        - plan/slug:cli-sanity
+        - priority:unspecified
+        - effort:unspecified
+      text: Flow test stubs like `bash .../flow-test-XXXX/bin/claude` are matched as claude processes per spec (src/plugin-conflicts.sh); informational.
+    - title: shellspec on this machine reads `-e` as an en
+      id: 10Xb
+      date: "2026-09-28"
+      tags:
+        - type:ambiguity
+        - plan/phase:cli-sanity
+        - plan/slug:cli-sanity
+        - priority:unspecified
+        - effort:unspecified
+      text: shellspec on this machine reads `-e` as an environment option, so task docs' suggested `-e 'pattern'` runs the whole ~365s file; use `--example '*pattern*'` for a truly targeted run. Later task docs using `-e` (plan/phase-01-cli-sanity) will be equally slow.
+    - title: Non-usage `exit 1` sites (e.g. src/index.sh ~
+      id: TIdT
+      date: "2026-09-28"
+      tags:
+        - type:ambiguity
+        - plan/phase:cli-sanity
+        - plan/slug:cli-sanity
+        - priority:unspecified
+        - effort:unspecified
+      text: Non-usage `exit 1` sites (e.g. src/index.sh ~line 88 `kill_local_ai || exit 1`) intentionally left at 1 as general runtime failure or declined confirmation per task scope.
+    - title: Task 009 (README/help reconciliation) and pha
+      id: cTVN
+      date: "2026-09-28"
+      tags:
+        - type:ambiguity
+        - plan/phase:cli-sanity
+        - plan/slug:cli-sanity
+        - priority:unspecified
+        - effort:unspecified
+      text: Task 009 (README/help reconciliation) and phase-02 architecture docs should mention `kill-local-ai [--dry-run] [-y]` and exit codes 2/3; README, docs/architecture.md and CLAUDE.md still describe the old non-interactive kill-local-ai behavior.
+    - title: test/destructive/clean_spec.sh was not run (r
+      id: X7vx
+      date: "2026-09-28"
+      tags:
+        - type:ambiguity
+        - plan/phase:cli-sanity
+        - plan/slug:cli-sanity
+        - priority:unspecified
+        - effort:unspecified
+      text: test/destructive/clean_spec.sh was not run (requires interactive `make test.destructive`, which deletes docker images); run it manually before release to confirm clean and clean --all behavior against real docker.
+    - title: With docker absent, parse_options -> resolve_
+      id: 9zU3
+      date: "2026-09-28"
+      tags:
+        - type:ambiguity
+        - plan/phase:cli-sanity
+        - plan/slug:cli-sanity
+        - priority:unspecified
+        - effort:unspecified
+      text: With docker absent, parse_options -> resolve_name_kind classes a profile name as an instance (instance_exists returns 2), so `ai-sandbox <profile-name> detail` reports missing docker instead of using the profile-kind short-circuit; pre-existing, could be avoided by not depending on docker in resolve_name_kind when the docker CLI is absent.
+    - title: CLAUDE.md conventions (qecho/QUIET) do not ye
+      id: Zkoy
+      date: "2026-09-28"
+      tags:
+        - type:ambiguity
+        - plan/phase:cli-sanity
+        - plan/slug:cli-sanity
+        - priority:unspecified
+        - effort:unspecified
+      text: CLAUDE.md conventions (qecho/QUIET) do not yet mention notice(), QUIET_REQUESTED or -v; leave for phase-02 doc-updates.
+    - title: help_parity_spec covers long flags only; shor
+      id: 8rIb
+      date: "2026-09-28"
+      tags:
+        - type:ambiguity
+        - plan/phase:cli-sanity
+        - plan/slug:cli-sanity
+        - priority:unspecified
+        - effort:unspecified
+      text: help_parity_spec covers long flags only; short-flag help text (-y, -q, -v, -h) is not machine-checked.
+    - title: Matcher misses bun run / value-taking opts
+      id: 3D6r
+      date: "2026-09-28"
+      tags:
+        - type:bug
+        - plan/phase:phase-01-cli-sanity
+        - plan/slug:cli-sanity
+        - priority:unspecified
+        - effort:unspecified
+      text: 'src/plugin-conflicts.sh:47-58 (_classify_host_ai_processes): the interpreter identity rule (first non-option argument) misses `bun run <plugin-script>` (identity becomes ''run'') and interpreters with separate-value options (`node -r x <script>`, `--require/--import/--loader`, `python -X`, `zsh -o`). A missed worker lets the plugin-conflict preflight pass. Task-002 spec sanctions this gap. Refine: skip values of known value-taking options; treat leading `run` for bun/deno as transparent; add fixture lines to plugin_preflight_spec.sh. Decide whether the residual gap is acceptable first.'
+    - title: Minor phase-1 review leftovers
+      id: WSwH
+      date: "2026-09-28"
+      tags:
+        - type:optimization
+        - plan/phase:phase-01-cli-sanity
+        - plan/slug:cli-sanity
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Phase-1 review minor notes not fixed in the review-fix batch: (a) confirm_clean_all_images uses inline `[ ! -t 0 ]` while kill-local-ai uses stubbable _kill_local_stdin_is_tty (src/utils.sh); (b) do_clean_images re-queries images at deletion time, so an image built between the `clean --all` listing and deletion is deleted unlisted; (c) get_version''s sed matches any `"version":` line at any indentation (breaks if package.json gains a nested version key); (d) -y asymmetry: confirm_stop_running auto-confirms without a TTY while kill-local-ai and clean --all refuse without -y — consider documenting in README; (e) after the review-fix batch, run test/destructive/clean_spec.sh manually.'
+    - title: Preflight blocks create run from host claude
+      id: fUDV
+      date: "2026-09-28"
+      tags:
+        - type:conflict
+        - plan/phase:phase-01-cli-sanity
+        - plan/slug:cli-sanity
+        - priority:unspecified
+        - effort:unspecified
+      text: Since task 005 the plugin-conflict preflight also runs on `instances create` and `fix-ssh` in mirror mode. When ai-sandbox is invoked from inside a host Claude session (e.g. by Flow sandbox mode), the invoking claude is the grandparent process; only $$ and $PPID are excluded, so a mirror-mode create is refused unless --force or a staged HOME is used. Decide how to exclude the invoking ancestor chain (or document --force for Flow), and coordinate with Flow, whose classifier does not check `instances create` output for the refusal (also flagged in task 005).
