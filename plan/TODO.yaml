@@ -47,11 +47,13 @@ phases:
           slug: update-user-docs
           title: Update README And CLAUDE.md For The New Preflight
           path: phase-01-capability-preflight/004-update-user-docs.md
-          done: false
+          done: true
           tier: sonnet-low
+          digest: 'Updated README and CLAUDE.md for the capability-based preflight: --force removed everywhere, --allow-plugin row added, exit code 3 wording updated, Concurrency invariant section rewritten (shared paths, four classes, ack store path, denylist refusal, AI_SANDBOX_SKIP_PLUGIN_CHECK=1 bypass, accepted-risk statement). Class wording and --clean behavior taken from the design note, not verified against code.'
           git:
-            branch: null
-            commit: []
+            branch: plan/plugin-safety-preflight-01-004
+            commit:
+                - 8eb156eea3ab5a3f0aee4fca99d7410a7c1c9a43
             merge: null
     - number: 2
       slug: doc-updates
