@@ -218,3 +218,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'src/plugin-conflicts.sh:47-58 (_classify_host_ai_processes): the interpreter identity rule (first non-option argument) misses `bun run <plugin-script>` (identity becomes ''run'') and interpreters with separate-value options (`node -r x <script>`, `--require/--import/--loader`, `python -X`, `zsh -o`). A missed worker lets the plugin-conflict preflight pass. Task-002 spec sanctions this gap. Refine: skip values of known value-taking options; treat leading `run` for bun/deno as transparent; add fixture lines to plugin_preflight_spec.sh. Decide whether the residual gap is acceptable first.'
+    - title: Minor phase-1 review leftovers
+      id: WSwH
+      date: "2026-09-28"
+      tags:
+        - type:optimization
+        - plan/phase:phase-01-cli-sanity
+        - plan/slug:cli-sanity
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Phase-1 review minor notes not fixed in the review-fix batch: (a) confirm_clean_all_images uses inline `[ ! -t 0 ]` while kill-local-ai uses stubbable _kill_local_stdin_is_tty (src/utils.sh); (b) do_clean_images re-queries images at deletion time, so an image built between the `clean --all` listing and deletion is deleted unlisted; (c) get_version''s sed matches any `"version":` line at any indentation (breaks if package.json gains a nested version key); (d) -y asymmetry: confirm_stop_running auto-confirms without a TTY while kill-local-ai and clean --all refuse without -y — consider documenting in README; (e) after the review-fix batch, run test/destructive/clean_spec.sh manually.'
