@@ -95,7 +95,8 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/start-restart-idempotency-03-004
-            commit: []
+            commit:
+                - c5cfdad
             merge: null
     - number: 4
       slug: doc-updates
