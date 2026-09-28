@@ -198,3 +198,11 @@ items:
       text: 'Supersedes fUDV. Replace the "is a host claude running" process check in the plugin-conflict preflight (instances create / fix-ssh, mirror mode) with capability-based introspection of loaded plugins, MCP servers and hooks (user, project, .mcp.json). Classify: declarative-only (skills/commands/agents) = safe; hooks/MCP servers/bin/daemons = unknown unless allow/deny lists say otherwise. Allowlist: flow + verifiable official plugins; denylist: known multi-host-unsafe (e.g. claude-mem, sqlite). Unknown => warn with safe list, unknown list, and concrete corruption risk (shared DB across hosts), persistable per-plugin acknowledgement (--allow-plugin X) instead of blanket --force. Keep a hard refuse only for a denylisted plugin with a live host claude. Also verify whether mirror mode bind-mounts plugin data dirs and Claude''s own state (~/.claude.json, history, sessions) since sharing the path, not concurrency, is the real trigger.'
       depends_on:
         - fUDV
+    - title: Unknown post-verb flags silently ignored
+      id: lsji
+      date: "2026-09-28"
+      tags:
+        - type:enhancement
+        - priority:low
+        - effort:unspecified
+      text: After --force was removed, `ai-sandbox <name> start --force` and `ai-sandbox instances create x --force` are accepted and the token is ignored (passed through as an opaque ARGS token) rather than raising a usage error, so a script still passing --force gets no bypass and no error. Nothing unsafe follows since the preflight runs normally. Tightening would need a parser change in src/options.sh that must not break docker compose passthrough such as `mybox logs -f`. Decide whether to reject specifically the removed --force token in those positions.
