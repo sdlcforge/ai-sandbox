@@ -129,5 +129,6 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/cli-sanity-02-001
-            commit: []
+            commit:
+                - d927cd9
             merge: null
