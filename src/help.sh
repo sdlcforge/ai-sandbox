@@ -52,7 +52,10 @@ Per-instance commands (ai-sandbox <name> <command>):
                      a name that resolves to a profile instead, prints its
                      raw YAML content.
   build              Build the image for the resolved profile composition.
-  clean              Delete container and remove all ai-sandbox:* images.
+  clean              Delete the container and this instance's image(s) (images
+                     still used by another container are kept).
+  clean --all        Also delete ALL ai-sandbox:* images, after confirmation
+                     (-y skips the prompt; refuses without a TTY unless -y).
   up                 Bring up the container (docker-compose style).
   fix-ssh            Recreate the container with the current SSH_AUTH_SOCK mounted.
   user-exec <cmd>    Run <cmd> inside the container as the host user.
