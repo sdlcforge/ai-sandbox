@@ -28,6 +28,7 @@ phases:
           path: phase-02-ssh-render-source-doc/001-document-ssh-pin-with-liveness-fallback-pattern.md
           done: false
           tier: sonnet-med
+          digest: Added one new paragraph to docs/architecture.md's Config persistence and restore > Input vs. derived subsection, naming and explaining select_ssh_render_source()'s pin-with-liveness-fallback pattern as the bounded exception to the never-trusted-across-invocations invariant, distinguishing it from the section's other two patterns, and linking to the SSH agent forwarding section instead of duplicating its table. No stray resolved-design.md reference existed. Single-file, docs-only change.
           git:
             branch: plan/ssh-pinning-followups-02-001
             commit:
