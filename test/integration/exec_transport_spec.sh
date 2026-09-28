@@ -137,6 +137,22 @@ Describe 'exec transport fidelity (phase-06-exec-transport-fidelity)' integratio
     End
   End
 
+  Describe 'no trailing command (task 003 /usr/local/bin/sandbox-exec-shim edge case)'
+    # user-exec/root-exec open an argv-passthrough boundary (src/options.sh)
+    # with no host-side check that a command word actually follows -- an
+    # empty ARGS forwards straight through forward_exec() to `docker exec ...
+    # sandbox-exec-shim` with zero trailing args. The shim itself is what
+    # refuses this ("$#" -eq 0, docker/rootfs/usr/local/bin/sandbox-exec-shim)
+    # rather than silently exec-ing nothing or hanging. Confirmed expected
+    # behavior per the phase-06-exec-transport-fidelity work, but previously
+    # unasserted anywhere in the suite.
+    It 'user-exec with no trailing command yields "no command given" and exit 2'
+      When call ./bin/ai-sandbox.sh --quiet "${instance_name}" user-exec
+      The status should equal 2
+      The stderr should include 'sandbox-exec-shim: no command given'
+    End
+  End
+
   Describe '--quiet stdout is exactly the forwarded command output (phase-01-quiet-wiring/002 regression)'
     # Dedicated positive regression assertion for followup ma7T: confirms
     # `--quiet <name> user-exec <cmd>` stdout equals the forwarded command's
