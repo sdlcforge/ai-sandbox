@@ -20,6 +20,7 @@ phases:
     - number: 2
       slug: ssh-render-source-doc
       title: Document SSH Render Source Pattern
+      diff_base: 98925db945e14451ce19030ee0d577b742f857f7
       tasks:
         - number: 1
           slug: document-ssh-pin-with-liveness-fallback-pattern
