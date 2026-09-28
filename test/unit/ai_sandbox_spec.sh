@@ -5233,6 +5233,28 @@ EOF
       The stderr should include '/host/data-B'
     End
 
+    It 'dedup keys resolve the container base image''s /var/run -> /run alias -- a collision through the symlink is caught, not silently stacked (followup vZba)'
+      printf '%s\n' '/host/actual:/var/run/myapp' > "${HOME}/.config/ai-sandbox/volume-maps"
+      export AI_SANDBOX_MOUNTS="/host/other:/run/myapp:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/actual:/var/run/myapp'"
+      The contents of file "${OUT}" should not include "/host/other:/run/myapp"
+      The stderr should include 'already claimed'
+      The stderr should include '/host/actual'
+      The stderr should include '/host/other'
+      The status should be success
+    End
+
+    It 'dedup keys resolve the container base image''s /var/lock -> /run/lock alias -- a collision through the symlink is caught (followup vZba)'
+      printf '%s\n' '/host/actual:/run/lock/myapp' > "${HOME}/.config/ai-sandbox/volume-maps"
+      export AI_SANDBOX_MOUNTS="/host/other:/var/lock/myapp:rw"
+      When call generate_volume_override "${OUT}"
+      The contents of file "${OUT}" should include "'/host/actual:/run/lock/myapp'"
+      The contents of file "${OUT}" should not include "/host/other:/var/lock/myapp"
+      The stderr should include 'already claimed'
+      The status should be success
+    End
+
     It 'warns (does not skip) a surviving mount under HOME/.config when the config overlay is active (mirror mode, default)'
       export AI_SANDBOX_MOUNTS="/host/data:${HOME}/.config/foo:rw"
       When call generate_volume_override "${OUT}"
