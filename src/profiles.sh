@@ -281,7 +281,7 @@ function profiles_create() {
                 ;;
             *)
                 echo "Error: unknown option '${arg}' for 'profiles create'" >&2
-                return 1
+                return "${AI_SANDBOX_EXIT_USAGE}"
                 ;;
         esac
         i=$(( i + 1 ))
@@ -290,11 +290,11 @@ function profiles_create() {
     # --- Validate name (required positional; must be a valid POSIX filename component) ---
     if [ -z "${name}" ]; then
         echo "Error: a profile name is required for 'profiles create'" >&2
-        return 1
+        return "${AI_SANDBOX_EXIT_USAGE}"
     fi
     if [[ "${name}" == */* ]]; then
         echo "Error: profile name must be a valid POSIX filename component (no '/' allowed)" >&2
-        return 1
+        return "${AI_SANDBOX_EXIT_USAGE}"
     fi
 
     # --- Collision check: an existing instance, an existing profile (any of

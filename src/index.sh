@@ -127,18 +127,21 @@ if [ "${CMD}" = "profiles-create" ]; then
     if [ -n "${MODE_OVERRIDE}" ]; then
         PROFILES_CREATE_ARGS+=(--mode "${MODE_OVERRIDE}")
     fi
-    profiles_create "${PROFILES_CREATE_ARGS[@]}" "${ARGS[@]+"${ARGS[@]}"}" || exit 1
+    profiles_create "${PROFILES_CREATE_ARGS[@]}" "${ARGS[@]+"${ARGS[@]}"}" || exit $?
     exit 0
 fi
 
 # --- Phase: host-tool pre-flight ---
 # Every path from here on reaches the profile-installer step (node + jq) and
-# needs the docker CLI; all but `detail` also run `docker compose`. This covers
-# the CLI only; the daemon check follows below.
+# needs the docker CLI. This covers the CLI only; the daemon check follows
+# below. The Compose v2 plugin check costs an extra `docker compose version`
+# spawn, so it runs only for the verbs that create/build/recreate containers
+# via `docker compose up`/`build`; exec, attach, detail, stop/delete/clean and
+# passthrough verbs skip it.
 require_tools docker node jq
-if [ "${CMD}" != "detail" ]; then
-    require_compose_v2
-fi
+case "${CMD}" in
+    create|start|enter|up|fix-ssh|build) require_compose_v2 ;;
+esac
 
 # --- Phase: docker pre-flight ---
 # `detail` tolerates docker being down; it will just report the container as
@@ -1032,7 +1035,7 @@ elif [ "${CMD}" == "clean" ]; then
     fi
     # Read the image this instance's container runs BEFORE `compose down`
     # removes the container; empty when the container does not exist.
-    _clean_container_image="$(docker inspect -f '{{.Config.Image}}' "$(sandbox_container_name)" 2>/dev/null || true)"
+    _clean_container_image="$(docker container inspect -f '{{.Config.Image}}' "$(sandbox_container_name)" 2>/dev/null || true)"
     docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} down
     # See the `delete` arm above for why these are targeted rather than
     # `down -v`, and for why stdout is suppressed alongside stderr here (task

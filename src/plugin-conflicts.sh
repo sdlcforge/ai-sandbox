@@ -85,13 +85,6 @@ function gather_plugin_conflicts() {
         | sort -u || true)
 }
 
-# Print the sorted unique PIDs of all host claude/plugin-worker processes.
-function list_host_ai_pids() {
-    gather_plugin_conflicts
-    printf '%s\n%s\n' "${_PLUGIN_CONFLICTS_CLAUDE}" "${_PLUGIN_CONFLICTS_WORKERS}" \
-        | awk 'NF {print $1}' | sort -un
-}
-
 # Returns 0 if any conflicts are present after gather, 1 otherwise.
 function has_plugin_conflicts() {
     [ -n "${_PLUGIN_CONFLICTS_CLAUDE:-}" ] || [ -n "${_PLUGIN_CONFLICTS_WORKERS:-}" ]
@@ -122,7 +115,7 @@ function check_host_plugin_conflicts() {
     # Mount-aware skip (mirrors do_status --test-check): under a staged $HOME
     # the container mounts the staged ~/.claude, which cannot collide with the
     # host's real one.
-    if [ "${EFFECTIVE_MODE:-mirror}" = "mirror" ] && home_differs_from_canonical_system_home; then
+    if [ "${EFFECTIVE_MODE:-mirror}" = "mirror" ] && home_differs_from_canonical_system_home plugin-preflight; then
         qecho "Skipping host plugin-conflict check (\$HOME differs from the canonical system home; staged home cannot collide)."
         return 0
     fi

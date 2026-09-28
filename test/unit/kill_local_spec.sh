@@ -15,10 +15,11 @@ Describe 'kill_local_ai() (src/kill-local.sh)'
     TTY=true
     kill() { echo "kill $*" >> "${KILL_LOG}"; }
     sleep() { :; }
-    # First enumeration returns TARGETS; later ones (post-kill) return nothing,
-    # i.e. every process died. Tests needing survivors override this stub.
+    # The first two enumerations (initial listing, then the pre-kill
+    # re-derive of attempt 1) return TARGETS; later ones (post-kill) return
+    # nothing, i.e. every process died. Tests needing survivors override this.
     _kill_local_targets() {
-      if [ -s "${ENUM_COUNT}" ]; then return 0; fi
+      if [ "$(wc -l < "${ENUM_COUNT}" | tr -d ' ')" -ge 2 ]; then return 0; fi
       echo x >> "${ENUM_COUNT}"
       printf '%s\n' "${TARGETS}"
     }
@@ -89,8 +90,8 @@ Describe 'kill_local_ai() (src/kill-local.sh)'
       n=$(wc -l < "${CALLS_FILE}" | tr -d ' ')
       echo x >> "${CALLS_FILE}"
       case "${n}" in
-        0) printf '101 a\n202 b\n' ;;
-        1) printf '202 b\n999 new\n' ;;
+        0|1) printf '101 a\n202 b\n' ;;
+        2) printf '202 b\n999 new\n' ;;
         *) printf '999 new\n' ;;
       esac
     }
@@ -98,6 +99,27 @@ Describe 'kill_local_ai() (src/kill-local.sh)'
     The status should be success
     The stderr should include 'Stopped 2 processes.'
     The contents of file "${KILL_LOG}" should equal $'kill 101 202\nkill 202'
+    rm -f "${CALLS_FILE}"
+  End
+
+  It 'never signals a confirmed PID that dropped out before the first kill'
+    AUTO_YES=true
+    CALLS_FILE="$(mktemp)"
+    : > "${CALLS_FILE}"
+    _kill_local_targets() {
+      local n
+      n=$(wc -l < "${CALLS_FILE}" | tr -d ' ')
+      echo x >> "${CALLS_FILE}"
+      case "${n}" in
+        0) printf '101 a\n202 b\n' ;;
+        1) printf '202 b\n' ;;
+        *) return 0 ;;
+      esac
+    }
+    When call kill_local_ai
+    The status should be success
+    The stderr should include 'Stopped 2 processes.'
+    The contents of file "${KILL_LOG}" should equal 'kill 202'
     rm -f "${CALLS_FILE}"
   End
 

@@ -1077,9 +1077,13 @@ function compute_lan_cidr() {
 # can't be made at all: non-macOS (dscl unavailable; macOS-only, same
 # precedent as compute_lan_cidr() above), a `dscl` lookup failure, or either
 # side failing to canonicalize (e.g. the directory doesn't exist).
+# Optional $1 is the caller label used as the warning prefix ("Warning:
+# <label>: ..."); it defaults to "test-check" (the `detail --test-check`
+# caller) so that path is unchanged. Other callers pass their own label.
 function home_differs_from_canonical_system_home() {
+    local label="${1-test-check}"
     if [ "$(uname)" != "Darwin" ]; then
-        echo "Warning: test-check: host-side canonical-home detection (dscl) is macOS-only; cannot verify \$HOME is safely non-canonical on this platform" >&2
+        echo "Warning: ${label}: host-side canonical-home detection (dscl) is macOS-only; cannot verify \$HOME is safely non-canonical on this platform" >&2
         return 1
     fi
 
@@ -1088,19 +1092,19 @@ function home_differs_from_canonical_system_home() {
     # shellcheck disable=SC2016 # single-quoted '{print $2}' is awk syntax, not a shell variable to expand
     canonical_home="$(/usr/bin/dscl . -read "/Users/${user}" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
     if [ -z "${canonical_home}" ]; then
-        echo "Warning: test-check: could not determine the canonical system home directory for user '${user}' via dscl; cannot verify \$HOME is safely non-canonical" >&2
+        echo "Warning: ${label}: could not determine the canonical system home directory for user '${user}' via dscl; cannot verify \$HOME is safely non-canonical" >&2
         return 1
     fi
 
     local resolved_home resolved_canonical_home
     resolved_home="$(cd "${HOME}" 2>/dev/null && pwd -P)"
     if [ -z "${resolved_home}" ]; then
-        echo "Warning: test-check: could not resolve \$HOME ('${HOME}') to a physical path; cannot verify it is safely non-canonical" >&2
+        echo "Warning: ${label}: could not resolve \$HOME ('${HOME}') to a physical path; cannot verify it is safely non-canonical" >&2
         return 1
     fi
     resolved_canonical_home="$(cd "${canonical_home}" 2>/dev/null && pwd -P)"
     if [ -z "${resolved_canonical_home}" ]; then
-        echo "Warning: test-check: could not resolve the canonical system home directory ('${canonical_home}') to a physical path; cannot verify \$HOME is safely non-canonical" >&2
+        echo "Warning: ${label}: could not resolve the canonical system home directory ('${canonical_home}') to a physical path; cannot verify \$HOME is safely non-canonical" >&2
         return 1
     fi
 
@@ -1957,7 +1961,8 @@ function do_clean_images() {
 
 # Remove only the images one instance used: each image named in "$@" (the
 # instance's container image and its current composition tag; empty and
-# duplicate arguments are ignored), skipping any that no longer exist and any
+# duplicate arguments are ignored; any not in the ai-sandbox repository is
+# skipped), skipping any that no longer exist and any
 # that another container (running or stopped) still references. Call this
 # after the instance's own container is gone, so it does not count as a user.
 # One stderr line per kept image names the container(s) using it. The removal
@@ -1969,6 +1974,9 @@ function do_clean_instance_images() {
         [ -n "${img}" ] || continue
         case "${seen}" in *" ${img} "*) continue ;; esac
         seen="${seen}${img} "
+        # Only ai-sandbox images are ever removed (an instance's container image
+        # is read from the container and could name anything).
+        case "${img}" in ai-sandbox:*) ;; *) continue ;; esac
         docker image inspect "${img}" >/dev/null 2>&1 || continue
         users="$(docker ps -a --filter "ancestor=${img}" --format '{{.Names}}' 2>/dev/null | paste -sd, - | sed 's/,/, /g' || true)"
         if [ -n "${users}" ]; then

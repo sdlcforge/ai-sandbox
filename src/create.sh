@@ -10,15 +10,15 @@ function do_create() {
     # --- 1. Validate sandbox name ---
     if [ -z "${SANDBOX_NAME}" ]; then
         echo "Error: sandbox name is required for 'create'" >&2
-        return 1
+        return "${AI_SANDBOX_EXIT_USAGE}"
     fi
     if ! printf '%s' "${SANDBOX_NAME}" | grep -qE '^[a-zA-Z0-9_-]+$'; then
         echo "Error: sandbox name '${SANDBOX_NAME}' is invalid. Only alphanumeric characters, hyphens, and underscores are allowed." >&2
-        return 1
+        return "${AI_SANDBOX_EXIT_USAGE}"
     fi
     if [ "${#SANDBOX_NAME}" -gt 40 ]; then
         echo "Error: sandbox name '${SANDBOX_NAME}' exceeds 40 characters." >&2
-        return 1
+        return "${AI_SANDBOX_EXIT_USAGE}"
     fi
 
     # --- 2. Check for name collision ---
