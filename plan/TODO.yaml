@@ -76,3 +76,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 8
+          slug: add-prerequisites-preflight
+          title: Add Prerequisites Preflight
+          path: phase-01-cli-sanity/008-add-prerequisites-preflight.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
