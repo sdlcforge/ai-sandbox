@@ -83,6 +83,7 @@ phases:
           path: phase-03-compose-hash-drift-detection/003-drift-regression-integration-specs.md
           done: false
           tier: sonnet-high
+          digest: 'Added test/integration/drift_consent_regression_spec.sh (57 examples across 5 real Docker instances) covering every requirement: the 4-input x 2-state consent-gate matrix (ANTHROPIC_API_KEY, plugin dot-dir, volume-maps, profile network.allow), the SSH-dead-stopped-instance decline/confirm pair, and the running/stopped no-change pty baseline. No src/ changes. Verified the pty harness''s reliability manually against a real Docker daemon before writing the matrix, per Requirement 1, and found it fully reliable for every decline assertion; sidestepped phase-03/002''s own documented rebuild/input-timing caveat entirely by using a plain non-TTY invocation for every ''confirmed'' assertion instead of typing ''y'' through the pty. One self-found-and-fixed bug in the spec (an expected-nonzero exit code propagating out of a BeforeAll hook) surfaced and was fixed during validation. make lint and make test.unit both pass standalone; the new file passes 57/57 individually and contributes zero failures/warnings inside a full make test.integration run (383 examples, 8 failures, 15 warnings — all pre-existing/environmental, detailed below).'
           git:
             branch: plan/start-restart-idempotency-03-003
             commit:
