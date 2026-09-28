@@ -5873,7 +5873,7 @@ s.close()
       prompted=""
       decline_text=""
       answer=yes
-      START_UP_MODE=unset
+      START_UP_MODE="unset"
     }
     Before 'setup'
     confirm_stop_running() {
@@ -5959,6 +5959,75 @@ s.close()
       When call start_consent_gate false 0
       The status should eq 1
       The stderr should include 'is gone'
+      The stderr should include "Run 'ai-sandbox box fix-ssh', or re-run with --yes"
+      The variable START_UP_MODE should not eq keep
+      The variable adopted should eq false
+    End
+
+    # phase-03/004: declining a stopped recreate that would drop a sidecar-
+    # bearing capability (the persisted container's ai.sandbox.docker-proxy
+    # label is true, but this invocation's EFFECTIVE_PROXY would resolve it
+    # away) must abort instead of falling through to `keep` -- a keep start
+    # (`up -d --no-recreate --remove-orphans`) would tear down the
+    # docker-socket-proxy sidecar the unchanged container still expects.
+    # is_docker_proxy_label_true() is stubbed directly per example (bypassing
+    # the Describe-level docker() stub above, which is scoped to the SSH
+    # label lookup) so each example controls the persisted-label result
+    # independently of EFFECTIVE_PROXY.
+    It 'aborts with status 1 (no keep) when a stopped sidecar-dropping recreate is declined'
+      EFFECTIVE_PROXY=false
+      answer=no
+      is_docker_proxy_label_true() { return 0; }
+      When call start_consent_gate false 0
+      The status should eq 1
+      The stderr should include 'Declining this recreate will leave the sandbox unable to start'
+      The stderr should include 'docker-socket-proxy sidecar this stopped instance currently depends on'
+      The stderr should include "cannot be started without recreating it, because doing so would drop a capability"
+      The stderr should include "Re-run with --yes (or answer 'y') to recreate it with the dropped capability"
+      The variable START_UP_MODE should not eq keep
+      The variable adopted should eq false
+    End
+
+    It 'keeps (no abort) a declined stopped recreate when there is no persisted sidecar to drop'
+      EFFECTIVE_PROXY=false
+      answer=no
+      is_docker_proxy_label_true() { return 1; }
+      When call start_consent_gate false 0
+      The status should be success
+      The variable START_UP_MODE should eq keep
+      The variable adopted should eq false
+    End
+
+    It 'keeps (no abort) a declined stopped recreate when this invocation would not drop the capability'
+      EFFECTIVE_PROXY=true
+      answer=no
+      is_docker_proxy_label_true() { return 0; }
+      When call start_consent_gate false 0
+      The status should be success
+      The variable START_UP_MODE should eq keep
+      The variable adopted should eq false
+    End
+
+    It 'still recreates (adopting the SSH source) when a sidecar-dropping stopped recreate is confirmed'
+      EFFECTIVE_PROXY=false
+      answer=yes
+      is_docker_proxy_label_true() { return 0; }
+      When call start_consent_gate false 0
+      The status should be success
+      The stderr should include 'Declining this recreate will leave the sandbox unable to start'
+      The variable START_UP_MODE should eq recreate
+      The variable adopted should eq true
+    End
+
+    It 'lets the existing dead-socket abort take priority when both conditions apply'
+      SSH_RECORDED_SOCK_DEAD=true
+      EFFECTIVE_PROXY=false
+      answer=no
+      is_docker_proxy_label_true() { return 0; }
+      When call start_consent_gate false 0
+      The status should eq 1
+      The stderr should include 'SSH agent socket this sandbox was created with (/tmp/recorded-dead.sock) is gone'
+      The stderr should include 'Declining this recreate will leave the sandbox unable to start'
       The stderr should include "Run 'ai-sandbox box fix-ssh', or re-run with --yes"
       The variable START_UP_MODE should not eq keep
       The variable adopted should eq false
