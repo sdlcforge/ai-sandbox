@@ -289,16 +289,6 @@ items:
         - plan/slug:start-restart-idempotency
         - effort:unspecified
       text: '[phase-review, phase-02-ssh-socket-pinning, efficiency-001 — minor, non-blocking] On the common idempotent start/enter path, select_ssh_render_source() (src/utils.sh:2050-2057) fetches container .State.Status and the ai.sandbox.ssh-auth-sock-host label via one docker inspect, but is_container_running() then re-fetches .State.Status via its own separate docker inspect, running_config_matches() calls is_container_running() again internally (a third .State.Status fetch) before its own separate multi-field inspect, and warn_if_ssh_mount_stale() -> _ssh_mount_is_fresh() re-fetches the same ssh-auth-sock-host label via a fourth docker inspect. Each round trip costs roughly ~15ms; small in absolute terms next to multi-second container-boot work, but a real redundant-IO pattern. Recommendation (optional, a trade-off against this codebase''s existing per-call-site fresh-fetch preference, e.g. running_config_matches() already re-derives is_container_running() rather than trusting a caller''s prior check): have select_ssh_render_source() cache the state/label it already fetched into internal vars for the remainder of the invocation, consulted by is_container_running() and _ssh_mount_is_fresh() when populated, falling back to their own inspect when unset.'
-    - title: 'SSH pinning: harden label shape check'
-      id: 6PgI
-      date: "2026-09-27"
-      tags:
-        - type:security
-        - priority:low
-        - plan/phase:ssh-socket-pinning
-        - plan/slug:start-restart-idempotency
-        - effort:unspecified
-      text: '[phase-review, phase-02-ssh-socket-pinning, security-001 — suggestion, non-blocking, defense-in-depth not an exploitable gap] select_ssh_render_source() (src/utils.sh:2052-2076) reads the ai.sandbox.ssh-auth-sock-host Docker label back and, for a Running container, re-exports it verbatim as AI_SANDBOX_SSH_AUTH_SOCK_HOST unconditionally (no liveness OR shape check); for a Stopped container it''s used after only a liveness check, never a shape/sanity check. That value is then interpolated unescaped into docker-compose.yaml''s bind-mount entry (${AI_SANDBOX_SSH_AUTH_SOCK_HOST}:/run/ai-sandbox/ssh-auth.sock) — the first place this label''s content is fed back into Compose as authoritative bind-mount data (previously it was only ever a comparison operand in _ssh_mount_is_fresh()). A label value containing a colon (e.g. from a corrupted/tampered label) would shift Docker''s SRC:DST:MODE bind-string parsing rather than failing closed on an implausible path. Not exploitable today (the label''s only writer is this same code path, running as the same local user), but recommend a minimal shape check (reject values containing '':'' or newlines, or require an absolute-path pattern) before trusting the recorded value, falling back to the live socket (same as the existing empty-label branch) when it fails.'
     - title: 'Harness caveat for later pty checks: the gate'
       id: dT9z
       date: "2026-09-27"
