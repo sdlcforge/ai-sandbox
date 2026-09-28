@@ -125,7 +125,7 @@ phases:
           slug: update-architecture-docs
           title: Update Architecture Docs
           path: phase-02-doc-updates/001-update-architecture-docs.md
-          done: false
+          done: true
           tier: sonnet-high
           digest: Updated docs/architecture.md (command flow, host-tool/Docker preflight, exit-code and output-level sections, instance-scoped clean and clean --all, identity-based matcher and kill-local-ai behavior, --test-check gate, qualified declined-confirm exit 1) and CLAUDE.md conventions (notice/-v/QUIET_REQUESTED, AI_SANDBOX_EXIT_* constants, interactive kill-local-ai); links verified; docs only.
           git:
