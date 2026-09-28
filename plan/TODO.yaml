@@ -93,6 +93,7 @@ phases:
           path: phase-03-compose-hash-drift-detection/004-abort-sidecar-drop-decline.md
           done: false
           tier: sonnet-high
+          digest: 'Added a new abort condition to start_consent_gate()''s stopped-decline branch: when the persisted container''s docker-proxy label is true but this invocation''s EFFECTIVE_PROXY would drop it, the function now prints an explanatory line before the prompt and, on decline, prints an error and returns 1 instead of falling through to START_UP_MODE=keep — preventing the confirmed regression where a no-recreate up -d would tear down the docker-socket-proxy sidecar out from under the unchanged container. The running branch and the confirmed-recreate branch are untouched. Real-Docker manual pty verification confirmed all three scenarios (decline aborts untouched, confirm recreates and drops the sidecar as before, an unrelated ordinary decline still reaches keep unaffected) exactly as specified.'
           git:
             branch: plan/start-restart-idempotency-03-004
             commit:
