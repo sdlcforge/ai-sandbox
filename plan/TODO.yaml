@@ -100,7 +100,7 @@ phases:
             branch: plan/cli-sanity-01-008
             commit:
                 - 79f4428
-            merge: null
+            merge: 6a49bf3bb86624d532656c238c17611297317431
         - number: 9
           slug: reconcile-readme-and-help
           title: Reconcile README And Help
