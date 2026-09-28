@@ -1781,10 +1781,15 @@ scoped away entirely for `create`/`fix-ssh`, which always render the live
 socket; a dead recorded value on a Stopped container falls back to the live
 socket instead (or fails closed for `start`/`enter` when the live value is
 itself dead), rather than ever rendering a value already known to be broken;
-and the label is only trusted when a runtime liveness check corroborates it —
-not on its recorded shape alone. That last point is what distinguishes it
-from a naive "trust the label" bug: the persisted value only becomes the
-rendered value when a live check confirms it still holds. This is a third,
+and the label is only trusted after `_ssh_label_shape_ok()` confirms its
+shape — for a **Running** container that shape check, together with the
+container's own running state, is the whole gate, with no runtime liveness
+re-check; for a **Stopped** container the shape check is joined by an actual
+liveness corroboration, `ssh_socket_is_live()`, before the recorded value is
+trusted. That per-state validation is what distinguishes it from a naive
+"trust the label" bug: the persisted value only becomes the rendered value
+after passing the check appropriate to the container's state, never on an
+unchecked or malformed label. This is a third,
 distinct persistence pattern, separate from the other two documented in this
 section: unlike the full round-trip restore of the eleven
 `ai.sandbox.config`-label inputs described earlier in this section and
