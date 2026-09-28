@@ -214,3 +214,11 @@ items:
         - priority:low
         - effort:unspecified
       text: record_plugin_acknowledgements in src/plugin-safety.sh runs under `check_plugin_safety || exit`, which disables set -e. If the mkdir -p or the append to the allowed-plugins store fails (unwritable config directory), the function still prints "Recorded acknowledgement for ..." so the user is told the acknowledgement persisted when it did not, and the warning reappears on next start. Guard the mkdir and append and print the success line only after both succeed; otherwise warn and continue.
+    - title: Preflight allow/ack hardening (minor)
+      id: rmXZ
+      date: "2026-09-28"
+      tags:
+        - type:security
+        - priority:low
+        - effort:unspecified
+      text: '[plugin-safety-preflight phase-01 review, security-002/004/005 + correctness-004/005] Minor hardening candidates in src/plugin-safety.sh and src/options.sh, all warning-suppression only (denied items can never be acked): (1) flow@sdlcforge is allowlisted on the key string alone, unlike official entries which verify known_marketplaces.json; also official verification does not check installPath lies under the marketplace install location. (2) Capability detection knows only hooks/mcp/lsp/bin; a plugin with other runtime components would classify safe, so default unrecognised manifest keys to unknown. (3) Acks are keyed by bare plugin name, so they survive version/capability changes and cover same-named plugins from other marketplaces; the store is unlocked plain text and a relative XDG_CONFIG_HOME would write relative to CWD (ignore non-absolute). (4) A profile-declared bare plugin name equal to a denylisted plugin (e.g. claude-mem without @thedotmack) classifies unknown (warn) rather than denied. (5) --allow-plugin is silently accepted and dropped on verbs/modes where the preflight does not run (stop, detail, static mode); consider a notice.'
