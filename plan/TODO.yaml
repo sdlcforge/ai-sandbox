@@ -112,6 +112,7 @@ phases:
           path: phase-04-doc-updates/001-update-architecture-docs.md
           done: false
           tier: sonnet-high
+          digest: 'Brought docs/architecture.md and docs/ai-sandbox-profiles-spec.md (plus small corrections to README.md and src/help.sh) up to date with phases 2-3''s landed SSH-socket-pinning and Compose-hash-drift-detection work: renamed the stale running_config_matches() references to container_labels_match()/container_config_drifted(), added a new consent-gate description covering the stopped-instance prompt and its two decline-abort conditions (dead SSH socket, sidecar-drop), corrected the four gate-review-flagged inaccuracies, and rewrote the SSH-agent-forwarding section around the new render-source/liveness/adoption mechanism. All edits were in-place; no headings were added, removed, or restructured. The 80fo followup sentence was left byte-for-byte untouched as instructed.'
           git:
             branch: plan/start-restart-idempotency-04-001
             commit:
