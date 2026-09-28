@@ -41,3 +41,7 @@ Make `-q`/`--quiet` meaningful, give users a way to see progress, and stop the m
 - [CLI sanity findings](../notes/cli-sanity-findings.md): M9 evidence. Flow re-emits the stderr it captures, so a new notice is harmless.
 - `plan/plan-summary-quiet-mode-mount-guard.md`: the history of the QUIET contract and the stdout-leak fixes that must not regress.
 - `CLAUDE.md` conventions on `qecho` and `QUIET`. The doc-updates phase updates them.
+
+## Status
+
+succeeded, 2026-09-28. Added `-v`/`--verbose` (prescan and post-verb scan, `src/options.sh`), `QUIET_REQUESTED` state and `notice()` (`src/utils.sh`), routed both ensure_image() build messages through `notice` naming the image tag and "several minutes", updated `print_help` (`src/help.sh`), and added unit tests in `test/unit/ai_sandbox_spec.sh`. `make build`, `make lint`, targeted specs and the full unit spec pass (770 examples, 0 failures).

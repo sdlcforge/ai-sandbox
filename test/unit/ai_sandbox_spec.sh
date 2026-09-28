@@ -544,6 +544,32 @@ Describe 'ai-sandbox.sh'
     End
   End
 
+  Describe 'notice()'
+    It 'prints to stderr by default (quiet by default, not by request)'
+      QUIET=1
+      QUIET_REQUESTED=
+      When call notice 'hello'
+      The output should eq ''
+      The error should eq 'hello'
+    End
+
+    It 'prints nothing under an explicit -q'
+      QUIET=1
+      QUIET_REQUESTED=1
+      When call notice 'hello'
+      The output should eq ''
+      The error should eq ''
+    End
+
+    It 'prints to stderr under -v'
+      QUIET=0
+      QUIET_REQUESTED=0
+      When call notice 'hello'
+      The output should eq ''
+      The error should eq 'hello'
+    End
+  End
+
   Describe 'ensure_image()'
     setup() {
       export TOOL_CACHE_DIR="$(mktemp -d)"
@@ -587,9 +613,69 @@ Describe 'ai-sandbox.sh'
       COMPOSE_FILES="-f docker-compose.yaml"
       SSH_AUTH_SOCK="/tmp/ssh"
       When call ensure_image
-      # qecho() writes to stderr, not stdout (followup DfUj).
-      The error should include 'Image not found'
+      # notice()/qecho() write to stderr, not stdout (followup DfUj).
+      The error should include 'Image not found, building ai-sandbox:profile-test'
+      The error should include 'several minutes'
       The variable built should eq true
+    End
+
+    It 'emits the build notice on stderr and nothing on stdout by default (QUIET=1, no -q)'
+      QUIET=1
+      QUIET_REQUESTED=
+      docker() {
+        case "$1" in
+          image)
+            [ "$2" = "inspect" ] && return 1
+            [ "$2" = "rm" ] && return 0
+            ;;
+        esac
+        return 0
+      }
+      COMPOSE_FILES="-f docker-compose.yaml"
+      SSH_AUTH_SOCK="/tmp/ssh"
+      When call ensure_image
+      The output should eq ''
+      The error should include 'several minutes'
+      The error should include 'ai-sandbox:profile-test'
+    End
+
+    It 'emits nothing at all under an explicit -q'
+      QUIET=1
+      QUIET_REQUESTED=1
+      docker() {
+        case "$1" in
+          image)
+            [ "$2" = "inspect" ] && return 1
+            [ "$2" = "rm" ] && return 0
+            ;;
+        esac
+        return 0
+      }
+      COMPOSE_FILES="-f docker-compose.yaml"
+      SSH_AUTH_SOCK="/tmp/ssh"
+      When call ensure_image
+      The output should eq ''
+      The error should eq ''
+    End
+
+    It 'emits the rebuild notice on stderr by default when build inputs are stale'
+      QUIET=1
+      QUIET_REQUESTED=
+      docker() {
+        case "$1" in
+          image)
+            [ "$2" = "inspect" ] && return 0
+            [ "$2" = "rm" ] && return 0
+            ;;
+        esac
+        return 0
+      }
+      is_build_stale() { return 0; }
+      COMPOSE_FILES="-f docker-compose.yaml"
+      SSH_AUTH_SOCK="/tmp/ssh"
+      When call ensure_image
+      The output should eq ''
+      The error should include 'Build inputs changed'
     End
 
     It 'does nothing when image exists and is fresh'
@@ -3912,6 +3998,11 @@ FIXTURE
       The variable QUIET should eq 1
     End
 
+    It 'QUIET_REQUESTED is empty (not requested) from the real source-time default'
+      When call parse_options quiettest stop
+      The variable QUIET_REQUESTED should eq ''
+    End
+
     # Proving the caller-environment-does-not-leak-in half of vDYY (Requirement
     # 2) needs QUIET=0 present in the environment *before* the script's own
     # source-time reset runs -- which this spec file's own `Include` (line 6)
@@ -4380,6 +4471,60 @@ MOCK_DOCKER
         When call parse_options mybox detail -q
         The variable CMD should eq detail
         The variable QUIET should eq 1
+      End
+
+      It '-v sets QUIET=0 after a non-forwarding verb'
+        stub_name_as_instance
+        QUIET=
+        When call parse_options mybox stop -v
+        The variable QUIET should eq 0
+        The variable QUIET_REQUESTED should eq 0
+      End
+
+      It '--verbose sets QUIET=0 in the Phase 1 prescan'
+        stub_name_as_instance
+        QUIET=
+        When call parse_options -v mybox stop
+        The variable CMD should eq stop
+        The variable QUIET should eq 0
+      End
+
+      It '-q then -v resolves to verbose (prescan)'
+        stub_name_as_instance
+        QUIET=
+        When call parse_options -q -v mybox stop
+        The variable QUIET should eq 0
+        The variable QUIET_REQUESTED should eq 0
+      End
+
+      It '-v then -q resolves to quiet (prescan)'
+        stub_name_as_instance
+        QUIET=
+        When call parse_options -v -q mybox stop
+        The variable QUIET should eq 1
+        The variable QUIET_REQUESTED should eq 1
+      End
+
+      It '-q then -v resolves to verbose (after the verb)'
+        stub_name_as_instance
+        QUIET=
+        When call parse_options mybox stop -q --verbose
+        The variable QUIET should eq 0
+      End
+
+      It '-v then -q resolves to quiet (after the verb)'
+        stub_name_as_instance
+        QUIET=
+        When call parse_options mybox stop --verbose -q
+        The variable QUIET should eq 1
+        The variable QUIET_REQUESTED should eq 1
+      End
+
+      It 'keeps -v in ARGS when it appears in a forwarding verb context'
+        stub_name_as_instance
+        When call parse_options mybox user-exec foo -v
+        The variable CMD should eq user-exec
+        The variable "ARGS[*]" should eq 'foo -v'
       End
 
       It 'leaves QUIET at the detail default of 0 without -q (contrast case)'
