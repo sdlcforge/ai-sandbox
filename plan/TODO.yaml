@@ -83,6 +83,7 @@ phases:
           path: phase-01-cli-sanity/007-scope-clean-to-instance.md
           done: false
           tier: sonnet-med
+          digest: '`<name> clean` is now scoped to the instance''s own image(s) via do_clean_instance_images (skips images in use by other containers, notice to stderr); new `clean --all` is the confirmed global sweep (list+prompt, -y skips, non-TTY without -y refuses exit 3 before any teardown); --all parsed after command word, usage error (exit 2) for other commands; do_clean_images() unchanged.'
           git:
             branch: plan/cli-sanity-01-007
             commit:
