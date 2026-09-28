@@ -45,3 +45,7 @@ Stop `ai-sandbox <name> clean` (and bare `ai-sandbox clean`, which targets the d
 - [CLI sanity findings](../notes/cli-sanity-findings.md): M10 evidence.
 - The `clean` and `delete` arms in `src/index.sh`, and `do_clean_images()` and `confirm_stop_running()` in `src/utils.sh`.
 - `profile_image_suffix()` in `src/utils.sh`, the image-tag derivation.
+
+## Status
+
+Outcome: succeeded (2026-09-28). `make build` and `make lint` pass; `--example '*clean*'` (55) and `--example '*parse_options*'` (206) pass; `--help` shows the updated `clean` / `clean --all` lines. `test/destructive/clean_spec.sh` was not run (needs interactive `make test.destructive`); it is unchanged and `do_clean_images()` keeps its contract. Changes: `src/index.sh`, `src/utils.sh` (`do_clean_instance_images`, `confirm_clean_all_images`), `src/options.sh` (`--all`, `CLEAN_ALL`), `src/help.sh`, `test/unit/ai_sandbox_spec.sh`.

@@ -98,6 +98,7 @@
 #   ENTER_AFTER_CREATE — "true" if --enter was passed to `create`
 #   STATUS_JSON   — "true" if --json was passed (per-instance commands only)
 #   STATUS_TEST_CHECK — "true" if --test-check was passed (per-instance commands only)
+#   CLEAN_ALL     — "true" if --all was passed (valid only with `clean`)
 #   QUIET         — 0 (verbose) or 1 (quiet); defaults to 0 for `detail`, 1 otherwise
 #   CLI_MARKETPLACES — array of --add-marketplace refs (https:// or file://)
 #   CLI_PLUGINS   — array of --enable-plugin names
@@ -295,6 +296,7 @@ function parse_options() {
     ENTER_AFTER_CREATE=false
     STATUS_JSON=false
     STATUS_TEST_CHECK=false
+    CLEAN_ALL=false
     ARGS=()
     CLI_MARKETPLACES=()
     CLI_PLUGINS=()
@@ -397,7 +399,7 @@ function parse_options() {
     if [ "${CMD}" = "help" ] || [ "${CMD}" = "version" ]; then
         export SANDBOX_NAME SANDBOX_NAME_KIND SANDBOX_PROFILES CMD ARGS PROFILES MODE_OVERRIDE \
                NO_ISOLATE_CONFIG STATIC_PLAYGROUND CONFIG_FLAGS_PROVIDED AUTO_YES ENTER_AFTER_CREATE \
-               STATUS_JSON STATUS_TEST_CHECK QUIET \
+               STATUS_JSON STATUS_TEST_CHECK CLEAN_ALL QUIET \
                CLI_MARKETPLACES CLI_PLUGINS CLI_ENABLE_ALL CLEAN_SLATE CLI_ALLOW_EGRESS CLI_ADD_HOST
         if [ -z "${QUIET:-}" ]; then
             QUIET=1
@@ -857,6 +859,11 @@ function parse_options() {
             --test-check)
                 STATUS_TEST_CHECK=true
                 ;;
+            --all)
+                # Only meaningful for `clean` (removes every ai-sandbox:*
+                # image); rejected for any other verb after the loop below.
+                CLEAN_ALL=true
+                ;;
             *)
                 # If a flag (or flag+value pair) preceded the per-instance
                 # command word, Phase 2 couldn't see the command word and
@@ -908,6 +915,13 @@ function parse_options() {
         SANDBOX_NAME=""
         SANDBOX_NAME_KIND=""
         ARGS=()
+    fi
+
+    # `--all` is a `clean`-only flag. Skipped when help was requested, since
+    # help short-circuits everything else the same way.
+    if [ "${CLEAN_ALL}" = "true" ] && [ "${help_requested}" != "true" ] && [ "${CMD}" != "clean" ]; then
+        echo "Error: --all is only valid with the 'clean' command (got '${CMD}')" 1>&2
+        exit "${AI_SANDBOX_EXIT_USAGE}"
     fi
 
     # --- Phase 3.5: verb-gating for the flat per-name dispatch path ---
@@ -975,6 +989,6 @@ function parse_options() {
     # subprocess boundary is crossed — same pattern as PROFILES.
     export SANDBOX_NAME SANDBOX_NAME_KIND SANDBOX_PROFILES CMD ARGS PROFILES MODE_OVERRIDE \
            NO_ISOLATE_CONFIG STATIC_PLAYGROUND CONFIG_FLAGS_PROVIDED AUTO_YES ENTER_AFTER_CREATE \
-           STATUS_JSON STATUS_TEST_CHECK QUIET \
+           STATUS_JSON STATUS_TEST_CHECK CLEAN_ALL QUIET \
            CLI_MARKETPLACES CLI_PLUGINS CLI_ENABLE_ALL CLEAN_SLATE CLI_ALLOW_EGRESS CLI_ADD_HOST
 }

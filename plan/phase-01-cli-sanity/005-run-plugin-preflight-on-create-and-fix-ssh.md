@@ -36,3 +36,7 @@ Close the gap where `instances create` and `fix-ssh` start a mirror-mode contain
 - `src/status.sh` `do_status()`, which has the mount-aware skip to mirror.
 - `home_differs_from_canonical_system_home()` in `src/utils.sh`.
 - `docs/architecture.md` "Command flow" step 5 and "Concurrency invariant". They are updated in the doc-updates phase.
+
+## Status
+
+Outcome: succeeded (2026-09-28). Added `plugin_preflight_applies()` and the staged-HOME skip in `src/plugin-conflicts.sh`, moved the refusal banner to stderr (text unchanged), and switched the `src/index.sh` gate to the predicate (now covering create and fix-ssh). Tests in `test/unit/plugin_preflight_spec.sh`. Validation: make build and make lint pass; plugin_preflight_spec 46/0; do_status examples 27/0.

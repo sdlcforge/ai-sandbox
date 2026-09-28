@@ -687,6 +687,114 @@ Describe 'ai-sandbox.sh'
     End
   End
 
+  Describe 'do_clean_instance_images()'
+    # Stateful docker stub: DOCKER_LOG records `image rm` args; images in
+    # EXISTING_IMAGES exist; USERS_<sanitized image> maps an image to the
+    # container names still referencing it via `docker ps -a --filter ancestor=`.
+    setup_clean_stub() {
+      DOCKER_LOG="${SHELLSPEC_TMPBASE}/clean_docker.log"
+      : > "${DOCKER_LOG}"
+      EXISTING_IMAGES=" ai-sandbox:mine ai-sandbox:old ai-sandbox:other "
+      docker() {
+        case "$1" in
+          image)
+            case "$2" in
+              inspect) case "${EXISTING_IMAGES}" in *" $3 "*) return 0 ;; *) return 1 ;; esac ;;
+              rm) shift 3; printf '%s\n' "$*" >> "${DOCKER_LOG}"; return 0 ;;
+            esac ;;
+          ps)
+            case "$*" in
+              *ancestor=ai-sandbox:old*) printf 'ai-sandbox-other\n' ;;
+            esac ;;
+        esac
+        return 0
+      }
+    }
+    BeforeEach 'setup_clean_stub'
+
+    It 'removes the instance tag and its container image, and nothing else'
+      QUIET=1
+      When call do_clean_instance_images ai-sandbox:old-unused ai-sandbox:mine
+      The status should be success
+      The contents of file "${SHELLSPEC_TMPBASE}/clean_docker.log" should eq 'ai-sandbox:mine'
+    End
+
+    It 'removes both distinct images (container image and current tag)'
+      QUIET=1
+      EXISTING_IMAGES=" ai-sandbox:mine ai-sandbox:prev "
+      When call do_clean_instance_images ai-sandbox:prev ai-sandbox:mine ai-sandbox:mine
+      The contents of file "${SHELLSPEC_TMPBASE}/clean_docker.log" should eq 'ai-sandbox:prev ai-sandbox:mine'
+    End
+
+    It 'keeps an image another container references and reports it on stderr'
+      QUIET=1
+      When call do_clean_instance_images ai-sandbox:old ai-sandbox:mine
+      The stderr should include 'Kept image ai-sandbox:old (in use by ai-sandbox-other).'
+      The contents of file "${SHELLSPEC_TMPBASE}/clean_docker.log" should eq 'ai-sandbox:mine'
+    End
+
+    It 'removes nothing when every image is in use or absent'
+      QUIET=1
+      When call do_clean_instance_images ai-sandbox:old '' ai-sandbox:gone
+      The stderr should include 'Kept image ai-sandbox:old'
+      The contents of file "${SHELLSPEC_TMPBASE}/clean_docker.log" should eq ''
+    End
+
+    It 'lists removed images under QUIET=0 and prints nothing on stdout under QUIET=1'
+      QUIET=0
+      When call do_clean_instance_images ai-sandbox:mine
+      The output should include 'deleted images:'
+      The output should include 'ai-sandbox:mine'
+    End
+
+    It 'prints nothing on stdout when QUIET=1'
+      QUIET=1
+      When call do_clean_instance_images ai-sandbox:mine
+      The output should eq ''
+    End
+  End
+
+  Describe 'confirm_clean_all_images() and clean --all'
+    docker() {
+      case "$1" in
+        images) printf 'ai-sandbox:a\nai-sandbox:b\n' ;;
+      esac
+      return 0
+    }
+
+    It 'refuses with exit 3 and a hint when there is no TTY and no -y'
+      AUTO_YES=false
+      When run confirm_clean_all_images
+      The status should eq 3
+      The stderr should include 'ai-sandbox:a'
+      The stderr should include 'Re-run with -y'
+    End
+
+    It 'proceeds with -y and lists the images'
+      AUTO_YES=true
+      When call confirm_clean_all_images
+      The status should be success
+      The stderr should include 'ai-sandbox:b'
+    End
+
+    It 'parses --all with clean'
+      When call parse_options clean --all
+      The variable CMD should eq clean
+      The variable CLEAN_ALL should eq true
+    End
+
+    It 'leaves CLEAN_ALL false without --all'
+      When call parse_options clean
+      The variable CLEAN_ALL should eq false
+    End
+
+    It 'rejects --all with another verb (exit 2)'
+      When run parse_options mybox stop --all
+      The status should eq 2
+      The stderr should include '--all is only valid with the'
+    End
+  End
+
   Describe 'sandbox_container_name()'
     It 'returns ai-sandbox-<name> for the current SANDBOX_NAME'
       SANDBOX_NAME=mybox
@@ -9583,6 +9691,9 @@ time.sleep(30)
       The path "${LIFECYCLE_MOUNT_POINT}" should not be exist
       # Followup 5bp3(a) -- see the `delete` example above.
       The path "${LIFECYCLE_INSTANCE_DIR}" should not be exist
+      # The mock docker's `ps` always reports a container using the image, so
+      # the instance-scoped image step keeps it and says so on stderr.
+      The stderr should include 'Kept image'
     End
 
     It 'delete leaves a mount point that has content, even though the marker names it'
@@ -9614,6 +9725,109 @@ time.sleep(30)
       The path "${LIFECYCLE_ARTIFACT}" should be file
       The path "${LIFECYCLE_MARKER}" should be file
       The path "${LIFECYCLE_MOUNT_POINT}" should be file
+    End
+  End
+
+  Describe 'require_tools / require_compose_v2 host-tool preflight'
+    # PATH is narrowed to a scratch dir holding stub executables, so `command -v`
+    # sees exactly the tools each example puts there. The helpers `exit` on
+    # failure, so they are wrapped in subshells.
+    rt_setup() {
+      RT_DIR="$(mktemp -d)"
+      RT_SAVED_PATH="${PATH}"
+    }
+    rt_cleanup() {
+      PATH="${RT_SAVED_PATH}"
+      rm -rf "${RT_DIR}"
+    }
+    rt_stub() {
+      local t
+      for t in "$@"; do
+        printf '#!/bin/sh\nexit 0\n' > "${RT_DIR}/${t}"
+        chmod +x "${RT_DIR}/${t}"
+      done
+    }
+    rt_run() { ( PATH="${RT_DIR}"; require_tools "$@" ); }
+    Before 'rt_setup'
+    After 'rt_cleanup'
+
+    It 'is silent and succeeds when every tool is present, even under -v'
+      rt_stub docker jq node
+      QUIET=0
+      When call rt_run docker jq node
+      The status should be success
+      The output should eq ''
+      The error should eq ''
+    End
+
+    It 'reports a missing docker with the Docker Desktop hint and exit 3'
+      rt_stub jq node
+      When call rt_run docker jq node
+      The status should eq 3
+      The output should eq ''
+      The error should include "'docker'"
+      The error should include 'Docker Desktop'
+    End
+
+    It 'reports a missing jq with the brew hint and exit 3'
+      rt_stub docker node
+      When call rt_run docker jq node
+      The status should eq 3
+      The output should eq ''
+      The error should include "'jq'"
+      The error should include 'brew install jq'
+    End
+
+    It 'reports a missing node with the Node.js hint and exit 3'
+      rt_stub docker jq
+      When call rt_run docker jq node
+      The status should eq 3
+      The output should eq ''
+      The error should include "'node'"
+      The error should include 'Node.js'
+    End
+
+    It 'reports only the first missing tool'
+      When call rt_run docker jq
+      The status should eq 3
+      The output should eq ''
+      The error should include "'docker'"
+      The error should not include "'jq'"
+    End
+
+    It 'require_compose_v2 is silent and succeeds when docker compose version works'
+      docker() { [ "$1" = "compose" ] && [ "$2" = "version" ]; }
+      When call require_compose_v2
+      The status should be success
+      The output should eq ''
+      The error should eq ''
+    End
+
+    It 'require_compose_v2 gives its own message and exit 3 when compose is missing'
+      docker() { return 1; }
+      rt_compose() ( require_compose_v2 )
+      When call rt_compose
+      The status should eq 3
+      The output should eq ''
+      The error should include 'Compose v2'
+      The error should not include 'required tool'
+    End
+
+    It 'end-to-end: ls with no docker on PATH exits 3, not 127, and prints no Instances: header'
+      rt_e2e() { env PATH=/usr/bin:/bin "$PWD/bin/ai-sandbox.sh" ls; }
+      # Only meaningful when docker is not in /usr/bin:/bin on this host.
+      if [ -x /usr/bin/docker ] || [ -x /bin/docker ]; then Skip 'docker present in /usr/bin or /bin'; fi
+      When call rt_e2e
+      The status should eq 3
+      The output should eq ''
+      The error should include "'docker'"
+    End
+
+    It 'end-to-end: help still works with no docker/jq/node on PATH'
+      rt_e2e_help() { env PATH=/usr/bin:/bin "$PWD/bin/ai-sandbox.sh" help; }
+      When call rt_e2e_help
+      The status should be success
+      The output should include 'Usage'
     End
   End
 End

@@ -37,32 +37,37 @@ phases:
           path: phase-01-cli-sanity/003-add-version-flag.md
           done: true
           tier: haiku-med
-          digest: 'Added ai-sandbox --version (reads package.json at runtime via sed; no docker/jq/node needed): recognized in option prescan and post-command scan, short-circuits before docker preflight, passes through for forwarding verbs; factored resolve_script_dir() helper; help text and unit tests added.'
+          digest: 'Added ai-sandbox --version (reads package.json at runtime via sed; no docker/jq/node needed): recognized in option prescan and post-command scan, short-circuits before docker preflight, passes through for forwarding verbs; factored resolve_script_dir(); tests fixed (fixtures copy utils.sh under bin/ with package.json one level up; quoted traps); make lint clean, full unit file 736 examples 0 failures.'
           git:
             branch: plan/cli-sanity-01-003
             commit:
                 - 18e2f5e
+                - c74e979
             merge: null
         - number: 4
           slug: make-kill-local-ai-safe
           title: Make Kill Local AI Safe
           path: phase-01-cli-sanity/004-make-kill-local-ai-safe.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: kill-local-ai now lists targets from the shared matcher, prompts on a TTY or refuses with exit 3 without TTY and without -y, supports --dry-run, exits 2 on unknown args, signals only PIDs confirmed up front; output to stderr; new test/unit/kill_local_spec.sh (8 examples).
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/cli-sanity-01-004
+            commit:
+                - 0b3ea52
+            merge: b882a5ba67a65f0830eddd2fa615145129be92f7
         - number: 5
           slug: run-plugin-preflight-on-create-and-fix-ssh
           title: Run Plugin Preflight On Create And Fix SSH
           path: phase-01-cli-sanity/005-run-plugin-preflight-on-create-and-fix-ssh.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: Added plugin_preflight_applies(cmd, mode) so the host plugin-conflict preflight also runs on create and fix-ssh in mirror mode; refusal banner now goes to stderr with byte-identical text; staged HOME skips the check; 14 predicate cases plus banner/skip unit tests.
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/cli-sanity-01-005
+            commit:
+                - b41504c
+            merge: 3c8cac81851d12638da7ac741970bc5df9edaa5a
         - number: 6
           slug: add-verbose-flag-and-build-notice
           title: Add Verbose Flag And Build Notice
@@ -77,22 +82,26 @@ phases:
           slug: scope-clean-to-instance
           title: Scope Clean To Instance
           path: phase-01-cli-sanity/007-scope-clean-to-instance.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: '`<name> clean` is now scoped to the instance''s own image(s) via do_clean_instance_images (skips images in use by other containers, notice to stderr); new `clean --all` is the confirmed global sweep (list+prompt, -y skips, non-TTY without -y refuses exit 3 before any teardown); --all parsed after command word, usage error (exit 2) for other commands; do_clean_images() unchanged.'
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/cli-sanity-01-007
+            commit:
+                - b4e0bb0
+            merge: d57d9852f2636e155daa8c85bf289a3fcd949145
         - number: 8
           slug: add-prerequisites-preflight
           title: Add Prerequisites Preflight
           path: phase-01-cli-sanity/008-add-prerequisites-preflight.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: 'Added require_tools/require_compose_v2 and a host-tool preflight block in src/index.sh: missing docker/jq/node gives one actionable stderr error and exit 3; missing Compose v2 has its own message; help/--help stay ungated; 9 unit examples, full unit file 739 examples 0 failures.'
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/cli-sanity-01-008
+            commit:
+                - 79f4428
+            merge: 6a49bf3bb86624d532656c238c17611297317431
         - number: 9
           slug: reconcile-readme-and-help
           title: Reconcile README And Help

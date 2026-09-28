@@ -39,3 +39,7 @@ Make `ai-sandbox kill-local-ai` safe to run (audit finding H7). Today it kills e
 
 - [CLI sanity findings](../notes/cli-sanity-findings.md): H7 evidence. Flow never invokes `kill-local-ai`.
 - `confirm_stop_running()` in `src/utils.sh`, the existing prompt style. Its non-TTY auto-confirm is intentionally not reused here.
+
+## Status
+
+Succeeded (2026-09-28). `make build` and `make lint` pass; new `test/unit/kill_local_spec.sh` (8 examples) passes; `--dry-run` and `</dev/null` (exit 3) verified live with nothing killed. Changed: `src/kill-local.sh`, `src/index.sh`, `src/help.sh`, `test/unit/kill_local_spec.sh`. `--dry-run` and unknown-argument handling live in `kill_local_ai()` (Phase 3 already routes unknown tokens to ARGS), so `src/options.sh` is unchanged.

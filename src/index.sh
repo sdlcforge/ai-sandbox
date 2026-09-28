@@ -69,12 +69,27 @@ fi
 # `enter` (see options.sh), not `ls`. Both short-circuit before the Docker
 # pre-flight so `ls` works even when the Docker daemon is down (do_list /
 # do_profiles_list handle empty output gracefully).
+# Host-tool preflight (require_tools, src/utils.sh) runs before each command
+# prints anything. Per-command matrix, from reading the code paths:
+#   help/--version           nothing
+#   ls, instances ls         docker CLI (list_instances; a stopped daemon is
+#                            still tolerated -- docker ps output is discarded)
+#   kill-local-ai            jq (list_installed_plugins)
+#   profiles ls              nothing (grep/awk only)
+#   profiles create          node (node -e js-yaml emit)
+#   profile-kind detail/delete  nothing (file lookup only)
+#   everything below the docker pre-flight (reaches profile-installer.js):
+#                            docker, node, jq; plus Compose v2 for every
+#                            command except `detail` (which never runs
+#                            `docker compose`)
 if [ "${CMD}" = "ls" ] && [ -z "${SANDBOX_NAME}" ]; then
+    require_tools docker
     do_list_all
     exit 0
 fi
 
 if [ "${CMD}" = "instances-ls" ]; then
+    require_tools docker
     do_list
     exit 0
 fi
@@ -90,8 +105,9 @@ if [ "${CMD}" = "version" ]; then
 fi
 
 if [ "${CMD}" = "kill-local-ai" ]; then
-    kill_local_ai || exit 1
-    exit 0
+    require_tools jq
+    kill_local_ai "${ARGS[@]+"${ARGS[@]}"}"
+    exit $?
 fi
 
 if [ "${CMD}" = "profiles-ls" ]; then
@@ -100,6 +116,7 @@ if [ "${CMD}" = "profiles-ls" ]; then
 fi
 
 if [ "${CMD}" = "profiles-create" ]; then
+    require_tools node
     # MODE_OVERRIDE is Phase 3's parsed --mode value (src/options.sh's shared
     # flag parser intercepts --mode before profiles_create() ever sees ARGS),
     # so it's reconstructed as a --mode flag here for profiles_create()'s own
@@ -112,6 +129,15 @@ if [ "${CMD}" = "profiles-create" ]; then
     fi
     profiles_create "${PROFILES_CREATE_ARGS[@]}" "${ARGS[@]+"${ARGS[@]}"}" || exit 1
     exit 0
+fi
+
+# --- Phase: host-tool pre-flight ---
+# Every path from here on reaches the profile-installer step (node + jq) and
+# needs the docker CLI; all but `detail` also run `docker compose`. This covers
+# the CLI only; the daemon check follows below.
+require_tools docker node jq
+if [ "${CMD}" != "detail" ]; then
+    require_compose_v2
 fi
 
 # --- Phase: docker pre-flight ---
@@ -341,11 +367,10 @@ else
 fi
 export EFFECTIVE_MODE
 
-# --- Phase: plugin-conflict pre-flight (start/enter/up, mirror mode only) ---
+# --- Phase: plugin-conflict pre-flight (start/enter/up/create/fix-ssh, mirror mode only) ---
 # Static mode doesn't mount ~/.claude from the host, so there's no shared SQLite
 # state that could be corrupted by concurrent host processes.
-if { [ "${CMD}" == "start" ] || [ "${CMD}" == "enter" ] || [ "${CMD}" == "up" ]; } \
-        && [ "${EFFECTIVE_MODE}" = "mirror" ]; then
+if plugin_preflight_applies "${CMD}" "${EFFECTIVE_MODE}"; then
     check_host_plugin_conflicts || exit "${AI_SANDBOX_EXIT_PRECONDITION}"
 fi
 
@@ -997,9 +1022,17 @@ elif [ "${CMD}" == "delete" ]; then
     qecho "Sandbox '${SANDBOX_NAME}' deleted."
 
 elif [ "${CMD}" == "clean" ]; then
+    # `clean --all`: list + confirm (or refuse without a TTY) BEFORE anything,
+    # including this instance's teardown, is removed.
+    if [ "${CLEAN_ALL:-false}" = "true" ]; then
+        confirm_clean_all_images || exit $?
+    fi
     if is_container_running; then
         confirm_stop_running "stop and delete the running sandbox" || exit 1
     fi
+    # Read the image this instance's container runs BEFORE `compose down`
+    # removes the container; empty when the container does not exist.
+    _clean_container_image="$(docker inspect -f '{{.Config.Image}}' "$(sandbox_container_name)" 2>/dev/null || true)"
     docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} down
     # See the `delete` arm above for why these are targeted rather than
     # `down -v`, and for why stdout is suppressed alongside stderr here (task
@@ -1023,7 +1056,11 @@ elif [ "${CMD}" == "clean" ]; then
     remove_claude_credentials_state
     # See the `delete` arm above for the followup 5bp3(a) rationale.
     remove_instance_cache_dir
-    do_clean_images
+    if [ "${CLEAN_ALL:-false}" = "true" ]; then
+        do_clean_images
+    else
+        do_clean_instance_images "${_clean_container_image}" "${AI_SANDBOX_IMAGE_TAG}"
+    fi
 else
     # Unrecognized verb -- forwards to `docker compose <word>` untouched.
     # Not a FORWARDING_VERBS member itself (that table only names
