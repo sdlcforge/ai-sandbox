@@ -107,20 +107,24 @@ echo "firewall-init: default-deny in place (baseline, or the full ruleset alread
 # be mistaken for current-lifecycle completion, and there is no
 # clear-before-write step left to race in the first place.
 #
-# NOTE (self-review finding, see this task's Status notes): TOKEN_FILE
-# itself also persists across restarts, and reading it on mere existence
-# has a narrower, fail-closed-only exposure symmetric to the one above --
-# if this sidecar reads it before 03-init-firewall has overwritten a stale
-# leftover value with its fresh one, the marker gets signed with the wrong
-# token, and 03-init-firewall's own content check (correctly) never accepts
-# it, timing out instead of succeeding. This cannot cause a false success
-# (no fail-open regression -- MARKER content-equality is what the consumer
-# actually trusts), only a spurious-but-safe abort in a narrow timing
-# window. A content-only fix attempted during implementation
-# (snapshot-and-wait-for-change) closed that window but reintroduced a
-# regression in the *opposite*, explicitly-validated direction (this
-# task's own inverted-race scenario), so it was not kept; see Status notes
-# and flagged_for_manager for the empirical detail.
+# NOTE: TOKEN_FILE itself also persists across restarts, and reading it on
+# mere existence has a fail-closed-only exposure: if this sidecar reads it
+# before 03-init-firewall has overwritten a stale leftover value with its
+# fresh one, the marker gets signed with the wrong token, and
+# 03-init-firewall's own content check (correctly) never accepts it, timing
+# out instead of succeeding. This cannot cause a false success (no fail-open
+# regression -- MARKER content-equality is what the consumer actually trusts),
+# only a spurious-but-safe abort.
+#
+# This race is closed for every launcher-driven (re)start by
+# reset_firewall_handshake() (src/utils.sh), which clears the handshake
+# volume's markers before up -d in do_create(), fix_ssh(), and the start/enter
+# path in index.sh (see docs/architecture.md, "Closing the restart gap"). A
+# narrow residual remains: a restart that bypasses the ai-sandbox launcher
+# entirely (e.g. docker compose start, docker compose up, or docker restart
+# directly) or a failed best-effort reset can still hit this window, but it
+# remains fail-closed (spurious timeout, never open egress) -- never a security
+# regression.
 # TOKEN_POLL_INTERVAL is fixed at 0.2s (5 polls/second); derive the iteration
 # budget from TOKEN_WAIT_TIMEOUT in whole seconds rather than doing
 # floating-point arithmetic in bash.
