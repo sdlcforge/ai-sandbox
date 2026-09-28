@@ -42,6 +42,16 @@ Makefiles under `make/` are themselves **generated** by `@sdlcforge/gen-make`
 stitched together by `95-final-targets.mk`. In-tree edits happen when strictly
 needed, but the expectation is that `gen-make` is the source of truth.
 
+One such in-tree edit: `make/60-test.integration-bash.mk`'s two recipe lines
+run under `HOME="$(STAGED_HOME)"` (staging an isolated `HOME` so
+`make test.integration` is safe from a live Claude Code session — see
+`test/integration/support/stage-home.sh`), and the file's `MANUAL EDIT`
+comment documents why. Because this diverges from what `gen-make` would
+produce, the file's trailing `# @sdlcforge/gen-make hash` comment is
+deliberately stale; a future `gen-make` regeneration will not know about the
+customization and will silently drop the `HOME=` prefixes unless whoever
+regenerates re-applies them.
+
 ## Command flow
 
 Running `ai-sandbox <cmd>` is a deterministic sequence of phases. Each phase is
