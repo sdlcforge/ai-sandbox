@@ -139,6 +139,60 @@ JSON
     End
   End
 
+  Describe 'plugin_preflight_applies()'
+    Parameters
+      start   mirror success
+      enter   mirror success
+      up      mirror success
+      create  mirror success
+      fix-ssh mirror success
+      start   static failure
+      create  static failure
+      fix-ssh static failure
+      stop    mirror failure
+      delete  mirror failure
+      clean   mirror failure
+      detail  mirror failure
+      build   mirror failure
+      attach  mirror failure
+    End
+    It "is $3 for '$1' in $2 mode"
+      When call plugin_preflight_applies "$1" "$2"
+      The status should be "$3"
+    End
+  End
+
+  Describe 'check_host_plugin_conflicts() refusal and skip'
+    home_differs_from_canonical_system_home() { return 1; }
+    gather_plugin_conflicts() {
+      _PLUGIN_CONFLICTS_CLAUDE="4242 claude"
+      _PLUGIN_CONFLICTS_WORKERS=""
+    }
+
+    It 'writes the refusal banner to stderr and nothing to stdout'
+      unset AI_SANDBOX_SKIP_PLUGIN_CHECK
+      EFFECTIVE_MODE=mirror
+      When call check_host_plugin_conflicts
+      The status should be failure
+      The output should eq ''
+      The error should include 'host processes would conflict with plugins running in the VM'
+      The error should include '4242'
+    End
+
+    It 'skips without gathering when HOME differs from the canonical home'
+      unset AI_SANDBOX_SKIP_PLUGIN_CHECK
+      EFFECTIVE_MODE=mirror
+      QUIET=0
+      home_differs_from_canonical_system_home() { return 0; }
+      gather_plugin_conflicts() { echo "gatherer called" >&2; return 0; }
+      When call check_host_plugin_conflicts
+      The status should be success
+      The output should eq ''
+      The error should include 'Skipping'
+      The error should not include 'gatherer called'
+    End
+  End
+
   Describe 'generate_volume_override()'
     It 'emits an empty volumes list when nothing matches'
       When call generate_volume_override "$HOME/override.yaml"
