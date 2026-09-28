@@ -176,3 +176,98 @@ an independent, parallel task with no dependency on this one.
 - After landing the fix and confirming the target spec passes (Requirement
   3-4).
 - After confirming the two sibling specs are unaffected (Requirement 5).
+
+## Status
+
+**Outcome: `contradiction` — halted per Requirement 1, no source change made.**
+2026-09-28.
+
+Requirement 1 ("reproduce the failure... confirm the same 2/3 failure the
+follow-up describes before making any change") could not be satisfied: the
+described failure does not reproduce against the current worktree HEAD
+(`98925db` at the time of this run), with `bin/ai-sandbox.sh` freshly built
+via `make build` immediately before each attempt.
+
+**What was done:**
+
+1. Built `bin/ai-sandbox.sh` fresh via `make build`, then ran
+   `shellspec test/integration/docker_proxy_fix_ssh_explicit_override_spec.sh`
+   against a live, docker-capable instance **6 times** (across the session).
+   All 6 runs passed all 3 examples cleanly — the label correctly bakes in
+   `'false'` and `DOCKER_HOST` correctly does not resolve after
+   `fix-ssh --profile base`.
+2. Read the full static chain the task doc's Requirement 2 lays out
+   (`src/options.sh`'s `--profile` handling, `restore_saved_config()`'s
+   `CONFIG_FLAGS_PROVIDED` guard, the capability→`EFFECTIVE_PROXY`
+   resolution and label-fallback block in `src/index.sh` ~365-411, and
+   `should_force_proxy_label_fallback()` in `src/utils.sh:641-647`) and
+   confirmed it reads correctly, matching the task doc's own account.
+3. Added temporary `DIAG-TRACE` `echo`/`qecho`-style debug lines (removed
+   before this commit; the worktree is clean of them) at the four points
+   Requirement 2 names: right after option parsing, right after capability
+   resolution, right after the label-fallback block, and immediately before
+   `fix_ssh()`'s `docker compose ... up -d --force-recreate --no-deps`
+   call plus a post-recreate label read. A traced live run showed every
+   value as expected:
+   ```
+   after parse_options: CMD=fix-ssh CONFIG_FLAGS_PROVIDED=true PROFILES=(base)
+   after capability resolution: EFFECTIVE_PROXY=false
+   after label-fallback block: EFFECTIVE_PROXY=false
+     should_force_proxy_label_fallback_rc=1 (fallback correctly NOT applied)
+     is_docker_proxy_label_true_rc=0 (persisted label was indeed 'true' pre-fix-ssh)
+   COMPOSE_FILES used by fix_ssh(): correctly excludes docker-compose.proxy.yaml
+   post-recreate label: false (correct)
+   ```
+   No divergence from the expected chain was observed anywhere in the trace.
+4. As a sanity check on the test harness itself (and to positively confirm
+   this spec *can* detect the described bug class, ruling out a no-op/broken
+   assertion), `should_force_proxy_label_fallback()` was temporarily reverted
+   in-place to its pre-`phase-01/005` form (`stop|delete|clean|fix-ssh|start|
+   enter|up) return 0`, i.e. unconditional, ignoring `CONFIG_FLAGS_PROVIDED`),
+   rebuilt, and the spec re-run. This **exactly** reproduced the follow-up's
+   reported symptom: 1 passed / 2 failed, label stayed `'true'` (expected
+   `'false'`), `DOCKER_HOST` still resolved to
+   `tcp://docker-socket-proxy:2375`. This change was then reverted
+   (`git checkout -- src/utils.sh`) and `make build` re-run before any
+   further work; the worktree is clean of this diagnostic mutation.
+5. Checked when the `CONFIG_FLAGS_PROVIDED`-gating fix (the form step 4
+   temporarily undid) actually landed: commit `b580a52` ("implement phase-01
+   task 005: gate label fallback on explicit invocation"). `git merge-base
+   --is-ancestor b580a52 2590148` confirms `b580a52` is **~1594 commits**
+   ancestor-prior to `2590148` (the base commit follow-up RA5E cites as
+   reproducing "identically" pre-SSH-pinning) — i.e. the fix has been in
+   `src/utils.sh` for a very long time relative to the commit the follow-up
+   checked against, not something this plan's SSH-pinning phase-02 work
+   could have disturbed either way.
+
+**Root-cause assessment:** the described defect does not exist in the
+current source. `should_force_proxy_label_fallback()`'s `CONFIG_FLAGS_PROVIDED`
+gating for `fix-ssh` is present, correct, and behaves exactly as documented,
+confirmed both by static reading and by direct runtime trace across 6 clean
+live runs. The most plausible explanation for follow-up RA5E's original
+observation is that it was produced against a **stale `bin/ai-sandbox.sh`**
+(the gitignored, `make build`-generated rollup artifact — CLAUDE.md itself
+flags this exact risk: "regenerating it via `make build` will not show up in
+`git diff --stat` or `git status`") that predated `b580a52`, or some other
+non-source-code environment artifact of that reporting session — not a live
+regression reachable through the current committed `src/`. Step 4 above
+positively demonstrates the integration spec *does* discriminate correctly
+between the buggy and fixed logic, so this is not a case of a broken/no-op
+test masking a real bug either.
+
+**Why this halts rather than proceeding:** Requirement 3 ("fix the root
+cause") and Requirement 4 ("regression coverage... at minimum the existing
+spec must pass all 3 examples") both presuppose a live, currently-reachable
+defect to fix. Making a speculative code change against `src/utils.sh` /
+`src/index.sh` here — when the existing logic already passes the exact
+regression spec cleanly and traces correctly at every point Requirement 2
+names — would violate "smallest correct change" / "do not heuristically
+expand the task to make a check pass" and risks introducing real behavior
+change chasing a symptom that isn't currently reproducible. Per the
+`implement-task` skill's Phase 2 step 5, this is exactly the "assume project
+state that does not match what the skill reads" case: halt with
+`contradiction` rather than guess.
+
+**No source files were changed.** `plan/followups.yaml` was not touched (out
+of this task's authority) — see the completion report's `flagged_for_manager`
+for the recommended disposition of follow-up `RA5E`.
