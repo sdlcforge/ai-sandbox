@@ -16,3 +16,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 2
+          slug: narrow-host-ai-process-matcher
+          title: Narrow Host AI Process Matcher
+          path: phase-01-cli-sanity/002-narrow-host-ai-process-matcher.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
