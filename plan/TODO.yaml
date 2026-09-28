@@ -42,7 +42,7 @@ phases:
             branch: plan/plugin-safety-preflight-01-003
             commit:
                 - e7b4c49896d9f06ac98a7ea376ca19eeb1d238f3
-            merge: null
+            merge: 35bebbd828d541f3ecbb046138e3735e34b110fa
         - number: 4
           slug: update-user-docs
           title: Update README And CLAUDE.md For The New Preflight
