@@ -76,7 +76,7 @@ phases:
             branch: plan/start-restart-idempotency-03-002
             commit:
                 - 5bfdb0b
-            merge: null
+            merge: 10ab4b8b888ac87649b0dd102862af61ed0cf699
         - number: 3
           slug: drift-regression-integration-specs
           title: Drift Regression Integration Specs
