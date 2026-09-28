@@ -5,6 +5,7 @@ phases:
     - number: 1
       slug: capability-preflight
       title: Capability-Based Plugin Safety Preflight
+      diff_base: 312b4fa7d1b50abbf3f61eee94c7b2b5f5f2a28b
       tasks:
         - number: 1
           slug: capability-classifier
