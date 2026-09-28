@@ -48,3 +48,7 @@ Give ai-sandbox a small, documented exit-code contract, so that scripts and inte
 - After adding the constants and converting the `src/options.sh` usage exits.
 - After converting the index/create/fix-ssh exit sites and the help section.
 - After updating the unit specs.
+
+## Status
+
+Outcome: succeeded (2026-09-28). `AI_SANDBOX_EXIT_*` constants added to `src/utils.sh`; all 29 `src/options.sh` usage exits and the `src/index.sh` profile-verb fallback now exit 2; plugin-conflict refusal and docker-preflight failure exit 3; readiness failures in `src/index.sh`, `src/create.sh`, and `fix_ssh()` exit 5 (`fix_ssh || exit $?` propagates); `print_help` gained an "Exit codes:" section. Validation: `make build` and `make lint` pass; the full `test/unit/ai_sandbox_spec.sh` file ran 730 examples, 0 failures; the new `exit-code contract` group (6 examples) passes; manual `instances bogus`, `--bogus`, and unknown-name runs print unchanged text with exit 2; both Flow-probed help headings intact. Files: `src/utils.sh`, `src/options.sh`, `src/index.sh`, `src/create.sh`, `src/help.sh`, `test/unit/ai_sandbox_spec.sh`.

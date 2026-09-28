@@ -11,31 +11,37 @@ phases:
           slug: define-exit-code-contract
           title: Define Exit Code Contract
           path: phase-01-cli-sanity/001-define-exit-code-contract.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: Added AI_SANDBOX_EXIT_* constants (usage 2, precondition 3, reserved 4, not-ready 5) and converted usage/precondition/readiness exit sites in src/; help gains an Exit codes section; 6 new specs; error text unchanged; --test-check, exec passthrough, declined prompts keep existing codes.
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/cli-sanity-01-001
+            commit:
+                - 2bcb54b
+            merge: cd06966f97487458712b4e4115cf1edba0101bed
         - number: 2
           slug: narrow-host-ai-process-matcher
           title: Narrow Host AI Process Matcher
           path: phase-01-cli-sanity/002-narrow-host-ai-process-matcher.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: Replaced pgrep matching in kill_local_ai() and gather_plugin_conflicts() with a shared identity-based awk classifier (_classify_host_ai_processes; argv[0] or first non-option arg for interpreters); added list_host_ai_pids and list_installed_plugin_paths; fixture tests cover must/must-not match cases.
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/cli-sanity-01-002
+            commit:
+                - b771367
+            merge: 8d1fe900d8ad0d3d82ae1e0f6688513472ce78f9
         - number: 3
           slug: add-version-flag
           title: Add Version Flag
           path: phase-01-cli-sanity/003-add-version-flag.md
-          done: false
+          done: true
           tier: haiku-med
+          digest: 'Added ai-sandbox --version (reads package.json at runtime via sed; no docker/jq/node needed): recognized in option prescan and post-command scan, short-circuits before docker preflight, passes through for forwarding verbs; factored resolve_script_dir() helper; help text and unit tests added.'
           git:
-            branch: null
-            commit: []
+            branch: plan/cli-sanity-01-003
+            commit:
+                - 18e2f5e
             merge: null
         - number: 4
           slug: make-kill-local-ai-safe

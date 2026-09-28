@@ -45,3 +45,10 @@ Replace the host-process matching duplicated between `kill_local_ai()` (`src/kil
 - After adding the shared classifier and enumeration in `src/plugin-conflicts.sh`.
 - After rewiring `src/kill-local.sh` and `gather_plugin_conflicts()`.
 - After adding the unit fixtures and updating `CLAUDE.md`.
+
+## Status
+
+- Outcome: succeeded (2026-09-28).
+- Validation: `make build` and `make lint` pass; `shellspec test/unit/plugin_preflight_spec.sh` 30 examples, 0 failures; `shellspec test/unit/ai_sandbox_spec.sh -e 'do_status'` ran 724 examples, 0 failures; `grep -n pgrep src/kill-local.sh` empty; diff limited to `src/`, `test/`, `CLAUDE.md`.
+- Manual `./bin/ai-sandbox.sh detail`: listed `claude --agent flow-manager` processes (plus one `bash .../flow-test-XXXX/bin/claude` stub whose identity basename is `claude`); no plain shells or `bun test` runs flagged.
+- Changes: `src/plugin-conflicts.sh` (`_enumerate_host_processes`, `_classify_host_ai_processes`, `gather_plugin_conflicts`, `list_host_ai_pids`), `src/kill-local.sh`, `src/utils.sh` (`list_installed_plugin_paths`), `test/unit/plugin_preflight_spec.sh`, `CLAUDE.md`.
