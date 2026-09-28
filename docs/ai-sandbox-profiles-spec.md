@@ -514,7 +514,7 @@ Adopting that order changes the line order of the generated override relative to
 
 ### Deduplication
 
-The dedup key is the **normalized destination path** and nothing else: duplicate separators collapsed, `.`/`..` resolved, trailing separator stripped except for `/`. Symlinks are not resolved (the destination is a container path; resolving it against the host filesystem would be meaningless).
+The dedup key is the **normalized destination path**: duplicate separators collapsed, `.`/`..` resolved, trailing separator stripped except for `/`. Host-filesystem symlink resolution is not applied (the destination is a container path; resolving it against the host filesystem would be meaningless — and on a host with unrelated symlinks in the same namespace, e.g. macOS's `/var` → `/private/var`, would actively produce the wrong key). A narrow exception: a fixed table of the container base image's own known directory symlinks (`/var/run` → `/run`, `/var/lock` → `/run/lock`) is applied to the key so, e.g., `/var/run/myapp` and `/run/myapp` from two different mount sources collide instead of silently stacking.
 
 - An entry whose destination is already claimed by a higher-precedence source is dropped.
 - The drop is **silent** when the losing entry is identical to the winner in source path and read-only mode — no information is lost.
