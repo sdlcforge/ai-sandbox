@@ -230,3 +230,11 @@ items:
         - priority:low
         - effort:unspecified
       text: '[plugin-safety-preflight phase-01 review, doc-currency] docs/next-steps.md lines ~10-12 still say the preflight in src/plugin-conflicts.sh only prevents the container starting when host claude or plugin workers are running. The preflight now lives in src/plugin-safety.sh (check_plugin_safety, called from src/index.sh) and refuses only when a denylisted plugin is loaded and a host writer is live, warning otherwise. Reword. (docs/architecture.md --force mentions at lines ~74, 79, 2134 are covered by the pending phase-02 architecture docs task.)'
+    - title: Preflight jq spawn count and ancestor claude
+      id: mp7a
+      date: "2026-09-28"
+      tags:
+        - type:optimization
+        - priority:low
+        - effort:unspecified
+      text: '[plugin-safety-preflight phase-01 review, efficiency-001/002/003 + correctness note] src/plugin-safety.sh runs roughly 16 fixed jq spawns plus 3-5 per loaded plugin per start-like verb (per-file validity pass duplicates enumeration parses; ~/.claude.json is parsed three times; per-plugin installPath and official-marketplace lookups). Only matters if latency is measurable: resolve installPaths in one jq pass, merge the two claude.json queries, hoist loop-invariant key lists. Separately, _ps_refusal_condition counts any host claude as a live writer, including the ancestor claude that invoked ai-sandbox (Flow sandbox mode) since only $$ and $PPID are excluded; confirm that is intended for the denied-plugin case.'
