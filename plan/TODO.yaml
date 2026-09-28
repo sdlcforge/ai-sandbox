@@ -30,7 +30,7 @@ phases:
             branch: plan/plugin-safety-preflight-01-002
             commit:
                 - cd7b21e7bb8f9ba3d4d5990916f9d83acbed673f
-            merge: null
+            merge: 0d546a62614c636975c3fbecc8da8ceff5f26f13
         - number: 3
           slug: rewire-preflight-decision
           title: Replace Process Check With Capability-Based Preflight Decision
