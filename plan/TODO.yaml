@@ -27,7 +27,8 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/plugin-safety-preflight-01-002
-            commit: []
+            commit:
+                - cd7b21e7bb8f9ba3d4d5990916f9d83acbed673f
             merge: null
         - number: 3
           slug: rewire-preflight-decision
