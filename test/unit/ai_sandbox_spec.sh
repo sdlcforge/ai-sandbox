@@ -3774,6 +3774,46 @@ FIXTURE
       The variable "CLI_ADD_HOST[*]" should eq 'myhost:192.168.65.254 other:10.0.0.5'
     End
 
+    It 'accepts --allow-plugin and sets CLI_ALLOW_PLUGIN without marking config flags provided'
+      When call parse_options instances create mybox --allow-plugin some-plugin
+      The variable "CLI_ALLOW_PLUGIN[*]" should eq 'some-plugin'
+      The variable CONFIG_FLAGS_PROVIDED should eq false
+    End
+
+    It 'accumulates repeated --allow-plugin ids in order'
+      When call parse_options instances create mybox --allow-plugin one --allow-plugin two.x_y
+      The variable "CLI_ALLOW_PLUGIN[*]" should eq 'one two.x_y'
+    End
+
+    It 'accepts mcp: and hooks: --allow-plugin ids'
+      When call parse_options instances create mybox --allow-plugin mcp:my-server --allow-plugin hooks:user --allow-plugin hooks:project --allow-plugin hooks:local
+      The variable "CLI_ALLOW_PLUGIN[*]" should eq 'mcp:my-server hooks:user hooks:project hooks:local'
+    End
+
+    It 'rejects a --allow-plugin id with an unknown hooks scope'
+      When run parse_options instances create mybox --allow-plugin hooks:global
+      The status should eq "${AI_SANDBOX_EXIT_USAGE}"
+      The stderr should include "Error: --allow-plugin id must be"
+    End
+
+    It 'rejects a --allow-plugin id with disallowed characters'
+      When run parse_options instances create mybox --allow-plugin 'bad id!'
+      The status should eq "${AI_SANDBOX_EXIT_USAGE}"
+      The stderr should include "Error: --allow-plugin id must be"
+    End
+
+    It 'rejects a --allow-plugin id with an empty mcp: name'
+      When run parse_options instances create mybox --allow-plugin 'mcp:'
+      The status should eq "${AI_SANDBOX_EXIT_USAGE}"
+      The stderr should include "Error: --allow-plugin id must be"
+    End
+
+    It 'errors when --allow-plugin is given no id'
+      When run parse_options instances create mybox --allow-plugin
+      The status should eq "${AI_SANDBOX_EXIT_USAGE}"
+      The stderr should include "Error: --allow-plugin requires an id"
+    End
+
     It 'accepts --enable-plugin and sets CLI_PLUGINS'
       When call parse_options instances create mybox --enable-plugin flow
       The variable "CLI_PLUGINS[*]" should eq flow
@@ -4066,7 +4106,7 @@ MOCK_DOCKER
   Describe 'parse_options() — argv passthrough boundary (phase-05 task 002)'
     # Coverage for the restructured grammar: a real passthrough boundary after
     # a forwarding verb, a universal `--` terminator, and the bounded Phase 1
-    # prescan (with its four flags relocated into the post-command scan). Same
+    # prescan (with its three flags relocated into the post-command scan). Same
     # docker-stubbing convention as the 'parse_options()' Describe block above
     # -- any queried name resolves as an existing instance so Phase 3.5's
     # verb-gating allows every verb.
@@ -4212,17 +4252,15 @@ MOCK_DOCKER
         The variable "ARGS[*]" should eq 'claude --help'
       End
 
-      It 'does not consume --force after a forwarding verb (it belongs to the inner command)'
+      It 'does not consume --dry-run after a forwarding verb (it belongs to the inner command)'
         stub_name_as_instance
-        AI_SANDBOX_SKIP_PLUGIN_CHECK=
-        When call parse_options mybox user-exec myprog --force
-        The variable AI_SANDBOX_SKIP_PLUGIN_CHECK should eq ''
-        The variable "ARGS[*]" should eq 'myprog --force'
+        When call parse_options mybox user-exec myprog --dry-run
+        The variable "ARGS[*]" should eq 'myprog --dry-run'
       End
 
       # The comprehensive full-token forwarding tests above prove -q/-y
       # survive as unmangled ARGS tokens, but (mirroring the dedicated
-      # --force non-consumption example just above) don't separately assert
+      # --dry-run non-consumption example just above) don't separately assert
       # that AI_SANDBOX's own QUIET/AUTO_YES globals are left untouched --
       # only that AUTO_YES stays false, which a flag genuinely defaulting to
       # false could also satisfy. Pre-seed QUIET with a non-empty sentinel
@@ -4308,16 +4346,14 @@ MOCK_DOCKER
 
       It 'stops the Phase 1 prescan from consuming its own flags after it'
         stub_name_as_instance
-        AI_SANDBOX_SKIP_PLUGIN_CHECK=
-        When call parse_options mybox stop -- --force -q -y
-        The variable AI_SANDBOX_SKIP_PLUGIN_CHECK should eq ''
+        When call parse_options mybox stop -- --dry-run -q -y
         The variable AUTO_YES should eq false
-        The variable "ARGS[*]" should eq '--force -q -y'
+        The variable "ARGS[*]" should eq '--dry-run -q -y'
       End
     End
 
-    Describe 'the four relocated flags still reach every non-forwarding verb'
-      # --force / --yes|-y / --quiet|-q / --help|-h were handled ONLY in the
+    Describe 'the three relocated flags still reach every non-forwarding verb'
+      # --yes|-y / --quiet|-q / --help|-h were handled ONLY in the
       # (now bounded) Phase 1 prescan before this task, so they are the phase's
       # largest back-compat regression risk: every non-forwarding verb must
       # keep them in every position they work in today.
@@ -4334,12 +4370,13 @@ MOCK_DOCKER
         up
       End
 
-      It "accepts --force after the non-forwarding verb $1"
+      It "does not treat --force as a flag after the non-forwarding verb $1 (removed; it is an opaque post-command token)"
         stub_name_as_instance
         AI_SANDBOX_SKIP_PLUGIN_CHECK=
         When call parse_options mybox "$1" --force
         The variable CMD should eq "$1"
-        The variable AI_SANDBOX_SKIP_PLUGIN_CHECK should eq 1
+        The variable AI_SANDBOX_SKIP_PLUGIN_CHECK should eq ''
+        The variable "ARGS[*]" should eq '--force'
       End
 
       It "accepts --yes and -y after the non-forwarding verb $1"
@@ -4386,7 +4423,7 @@ MOCK_DOCKER
 
       # Same gap as -q above: the bare "-h" short form is not exercised
       # anywhere else in this spec file (grep confirms zero other
-      # invocations), even though "-h/--help" is one of the four relocated
+      # invocations), even though "-h/--help" is one of the three relocated
       # flags this task's Requirement 4 names explicitly by both spellings.
       It "accepts -h after the non-forwarding verb $1"
         stub_name_as_instance
@@ -4396,14 +4433,13 @@ MOCK_DOCKER
       End
     End
 
-    Describe 'the four relocated flags in their other surviving positions'
-      It 'still honors --force before the name (Phase 1 prescan)'
+    Describe 'the three relocated flags in their other surviving positions'
+      It 'rejects a bare --force before the name as an unknown pre-command option (removed flag)'
         stub_name_as_instance
         AI_SANDBOX_SKIP_PLUGIN_CHECK=
-        When call parse_options --force mybox stop
-        The variable SANDBOX_NAME should eq mybox
-        The variable CMD should eq stop
-        The variable AI_SANDBOX_SKIP_PLUGIN_CHECK should eq 1
+        When run parse_options --force mybox stop
+        The status should eq "${AI_SANDBOX_EXIT_USAGE}"
+        The stderr should include "'--force' is not one of ai-sandbox's pre-command options"
       End
 
       It 'still honors -y and -q before the name (Phase 1 prescan)'
@@ -4433,7 +4469,7 @@ MOCK_DOCKER
       It 'still honors -q between the name and the verb, promoting the verb as before'
         stub_name_as_instance
         QUIET=
-        When call parse_options mybox -q -y --force stop
+        When call parse_options mybox -q -y stop
         The variable CMD should eq stop
         The variable QUIET should eq 1
         The variable AUTO_YES should eq true
@@ -4553,12 +4589,10 @@ MOCK_DOCKER
     Describe 'the bounded Phase 1 prescan'
       It 'does not scan past the first positional token for its own flags'
         stub_name_as_instance
-        AI_SANDBOX_SKIP_PLUGIN_CHECK=
-        When call parse_options mybox user-exec --force --help -q -y
+        When call parse_options mybox user-exec --dry-run --help -q -y
         The variable CMD should eq user-exec
-        The variable AI_SANDBOX_SKIP_PLUGIN_CHECK should eq ''
         The variable AUTO_YES should eq false
-        The variable "ARGS[*]" should eq '--force --help -q -y'
+        The variable "ARGS[*]" should eq '--dry-run --help -q -y'
       End
 
       It 'fails loudly, naming the pre-command option boundary, when an unrecognized flag sits in the first operand slot'
@@ -4583,27 +4617,47 @@ MOCK_DOCKER
       End
 
       It 'still accepts a prescan flag written before the noun word'
-        AI_SANDBOX_SKIP_PLUGIN_CHECK=
-        When call parse_options --force instances ls
+        When call parse_options -y instances ls
         The variable CMD should eq instances-ls
-        The variable AI_SANDBOX_SKIP_PLUGIN_CHECK should eq 1
+        The variable AUTO_YES should eq true
       End
 
       It 'still accepts a prescan flag written after the created name'
+        When call parse_options instances create mybox -y
+        The variable CMD should eq create
+        The variable SANDBOX_NAME should eq mybox
+        The variable AUTO_YES should eq true
+      End
+
+      # --force was removed outright (no alias, no warning). Before the name
+      # or the noun word it is an unknown pre-command option and fails like
+      # any other; after the command word or the created name the parser
+      # treats an unrecognized flag as an opaque post-command token (it lands
+      # in ARGS, exactly as `--bogus` does), so it is neither consumed nor an
+      # error, and never sets AI_SANDBOX_SKIP_PLUGIN_CHECK.
+      It 'rejects a bare --force before the noun word as an unknown option'
+        AI_SANDBOX_SKIP_PLUGIN_CHECK=
+        When run parse_options --force instances ls
+        The status should eq "${AI_SANDBOX_EXIT_USAGE}"
+        The stderr should include "'--force' is not one of ai-sandbox's pre-command options"
+      End
+
+      It 'no longer consumes a bare --force after the created name (it stays an opaque token; the skip variable is untouched)'
         AI_SANDBOX_SKIP_PLUGIN_CHECK=
         When call parse_options instances create mybox --force
         The variable CMD should eq create
         The variable SANDBOX_NAME should eq mybox
-        The variable AI_SANDBOX_SKIP_PLUGIN_CHECK should eq 1
+        The variable AI_SANDBOX_SKIP_PLUGIN_CHECK should eq ''
+        The variable "ARGS[*]" should eq '--force'
       End
 
       It 'no longer accepts a prescan flag interleaved into the noun grammar, and says so loudly (deliberate narrowing; see src/options.sh header)'
         # The bounded prescan stops at `instances`, and the noun grammar has
         # no command-word promotion to recover a displaced sub-verb the way
         # the per-instance shape does. Every other flag already behaved this
-        # way here; these four were the only exception. Loud failure, not
+        # way here; these three were the only exception. Loud failure, not
         # silent swallowing, is the phase's stated preference.
-        When run parse_options instances --force ls
+        When run parse_options instances -y ls
         The status should be failure
         The stderr should include 'not a recognized command'
       End

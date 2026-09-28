@@ -437,3 +437,66 @@ function plugin_worker_matches() {
     _classify_host_ai_processes "" "${name}" "${paths}" "" "" \
         | sed -n 's/^worker //p'
 }
+
+# --- Acknowledgement store --------------------------------------------------
+# Persisted per-item acknowledgements for `--allow-plugin <id>`. One id per
+# line; `#` comments and blank lines are ignored. Lives next to `volume-maps`.
+
+# Returns 0 when <id> is a valid acknowledgement id: `<name>`, `mcp:<name>` or
+# `hooks:<scope>` with scope one of user, project, local.
+function is_valid_plugin_ack_id() {
+    local id="${1:-}"
+    case "${id}" in
+        hooks:user|hooks:project|hooks:local) return 0 ;;
+        hooks:*) return 1 ;;
+    esac
+    [[ "${id}" =~ ^(mcp:)?[A-Za-z0-9._-]+$ ]]
+}
+
+# Echo the acknowledgement store path.
+function plugin_ack_store_path() {
+    printf '%s\n' "${XDG_CONFIG_HOME:-${HOME}/.config}/ai-sandbox/allowed-plugins"
+}
+
+# Print acknowledged ids, one per line, skipping `#` comments and blank lines.
+# Succeeds with no output when the store file is missing.
+function list_acknowledged_plugins() {
+    local file line
+    file="$(plugin_ack_store_path)"
+    [ -f "${file}" ] || return 0
+    while IFS= read -r line || [ -n "${line}" ]; do
+        line="${line%$'\r'}"
+        line="${line#"${line%%[![:space:]]*}"}"
+        line="${line%"${line##*[![:space:]]}"}"
+        case "${line}" in
+            ''|'#'*) continue ;;
+        esac
+        printf '%s\n' "${line}"
+    done < "${file}"
+}
+
+# Append each <id> not already in the store, creating the directory if needed.
+# Prints "Recorded acknowledgement for '<id>' in <file>." to stderr for each new
+# id. Ids are validated (invalid ones are skipped with a warning) so the store
+# never receives text that could break its one-id-per-line format.
+#
+# Args: $@ ids.
+function record_plugin_acknowledgements() {
+    local file id known
+    file="$(plugin_ack_store_path)"
+    known="$(list_acknowledged_plugins)"
+    for id in "$@"; do
+        if ! is_valid_plugin_ack_id "${id}"; then
+            printf "Warning: plugin-safety: not recording invalid acknowledgement id '%s'\n" "${id}" >&2
+            continue
+        fi
+        if printf '%s\n' "${known}" | grep -qxF -- "${id}"; then
+            continue
+        fi
+        mkdir -p "$(dirname "${file}")"
+        printf '%s\n' "${id}" >> "${file}"
+        known="${known:+${known}$'\n'}${id}"
+        printf "Recorded acknowledgement for '%s' in %s.\n" "${id}" "${file}" >&2
+    done
+    return 0
+}

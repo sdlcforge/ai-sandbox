@@ -67,12 +67,14 @@ command word or the instance name, e.g. 'ai-sandbox enter --no-isolate-config'):
   --allow-egress <host-or-ip-or-cidr>:<port>  Allow outbound traffic to an additional
                      host/IP/CIDR on the given port. Repeatable.
   --add-host <name>:<ip>  Add an /etc/hosts entry (IPv4) to the container. Repeatable.
+  --allow-plugin <id>  Acknowledge an unknown plugin, MCP server or hooks block (<plugin>, mcp:<server>,
+                     hooks:<user|project|local>) for the plugin safety preflight; recorded in
+                     ~/.config/ai-sandbox/allowed-plugins. Repeatable.
   --clean            Start with no host ~/.claude bind-mount, no ~/.config overlay, and no
                      plugin dir mounts. Implies static mode. Container gets a fresh empty
                      ~/.claude; Claude Code is still installed.
 
 Options (global; also accepted before the command word):
-  --force            Bypass host plugin-conflict pre-flight. Same as AI_SANDBOX_SKIP_PLUGIN_CHECK=1.
   -y, --yes          Skip confirmation prompts (stopping/recreating a container, clean --all, kill-local-ai).
   -q, --quiet        Suppress informational output and notices (errors still print).
   -v, --verbose      Show detailed progress output.
@@ -83,7 +85,7 @@ Options (detail only):
   --test-check       Silent pre-flight gate; exits 0 if startable, 1 otherwise.
 
 Environment:
-  AI_SANDBOX_SKIP_PLUGIN_CHECK=1       Same as --force.
+  AI_SANDBOX_SKIP_PLUGIN_CHECK=1       Skip the plugin safety preflight entirely.
   AI_SANDBOX_CLAUDE_TOKEN_FILE=<path>  Path to file containing a claude setup-token.
   AI_SANDBOX_START_READY_TIMEOUT=<s>   Seconds start/enter/up/create wait for the container to finish
                                        initializing (default 300).
