@@ -55,7 +55,7 @@ Per-instance verbs take the form `ai-sandbox <name> <verb>`; omit `<name>` to ad
 | `<name> delete` | Delete `<name>` — works for both instances (removes the container) and profiles (removes the profile file). There is no separate `profiles delete <name>` form; deletion is always addressed by name. |
 | `[<name>] fix-ssh` | Recreate the container with the host's current `SSH_AUTH_SOCK` bind-mounted. Run this after a host logout / ssh-agent restart if `git push` inside the container fails — see [SSH agent forwarding](#ssh-agent-forwarding). Waits for the recreated container to finish initializing before returning — see note below. |
 | `[<name>] detail` | Show container/image state, blocking-process conflicts, and (when present) the persisted configuration. |
-| `kill-local-ai [--dry-run] [-y]` | Global. Lists host `claude` / plugin-worker processes that conflict with sandboxes, then kills them. **Interactive:** it asks for confirmation, and without a TTY it refuses unless `-y` is passed. `--dry-run` only lists and exits 0. |
+| `kill-local-ai [--dry-run] [-y]` | Global. Lists host `claude` / plugin-worker processes that can conflict with sandboxes, then kills them. **Interactive:** it asks for confirmation, and without a TTY it refuses unless `-y` is passed. `--dry-run` only lists and exits 0. |
 | `help`, `-h`, `--help` | Print usage. |
 | `--version` | Print the `ai-sandbox` version and exit. |
 | `<name> user-exec <cmd> [args...]` | Exec `<cmd>` inside the running container as the mirrored host user. A **forwarding verb**: every token after `user-exec` is opaque passthrough to `<cmd>`, never interpreted as an `ai-sandbox` flag — see [Passthrough boundary and the end-of-options marker](#passthrough-boundary-and-the-end-of-options-marker) below. |
@@ -68,11 +68,10 @@ The image is rebuilt automatically when any file under `docker/` (Dockerfile, co
 
 ### Flags
 
-**Where flags go.** Global options are accepted **before** the command word; command-specific (config) options go **after** the command word, or after the instance name. Only `--force`, `-y`/`--yes`, `-q`/`--quiet`, `-v`/`--verbose`, `-h`/`--help`, `--version`, and `--` are accepted before the command word (the same global options are also accepted after it, for non-forwarding verbs). Everything else is a config or verb option and must come after: `ai-sandbox enter --no-isolate-config` works; `ai-sandbox --no-isolate-config` is a usage error (exit 2).
+**Where flags go.** Global options are accepted **before** the command word; command-specific (config) options go **after** the command word, or after the instance name. Only `-y`/`--yes`, `-q`/`--quiet`, `-v`/`--verbose`, `-h`/`--help`, `--version`, and `--` are accepted before the command word (the same global options are also accepted after it, for non-forwarding verbs). Everything else is a config or verb option and must come after: `ai-sandbox enter --no-isolate-config` works; `ai-sandbox --no-isolate-config` is a usage error (exit 2).
 
 | Flag | Applies to | Description |
 |------|------------|-------------|
-| `--force` | all | Bypass the host plugin-conflict pre-flight check (same as `AI_SANDBOX_SKIP_PLUGIN_CHECK=1`). |
 | `-y`, `--yes` | all | Skip confirmation prompts (before stopping/recreating a container, `clean --all`, `kill-local-ai`). |
 | `-q`, `--quiet` | all | Suppress informational output and notices; errors still print. |
 | `-v`, `--verbose` | all | Show detailed progress output, including the first-build notice. |
@@ -88,6 +87,7 @@ The image is rebuilt automatically when any file under `docker/` (Dockerfile, co
 | `--enable-all` | `start`, `enter`, `up`, `instances create` | Enable all plugins from the last marketplace. |
 | `--allow-egress <host>:<port>` | `start`, `enter`, `up`, `instances create` | Allow outbound traffic to an additional host, IPv4 address, or IPv4 CIDR on a port (repeatable). |
 | `--add-host <name>:<ip>` | `start`, `enter`, `up`, `instances create` | Add an `/etc/hosts` entry (IPv4) to the container (repeatable). |
+| `--allow-plugin <id>` | `start`, `enter`, `up`, `instances create`, `fix-ssh` | Acknowledge an unknown plugin, MCP server, or hooks block (`<plugin>`, `mcp:<server>`, `hooks:<user\|project\|local>`) flagged by the [plugin safety pre-flight](#concurrency-invariant). The acknowledgement is auto-saved to `~/.config/ai-sandbox/allowed-plugins`. Repeatable. |
 | `--clean` | `start`, `enter`, `up`, `instances create` | Start with no host `~/.claude` bind-mount, no `~/.config` overlay, and no plugin dir mounts (implies static mode). |
 | `--enter` | `instances create` | Open a shell after creating. |
 | `--json` | `detail` | Emit machine-readable JSON. |
@@ -104,7 +104,7 @@ The former `--docker`, `--no-docker`, and `--no-chromium` flags were removed; us
 | 0 | Success. |
 | 1 | General runtime failure (also: a declined confirmation prompt). |
 | 2 | Usage error: bad or misplaced flag, bad value or name, unknown name or sub-verb. |
-| 3 | Precondition not met: host plugin conflict, Docker daemon unavailable, missing host tool, confirmation required but no TTY and no `-y`. |
+| 3 | Precondition not met: a denylisted plugin with a live host writer, Docker daemon unavailable, missing host tool, confirmation required but no TTY and no `-y`. |
 | 4 | Reserved: the instance is not running (not emitted yet). |
 | 5 | The container failed to finish initializing (readiness timeout or halt). |
 
@@ -133,13 +133,13 @@ after it is opaque in the same way as after a forwarding verb — e.g. `ai-sandb
 --clean` still resolves to the default `enter` command with `--clean` passed through unopened,
 and a second `--` is itself passed through as ordinary payload.
 
-The flags handled before the command word (see "Where flags go" above: `--force`, `--yes`/`-y`,
+The flags handled before the command word (see "Where flags go" above: `--yes`/`-y`,
 `--quiet`/`-q`, `--verbose`/`-v`, `--version`, and `--help`/`-h`) also keep working
-after any *non-forwarding* verb (e.g. `mybox delete --force`, `mybox stop -q`) and between the
-name and its verb (`mybox --force stop`), same as before this change. They are **not** accepted
-inside the two-word `instances`/`profiles` grammar (e.g. `ai-sandbox instances --force ls` now
-errors, where it silently worked before) — use `ai-sandbox --force instances ls` or
-`ai-sandbox instances create foo --force` instead.
+after any *non-forwarding* verb (e.g. `mybox delete -y`, `mybox stop -q`) and between the
+name and its verb (`mybox -q stop`), same as before this change. They are **not** accepted
+inside the two-word `instances`/`profiles` grammar (e.g. `ai-sandbox instances -q ls` now
+errors, where it silently worked before) — use `ai-sandbox -q instances ls` or
+`ai-sandbox instances create foo -q` instead.
 
 Any flag-looking token where `ai-sandbox` expects a sandbox name or command word is now a loud,
 named parse error instead of being silently misread as an invalid name or dropped.
@@ -464,21 +464,56 @@ plain `docker compose down` expectations.
 
 ### Concurrency invariant
 
-**Do not run `claude` or any claude plugin on the host while the ai-sandbox
-container is running, or vice versa.** Plugins with persistent workers (most
-notably `claude-mem`, which writes to a shared SQLite database in
-`~/.claude-mem`) can corrupt their own state if host and container both run
-instances concurrently.
+In mirror mode the container shares host state through bind mounts: all of
+`~/.claude` (including `~/.claude/plugins/data/`), `~/.<plugin>` directories for
+installed plugins, and `~/.config` under `--no-isolate-config`. A plugin that
+keeps a database or other lock-dependent state in one of those paths can corrupt
+it when the host and the container both write to it (Docker Desktop's file
+sharing does not reliably propagate POSIX locks across the VM boundary).
 
-The pre-flight refuses to start the container when it detects host-side
-`claude` or plugin-worker processes. MCP workers can outlive the `claude`
-process that started them, so if you recently exited claude on the host and
-the pre-flight still complains, kill the worker PID it reports. Use `--force`
-or `AI_SANDBOX_SKIP_PLUGIN_CHECK=1` to bypass after confirming the match is
-a false positive.
+Before `start`, `enter`, `up`, `instances create`, and `fix-ssh` in mirror
+mode, a capability-based plugin safety pre-flight inspects what the host would
+load from your settings files, `.mcp.json`, and profile plugins. It classifies
+each item from its manifest:
+
+- **safe**: declarative only (skills, commands, agents); no hooks, MCP, LSP, or `bin/`.
+- **allowed**: on the built-in allowlist (verified against the marketplace).
+- **denied**: on the built-in denylist. V1 has exactly one entry,
+  `claude-mem@thedotmack` (matched on plugin and marketplace), which keeps a
+  SQLite database in `~/.claude-mem`.
+- **unknown**: anything else with runtime capabilities, including standalone
+  MCP servers and hooks blocks.
+
+What happens:
+
+- **Unknown items warn** (on stderr, not silenced by `-q`) with their
+  capabilities and shared-state paths, then the start proceeds. Acknowledge an
+  item with `--allow-plugin <id>`; the id is saved to
+  `~/.config/ai-sandbox/allowed-plugins` (`$XDG_CONFIG_HOME/ai-sandbox/allowed-plugins`
+  when set), so the warning does not repeat. Acknowledging does not add the item to
+  the container's saved configuration.
+- **Denied items with a live host writer are refused** (exit 3). A live writer is
+  a host `claude` process or a plugin worker matching the denied plugin. MCP
+  workers can outlive the `claude` that started them, so if you recently exited
+  claude and the pre-flight still refuses, run `ai-sandbox kill-local-ai` or kill the
+  worker PID it reports. With no live writer, a denied item only warns; do not
+  start host `claude` while the container runs.
+- `AI_SANDBOX_SKIP_PLUGIN_CHECK=1` bypasses the whole check, including the
+  refusal. Use it only after confirming a match is a false positive.
+- `--clean` / static mode shares none of this state, so the pre-flight does not run.
+
+**Accepted, documented risk: Claude Code's own state.** In mirror mode, host and
+container both write Claude Code's own session and history files (`projects/`,
+`sessions/`, `history.jsonl`, `file-history/`, `settings.json`) and other
+`~/.claude`-style shared text files. This is always shared and the pre-flight
+neither checks nor warns about it. The worst case is lost or interleaved
+writes: these are plain text (append-only JSONL or small whole-file rewrites),
+so they cannot be corrupted into an unusable state. That differs from databases
+and SQLite-like state (denylisted or unknown stateful plugins), which are the
+corruption risk the pre-flight addresses.
 
 The inverse direction (launching host `claude` while the container is
-running) is not currently enforced — rely on user discipline. See
+running) is not enforced beyond the above. See
 [`docs/next-steps.md`](docs/next-steps.md) for the planned lockfile-based
 symmetric enforcement.
 

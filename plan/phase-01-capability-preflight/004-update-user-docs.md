@@ -44,3 +44,10 @@ Update the user-facing and contributor-facing docs that describe the plugin pref
 - [Preflight design](../notes/preflight-design.md).
 - [Mirror mode shared state](../notes/mirror-mode-shared-state.md).
 - `src/help.sh`: the implemented help text, for consistent wording.
+
+## Status
+
+- Outcome: succeeded (2026-09-28).
+- Validation: no `--force` hits in `README.md`/`CLAUDE.md`; `--allow-plugin` present in the option row and concurrency section; old "refuses to start the container" sentence gone; diff limited to `README.md` and `CLAUDE.md` (plus this doc).
+- Files: `README.md`, `CLAUDE.md`.
+- Note: `--allow-plugin` row lists `fix-ssh` as well, matching the design note; documented `-q` replacements in the former `--force` examples.
