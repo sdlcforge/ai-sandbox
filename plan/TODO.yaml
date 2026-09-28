@@ -15,7 +15,8 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/ssh-pinning-followups-01-001
-            commit: []
+            commit:
+                - 0daa688
             merge: null
     - number: 2
       slug: ssh-render-source-doc
