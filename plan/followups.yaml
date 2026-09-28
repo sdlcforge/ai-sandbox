@@ -496,3 +496,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: '[phase-review, phase-03-compose-hash-drift-detection, efficiency-001 — suggestion, deliberate per task 001''s own Requirement 2, recorded for visibility only] container_config_drifted() (src/utils.sh:1431-1467) issues 3 Docker/Compose round trips unconditionally, then — only once the hash and image already match, i.e. the single most common invocation (a plain enter/start against an already-correct instance) — calls container_labels_match() as a 4th round trip (a separate 17-field docker inspect), explicitly mandated by task 001''s Requirement 2 "because its fields can explain what differs." That per-field explanation is not actually consumed anywhere in the current diff (no phase-3 task surfaces per-field diff text in a prompt), so today the 4th round trip''s benefit is speculative while its cost is paid on every invocation reaching this point. No change requested against the explicit task-doc mandate; if a future task never ends up consuming the per-field explanation, consider gating that 4th round trip behind whatever feature actually surfaces the mismatching-field text, so the plain compose-hash + image-ID check remains the fast path for the common case.'
+    - title: 'Start/enter arm: 3 uncoalesced inspects'
+      id: RXAD
+      date: "2026-09-28"
+      tags:
+        - type:optimization
+        - plan/phase:compose-hash-drift-detection
+        - plan/slug:start-restart-idempotency
+        - priority:unspecified
+        - effort:unspecified
+      text: '[phase-review, phase-03-compose-hash-drift-detection, efficiency-002 — suggestion, low severity, extends a pre-existing pattern rather than introducing one] In the reordered start/enter arm (src/index.sh:846-853), cleanup_stale_container() (unchanged) issues its own docker inspect -f ''{{.State.Status}}''; container_config_drifted() issues a separate docker inspect for .Image + the compose-hash label; and is_container_running() (newly called at this position) issues a third docker inspect -f ''{{.State.Status}}'' against the same container, duplicating the field cleanup_stale_container() already fetched. Not recommending folding .State.Status into container_config_drifted()''s format string (that would blur its documented single-purpose, reusable-for-both-states contract for a one-round-trip saving, per task 002''s own Design note calling for "container_config_drifted and is_container_running once each"). The lower-risk opportunity: have cleanup_stale_container() hand its already-fetched status string back to its caller (return value or exported variable) so the immediately-following is_container_running() call can reuse it instead of re-querying Docker for the same field.'
