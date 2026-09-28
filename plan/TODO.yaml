@@ -88,7 +88,7 @@ phases:
             branch: plan/start-restart-idempotency-03-003
             commit:
                 - 1aaa4e8
-            merge: null
+            merge: b2bef42831b129d2b552a073a7f3d88e75af0973
         - number: 4
           slug: abort-sidecar-drop-decline
           title: Abort Decline On Sidecar Drop
