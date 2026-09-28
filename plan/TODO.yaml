@@ -5,7 +5,17 @@ phases:
     - number: 1
       slug: fix-ssh-proxy-fallback-bug
       title: Fix SSH Proxy Fallback Bug
-      tasks: []
+      tasks:
+        - number: 1
+          slug: fix-fix-ssh-proxy-label-regression
+          title: Fix Fix-Ssh Proxy Label Regression
+          path: phase-01-fix-ssh-proxy-fallback-bug/001-fix-fix-ssh-proxy-label-regression.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 2
       slug: ssh-render-source-doc
       title: Document SSH Render Source Pattern
