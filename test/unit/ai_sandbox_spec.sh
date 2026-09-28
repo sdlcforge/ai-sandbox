@@ -702,10 +702,18 @@ Describe 'ai-sandbox.sh'
   End
 
   Describe 'get_version()'
+    # get_version reads "<dir of its defining script>/../package.json". Assigning
+    # BASH_SOURCE in an example has no effect, so each example copies src/utils.sh
+    # into <fixture>/bin/ and calls get_version from a fresh bash that sources it.
+    run_fixture_get_version() {
+      bash -c 'source "$1" && get_version' _ "$1/bin/utils.sh"
+    }
+
     It 'returns the version field from package.json'
-      # Create a temporary fixture package.json with a known version
       fixture_dir=$(mktemp -d)
-      trap "rm -rf $fixture_dir" EXIT
+      trap 'rm -rf "$fixture_dir"' EXIT
+      mkdir "$fixture_dir/bin"
+      cp "$PWD/src/utils.sh" "$fixture_dir/bin/utils.sh"
       cat > "$fixture_dir/package.json" <<'FIXTURE'
 {
   "name": "test-package",
@@ -713,32 +721,32 @@ Describe 'ai-sandbox.sh'
   "description": "test"
 }
 FIXTURE
-      # Mock BASH_SOURCE to point to the fixture directory
-      BASH_SOURCE=("$fixture_dir/test.sh")
-      When call get_version
+      When call run_fixture_get_version "$fixture_dir"
       The output should eq '2.5.3'
     End
 
     It 'returns an error when package.json does not exist'
       fixture_dir=$(mktemp -d)
-      trap "rm -rf $fixture_dir" EXIT
-      BASH_SOURCE=("$fixture_dir/test.sh")
-      When run get_version
+      trap 'rm -rf "$fixture_dir"' EXIT
+      mkdir "$fixture_dir/bin"
+      cp "$PWD/src/utils.sh" "$fixture_dir/bin/utils.sh"
+      When run run_fixture_get_version "$fixture_dir"
       The status should be failure
       The stderr should include 'package.json not found'
     End
 
     It 'returns an error when package.json has no version field'
       fixture_dir=$(mktemp -d)
-      trap "rm -rf $fixture_dir" EXIT
+      trap 'rm -rf "$fixture_dir"' EXIT
+      mkdir "$fixture_dir/bin"
+      cp "$PWD/src/utils.sh" "$fixture_dir/bin/utils.sh"
       cat > "$fixture_dir/package.json" <<'FIXTURE'
 {
   "name": "test-package",
   "description": "test"
 }
 FIXTURE
-      BASH_SOURCE=("$fixture_dir/test.sh")
-      When run get_version
+      When run run_fixture_get_version "$fixture_dir"
       The status should be failure
       The stderr should include 'version field not found'
     End
