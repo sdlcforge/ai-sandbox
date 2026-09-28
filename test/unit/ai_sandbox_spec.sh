@@ -1956,21 +1956,20 @@ Describe 'ai-sandbox.sh'
     End
   End
 
-  Describe 'running_config_matches()'
+  Describe 'container_labels_match()'
     # Builds the single sep-joined line the consolidated `docker inspect`
-    # call in running_config_matches() now expects (followup 4DzF: 9
-    # separate single-field calls collapsed into 1 multi-field call, later
-    # extended to 10 fields for allow-egress, then to 11 for
-    # static-playground, then to 14 for add-host/lan-cidr/host-listen-ports
-    # -- phase-01/003's add-host triad wiring and yS0R gap closure -- then to
-    # 15 for mounts, phase-07/004, then to 16 for claude-credentials,
-    # phase-08/003, then to 17 for ai.sandbox.profiles, this task -- followup
-    # 9bYu / 5bp3(c)). Field order matches the function's own
-    # `read`: image hash mode no_isolate proxy clean marketplaces plugins
-    # enable_all allow_egress static_playground add_host mounts lan_cidr
-    # host_ports claude_credentials profiles. Uses the same ASCII Unit
-    # Separator (0x1F) as the implementation, not tab/pipe -- see the
-    # implementation comment for why.
+    # call in container_labels_match() expects (followup 4DzF: 9 separate
+    # single-field calls collapsed into 1 multi-field call, later extended
+    # to 10 fields for allow-egress, then to 11 for static-playground, then
+    # to 14 for add-host/lan-cidr/host-listen-ports -- phase-01/003's
+    # add-host triad wiring and yS0R gap closure -- then to 15 for mounts,
+    # phase-07/004, then to 16 for claude-credentials, phase-08/003, then to
+    # 17 for ai.sandbox.profiles, followup 9bYu / 5bp3(c)). Field order
+    # matches the function's own `read`: image hash mode no_isolate proxy
+    # clean marketplaces plugins enable_all allow_egress static_playground
+    # add_host mounts lan_cidr host_ports claude_credentials profiles. Uses
+    # the same ASCII Unit Separator (0x1F) as the implementation, not
+    # tab/pipe -- see the implementation comment for why.
     # Existing callers that still pass fewer than 17 positional args are
     # unaffected: printf leaves an unset trailing %s empty, which read()s
     # into an empty trailing field -- the same default
@@ -1981,18 +1980,16 @@ Describe 'ai-sandbox.sh'
     # lan_cidr/host_ports positions (13th/14th under the old 14-field scheme)
     # must now pass an explicit mounts value (empty or not) ahead of them, or
     # those two values silently shift into the wrong fields.
+    #
+    # phase-03/001 extracted these examples out of running_config_matches()'s
+    # own Describe block (Requirement 2, "one mechanism, not two"):
+    # container_labels_match() makes no is_container_running() call of its
+    # own, so the mocked docker() below no longer branches on a
+    # `.State.Status` inspect -- every `docker inspect -f ...` call it makes
+    # is the single 17-field line these examples control.
     mock_inspect_line() {
       printf '%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\n' "$@"
     }
-
-    It 'returns 2 when no container is running'
-      SANDBOX_NAME="test"
-      docker() {
-        if [ "$1" = "inspect" ]; then return 1; fi
-      }
-      When call running_config_matches
-      The status should eq 2
-    End
 
     It 'returns success when every compared field matches (regression: false-positive recreate prompt fixed)'
       # Second symptom's regression case: the sandbox was created with
@@ -2010,25 +2007,22 @@ Describe 'ai-sandbox.sh'
       AI_SANDBOX_CLEAN_SLATE=true
       docker() {
         if [ "$1" = "inspect" ]; then
-          if [[ "$*" == *".State.Status"* ]]; then
-            echo "running"
-          else
-            mock_inspect_line "ai-sandbox:profile-abc" "abc" "static" "false" "false" "true" "" "" ""
-          fi
+          mock_inspect_line "ai-sandbox:profile-abc" "abc" "static" "false" "false" "true" "" "" ""
           return 0
         fi
       }
-      When call running_config_matches
+      When call container_labels_match
       The status should eq 0
     End
 
     It 'returns failure when the mode label disagrees with EFFECTIVE_MODE (the pre-fix bug symptom)'
-      # Characterizes exactly why the restore fix in this task matters: before
-      # the fix, a bare `enter` recomputed EFFECTIVE_MODE=mirror (because
-      # MODE_OVERRIDE was never restored) while the container's recorded label
-      # was ai.sandbox.mode=static, producing this mismatch and the
-      # false-positive recreate-confirmation prompt. running_config_matches()
-      # itself is unchanged by this task -- only its inputs are fixed upstream.
+      # Characterizes exactly why the restore fix in task 5bp3(a)/9bYu
+      # matters: before that fix, a bare `enter` recomputed
+      # EFFECTIVE_MODE=mirror (because MODE_OVERRIDE was never restored)
+      # while the container's recorded label was ai.sandbox.mode=static,
+      # producing this mismatch and the false-positive recreate-confirmation
+      # prompt. container_labels_match() itself is unchanged by that task --
+      # only its inputs are fixed upstream.
       SANDBOX_NAME="test"
       AI_SANDBOX_IMAGE_TAG="ai-sandbox:profile-abc"
       PROFILE_COMPOSITION_HASH="abc"
@@ -2038,15 +2032,11 @@ Describe 'ai-sandbox.sh'
       AI_SANDBOX_CLEAN_SLATE=false
       docker() {
         if [ "$1" = "inspect" ]; then
-          if [[ "$*" == *".State.Status"* ]]; then
-            echo "running"
-          else
-            mock_inspect_line "ai-sandbox:profile-abc" "abc" "static" "false" "false" "false" "" "" ""
-          fi
+          mock_inspect_line "ai-sandbox:profile-abc" "abc" "static" "false" "false" "false" "" "" ""
           return 0
         fi
       }
-      When call running_config_matches
+      When call container_labels_match
       The status should eq 1
     End
 
@@ -2063,16 +2053,12 @@ Describe 'ai-sandbox.sh'
       AI_SANDBOX_ENABLE_ALL_PLUGINS=true
       docker() {
         if [ "$1" = "inspect" ]; then
-          if [[ "$*" == *".State.Status"* ]]; then
-            echo "running"
-          else
-            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
-              "https://example.com/registry" "claude-mem" "true"
-          fi
+          mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+            "https://example.com/registry" "claude-mem" "true"
           return 0
         fi
       }
-      When call running_config_matches
+      When call container_labels_match
       The status should eq 0
     End
 
@@ -2089,15 +2075,11 @@ Describe 'ai-sandbox.sh'
       AI_SANDBOX_ENABLE_ALL_PLUGINS=false
       docker() {
         if [ "$1" = "inspect" ]; then
-          if [[ "$*" == *".State.Status"* ]]; then
-            echo "running"
-          else
-            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" "" "" "false"
-          fi
+          mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" "" "" "false"
           return 0
         fi
       }
-      When call running_config_matches
+      When call container_labels_match
       The status should eq 1
     End
 
@@ -2114,15 +2096,11 @@ Describe 'ai-sandbox.sh'
       AI_SANDBOX_ENABLE_ALL_PLUGINS=false
       docker() {
         if [ "$1" = "inspect" ]; then
-          if [[ "$*" == *".State.Status"* ]]; then
-            echo "running"
-          else
-            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" "" "" "false"
-          fi
+          mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" "" "" "false"
           return 0
         fi
       }
-      When call running_config_matches
+      When call container_labels_match
       The status should eq 1
     End
 
@@ -2139,15 +2117,11 @@ Describe 'ai-sandbox.sh'
       AI_SANDBOX_ENABLE_ALL_PLUGINS=true
       docker() {
         if [ "$1" = "inspect" ]; then
-          if [[ "$*" == *".State.Status"* ]]; then
-            echo "running"
-          else
-            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" "" "" "false"
-          fi
+          mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" "" "" "false"
           return 0
         fi
       }
-      When call running_config_matches
+      When call container_labels_match
       The status should eq 1
     End
 
@@ -2164,18 +2138,14 @@ Describe 'ai-sandbox.sh'
       AI_SANDBOX_ENABLE_ALL_PLUGINS=false
       docker() {
         if [ "$1" = "inspect" ]; then
-          if [[ "$*" == *".State.Status"* ]]; then
-            echo "running"
-          else
-            # marketplaces/plugins/enable-all-plugins fields are empty:
-            # simulates a container created before these labels existed,
-            # where `docker inspect` prints an empty string for missing keys.
-            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" "" "" ""
-          fi
+          # marketplaces/plugins/enable-all-plugins fields are empty:
+          # simulates a container created before these labels existed,
+          # where `docker inspect` prints an empty string for missing keys.
+          mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" "" "" ""
           return 0
         fi
       }
-      When call running_config_matches
+      When call container_labels_match
       The status should eq 0
     End
 
@@ -2193,16 +2163,12 @@ Describe 'ai-sandbox.sh'
       AI_SANDBOX_ALLOW_EGRESS="1.2.3.4:443|api.example.com:8080"
       docker() {
         if [ "$1" = "inspect" ]; then
-          if [[ "$*" == *".State.Status"* ]]; then
-            echo "running"
-          else
-            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
-              "" "" "false" "1.2.3.4:443|api.example.com:8080"
-          fi
+          mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+            "" "" "false" "1.2.3.4:443|api.example.com:8080"
           return 0
         fi
       }
-      When call running_config_matches
+      When call container_labels_match
       The status should eq 0
     End
 
@@ -2220,15 +2186,11 @@ Describe 'ai-sandbox.sh'
       AI_SANDBOX_ALLOW_EGRESS="1.2.3.4:443"
       docker() {
         if [ "$1" = "inspect" ]; then
-          if [[ "$*" == *".State.Status"* ]]; then
-            echo "running"
-          else
-            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" "" "" "false" ""
-          fi
+          mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" "" "" "false" ""
           return 0
         fi
       }
-      When call running_config_matches
+      When call container_labels_match
       The status should eq 1
     End
 
@@ -2246,15 +2208,11 @@ Describe 'ai-sandbox.sh'
       STATIC_PLAYGROUND=true
       docker() {
         if [ "$1" = "inspect" ]; then
-          if [[ "$*" == *".State.Status"* ]]; then
-            echo "running"
-          else
-            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" "" "" "false" "" "true"
-          fi
+          mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" "" "" "false" "" "true"
           return 0
         fi
       }
-      When call running_config_matches
+      When call container_labels_match
       The status should eq 0
     End
 
@@ -2272,15 +2230,11 @@ Describe 'ai-sandbox.sh'
       STATIC_PLAYGROUND=true
       docker() {
         if [ "$1" = "inspect" ]; then
-          if [[ "$*" == *".State.Status"* ]]; then
-            echo "running"
-          else
-            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" "" "" "false" "" "false"
-          fi
+          mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" "" "" "false" "" "false"
           return 0
         fi
       }
-      When call running_config_matches
+      When call container_labels_match
       The status should eq 1
     End
 
@@ -2299,16 +2253,12 @@ Describe 'ai-sandbox.sh'
       AI_SANDBOX_ADD_HOST="myhost:192.168.65.254|other:10.0.0.5"
       docker() {
         if [ "$1" = "inspect" ]; then
-          if [[ "$*" == *".State.Status"* ]]; then
-            echo "running"
-          else
-            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
-              "" "" "false" "" "false" "myhost:192.168.65.254|other:10.0.0.5"
-          fi
+          mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+            "" "" "false" "" "false" "myhost:192.168.65.254|other:10.0.0.5"
           return 0
         fi
       }
-      When call running_config_matches
+      When call container_labels_match
       The status should eq 0
     End
 
@@ -2327,16 +2277,12 @@ Describe 'ai-sandbox.sh'
       AI_SANDBOX_ADD_HOST="myhost:192.168.65.254"
       docker() {
         if [ "$1" = "inspect" ]; then
-          if [[ "$*" == *".State.Status"* ]]; then
-            echo "running"
-          else
-            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
-              "" "" "false" "" "false" ""
-          fi
+          mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+            "" "" "false" "" "false" ""
           return 0
         fi
       }
-      When call running_config_matches
+      When call container_labels_match
       The status should eq 1
     End
 
@@ -2357,16 +2303,12 @@ Describe 'ai-sandbox.sh'
       AI_SANDBOX_HOST_LISTEN_PORTS="22,80"
       docker() {
         if [ "$1" = "inspect" ]; then
-          if [[ "$*" == *".State.Status"* ]]; then
-            echo "running"
-          else
-            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
-              "" "" "false" "" "false" "" "" "192.168.1.0/24" "22,80"
-          fi
+          mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+            "" "" "false" "" "false" "" "" "192.168.1.0/24" "22,80"
           return 0
         fi
       }
-      When call running_config_matches
+      When call container_labels_match
       The status should eq 0
     End
 
@@ -2387,16 +2329,12 @@ Describe 'ai-sandbox.sh'
       AI_SANDBOX_HOST_LISTEN_PORTS="22,80"
       docker() {
         if [ "$1" = "inspect" ]; then
-          if [[ "$*" == *".State.Status"* ]]; then
-            echo "running"
-          else
-            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
-              "" "" "false" "" "false" "" "" "192.168.1.0/24" "22,80"
-          fi
+          mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+            "" "" "false" "" "false" "" "" "192.168.1.0/24" "22,80"
           return 0
         fi
       }
-      When call running_config_matches
+      When call container_labels_match
       The status should eq 1
     End
 
@@ -2417,16 +2355,12 @@ Describe 'ai-sandbox.sh'
       AI_SANDBOX_HOST_LISTEN_PORTS="22,80,8080"
       docker() {
         if [ "$1" = "inspect" ]; then
-          if [[ "$*" == *".State.Status"* ]]; then
-            echo "running"
-          else
-            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
-              "" "" "false" "" "false" "" "" "192.168.1.0/24" "22,80"
-          fi
+          mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+            "" "" "false" "" "false" "" "" "192.168.1.0/24" "22,80"
           return 0
         fi
       }
-      When call running_config_matches
+      When call container_labels_match
       The status should eq 1
     End
 
@@ -2447,16 +2381,12 @@ Describe 'ai-sandbox.sh'
       AI_SANDBOX_HOST_LISTEN_PORTS=""
       docker() {
         if [ "$1" = "inspect" ]; then
-          if [[ "$*" == *".State.Status"* ]]; then
-            echo "running"
-          else
-            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
-              "" "" "false" "" "false" "" "" "" ""
-          fi
+          mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+            "" "" "false" "" "false" "" "" "" ""
           return 0
         fi
       }
-      When call running_config_matches
+      When call container_labels_match
       The status should eq 0
     End
 
@@ -2476,16 +2406,12 @@ Describe 'ai-sandbox.sh'
       AI_SANDBOX_MOUNTS="/host/src:/container/dst:rw|/host/other:/container/other:ro"
       docker() {
         if [ "$1" = "inspect" ]; then
-          if [[ "$*" == *".State.Status"* ]]; then
-            echo "running"
-          else
-            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
-              "" "" "false" "" "false" "" "/host/src:/container/dst:rw|/host/other:/container/other:ro"
-          fi
+          mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+            "" "" "false" "" "false" "" "/host/src:/container/dst:rw|/host/other:/container/other:ro"
           return 0
         fi
       }
-      When call running_config_matches
+      When call container_labels_match
       The status should eq 0
     End
 
@@ -2505,16 +2431,12 @@ Describe 'ai-sandbox.sh'
       AI_SANDBOX_MOUNTS="/host/src:/container/dst:rw"
       docker() {
         if [ "$1" = "inspect" ]; then
-          if [[ "$*" == *".State.Status"* ]]; then
-            echo "running"
-          else
-            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
-              "" "" "false" "" "false" "" ""
-          fi
+          mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+            "" "" "false" "" "false" "" ""
           return 0
         fi
       }
-      When call running_config_matches
+      When call container_labels_match
       The status should eq 1
     End
 
@@ -2535,21 +2457,17 @@ Describe 'ai-sandbox.sh'
       # invocation with no profile-declared mounts.
       docker() {
         if [ "$1" = "inspect" ]; then
-          if [[ "$*" == *".State.Status"* ]]; then
-            echo "running"
-          else
-            # No 13th field at all: simulates `docker inspect` on a
-            # container created before the ai.sandbox.mounts label existed,
-            # where the label key itself is absent (empty string), exactly
-            # like the legacy marketplaces/plugins/enable-all-plugins case
-            # above.
-            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
-              "" "" "false" "" "false" ""
-          fi
+          # No 13th field at all: simulates `docker inspect` on a
+          # container created before the ai.sandbox.mounts label existed,
+          # where the label key itself is absent (empty string), exactly
+          # like the legacy marketplaces/plugins/enable-all-plugins case
+          # above.
+          mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+            "" "" "false" "" "false" ""
           return 0
         fi
       }
-      When call running_config_matches
+      When call container_labels_match
       The status should eq 0
     End
 
@@ -2576,16 +2494,12 @@ Describe 'ai-sandbox.sh'
       AI_SANDBOX_CLAUDE_CREDENTIALS=false
       docker() {
         if [ "$1" = "inspect" ]; then
-          if [[ "$*" == *".State.Status"* ]]; then
-            echo "running"
-          else
-            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
-              "" "" "false" "" "false" "" "" "" "" "true"
-          fi
+          mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+            "" "" "false" "" "false" "" "" "" "" "true"
           return 0
         fi
       }
-      When call running_config_matches
+      When call container_labels_match
       The status should eq 1
     End
 
@@ -2608,16 +2522,12 @@ Describe 'ai-sandbox.sh'
       AI_SANDBOX_CLAUDE_CREDENTIALS=true
       docker() {
         if [ "$1" = "inspect" ]; then
-          if [[ "$*" == *".State.Status"* ]]; then
-            echo "running"
-          else
-            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
-              "" "" "false" "" "false" "" "" "" "" "false"
-          fi
+          mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+            "" "" "false" "" "false" "" "" "" "" "false"
           return 0
         fi
       }
-      When call running_config_matches
+      When call container_labels_match
       The status should eq 1
     End
 
@@ -2645,16 +2555,12 @@ Describe 'ai-sandbox.sh'
       AI_SANDBOX_CLAUDE_CREDENTIALS=true
       docker() {
         if [ "$1" = "inspect" ]; then
-          if [[ "$*" == *".State.Status"* ]]; then
-            echo "running"
-          else
-            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
-              "" "" "false" "" "false" "" "" "" "" "true"
-          fi
+          mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+            "" "" "false" "" "false" "" "" "" "" "true"
           return 0
         fi
       }
-      When call running_config_matches
+      When call container_labels_match
       The status should eq 0
     End
 
@@ -2675,30 +2581,26 @@ Describe 'ai-sandbox.sh'
       # is for every invocation that stages no credential.
       docker() {
         if [ "$1" = "inspect" ]; then
-          if [[ "$*" == *".State.Status"* ]]; then
-            echo "running"
-          else
-            # No 16th field at all: `docker inspect` on a container created
-            # before the ai.sandbox.claude-credentials label existed returns
-            # the empty string for that key, like every earlier added label.
-            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
-              "" "" "false" "" "false" ""
-          fi
+          # No 16th field at all: `docker inspect` on a container created
+          # before the ai.sandbox.claude-credentials label existed returns
+          # the empty string for that key, like every earlier added label.
+          mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+            "" "" "false" "" "false" ""
           return 0
         fi
       }
-      When call running_config_matches
+      When call container_labels_match
       The status should eq 0
     End
 
     It 'returns failure when only ai.sandbox.profiles differs (regression: followup 9bYu / 5bp3(c) implicit recreate)'
-      # Direct regression test for this task: a container created with
-      # --profile base --profile mirror carries ai.sandbox.profiles=base,mirror.
-      # A restored invocation with a genuinely different effective profile
-      # list (SANDBOX_PROFILES here derived from a restored/explicit PROFILES
-      # that no longer matches) must be detected as a config change so it
-      # prompts through confirm_stop_running() rather than silently
-      # recreating -- the exact gate gap this task closes.
+      # Direct regression test: a container created with --profile base
+      # --profile mirror carries ai.sandbox.profiles=base,mirror. A restored
+      # invocation with a genuinely different effective profile list
+      # (SANDBOX_PROFILES here derived from a restored/explicit PROFILES that
+      # no longer matches) must be detected as a config change so it prompts
+      # through confirm_stop_running() rather than silently recreating -- the
+      # exact gate gap followup 9bYu / 5bp3(c) closed.
       SANDBOX_NAME="test"
       AI_SANDBOX_IMAGE_TAG="ai-sandbox:profile-abc"
       PROFILE_COMPOSITION_HASH="abc"
@@ -2718,16 +2620,12 @@ Describe 'ai-sandbox.sh'
       SANDBOX_PROFILES="base"
       docker() {
         if [ "$1" = "inspect" ]; then
-          if [[ "$*" == *".State.Status"* ]]; then
-            echo "running"
-          else
-            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
-              "" "" "false" "" "false" "" "" "" "" "false" "base,mirror"
-          fi
+          mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+            "" "" "false" "" "false" "" "" "" "" "false" "base,mirror"
           return 0
         fi
       }
-      When call running_config_matches
+      When call container_labels_match
       The status should eq 1
     End
 
@@ -2751,16 +2649,12 @@ Describe 'ai-sandbox.sh'
       SANDBOX_PROFILES="base,mirror"
       docker() {
         if [ "$1" = "inspect" ]; then
-          if [[ "$*" == *".State.Status"* ]]; then
-            echo "running"
-          else
-            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
-              "" "" "false" "" "false" "" "" "" "" "false" "base,mirror"
-          fi
+          mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+            "" "" "false" "" "false" "" "" "" "" "false" "base,mirror"
           return 0
         fi
       }
-      When call running_config_matches
+      When call container_labels_match
       The status should eq 0
     End
 
@@ -2785,20 +2679,232 @@ Describe 'ai-sandbox.sh'
       # invocation with no profiles resolved.
       docker() {
         if [ "$1" = "inspect" ]; then
-          if [[ "$*" == *".State.Status"* ]]; then
-            echo "running"
-          else
-            # No 17th field at all: `docker inspect` on a container created
-            # before the ai.sandbox.profiles comparison existed returns the
-            # empty string for that key, like every earlier added field.
-            mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
-              "" "" "false" "" "false" "" "" "" "" "false"
-          fi
+          # No 17th field at all: `docker inspect` on a container created
+          # before the ai.sandbox.profiles comparison existed returns the
+          # empty string for that key, like every earlier added field.
+          mock_inspect_line "ai-sandbox:profile-abc" "abc" "mirror" "false" "false" "false" \
+            "" "" "false" "" "false" "" "" "" "" "false"
           return 0
         fi
       }
+      When call container_labels_match
+      The status should eq 0
+    End
+  End
+
+  Describe 'running_config_matches()'
+    # Thin-wrapper coverage only: the label/derived-value comparison this
+    # function used to perform inline now lives in container_labels_match()
+    # (own Describe block above, phase-03/001, Requirement 2) and is covered
+    # there. This block exercises only running_config_matches()'s own
+    # remaining logic -- the is_container_running() gate and forwarding
+    # container_labels_match()'s result -- stubbing container_labels_match()
+    # directly rather than reconstructing a full docker-inspect mock line,
+    # the same technique should_reset_firewall_handshake()'s own Describe
+    # block below uses for its two collaborators.
+    It 'returns 2 when no container is running'
+      SANDBOX_NAME="test"
+      docker() {
+        if [ "$1" = "inspect" ]; then return 1; fi
+      }
+      When call running_config_matches
+      The status should eq 2
+    End
+
+    It 'returns 0 when running and container_labels_match() reports a match'
+      is_container_running() { return 0; }
+      container_labels_match() { return 0; }
       When call running_config_matches
       The status should eq 0
+    End
+
+    It 'returns 1 when running and container_labels_match() reports a mismatch'
+      is_container_running() { return 0; }
+      container_labels_match() { return 1; }
+      When call running_config_matches
+      The status should eq 1
+    End
+  End
+
+  Describe 'container_config_drifted()'
+    # Requirement 1's general drift predicate: "would `docker compose ...
+    # up -d` recreate ai-sandbox", for a running OR a stopped container.
+    # Stubs container_labels_match() directly for the label-comparison half
+    # (already covered in isolation by its own Describe block above) and
+    # mocks docker() only for the three round trips container_config_drifted()
+    # itself makes: the combined `docker inspect -f '{{.Image}}<sep>{{...
+    # config-hash}}'` existence/image/hash read, `docker compose ... config
+    # --hash ai-sandbox`, and `docker image inspect -f '{{.Id}}' ...`.
+    It 'returns 2 when no container exists for this instance'
+      SANDBOX_NAME="test"
+      docker() {
+        if [ "$1" = "inspect" ]; then return 1; fi
+      }
+      When call container_config_drifted
+      The status should eq 2
+    End
+
+    It 'returns 1 (no drift) for a running container whose hash and image match and labels match'
+      SANDBOX_NAME="test"
+      COMPOSE_PROJECT="ai-sandbox-test"
+      COMPOSE_FILES="-f docker-compose.yaml"
+      AI_SANDBOX_IMAGE_TAG="ai-sandbox:profile-abc"
+      container_labels_match() { return 0; }
+      docker() {
+        case "$1" in
+          inspect) printf '%s\x1f%s\n' "sha256:abc123" "myhash"; return 0 ;;
+          compose) echo "ai-sandbox myhash"; return 0 ;;
+          image) echo "sha256:abc123"; return 0 ;;
+        esac
+      }
+      When call container_config_drifted
+      The status should eq 1
+    End
+
+    It 'returns 1 (no drift) for a stopped container whose hash and image match and labels match'
+      # container_config_drifted() issues no query that distinguishes
+      # running from stopped -- its own existence check is the combined
+      # image/hash `docker inspect`, not is_container_running(). This test's
+      # setup is deliberately identical to the running case above; it exists
+      # to document that the predicate's contract is state-agnostic
+      # (Requirement 1: "works for running and stopped containers"), unlike
+      # running_config_matches().
+      SANDBOX_NAME="test"
+      COMPOSE_PROJECT="ai-sandbox-test"
+      COMPOSE_FILES="-f docker-compose.yaml"
+      AI_SANDBOX_IMAGE_TAG="ai-sandbox:profile-abc"
+      container_labels_match() { return 0; }
+      docker() {
+        case "$1" in
+          inspect) printf '%s\x1f%s\n' "sha256:abc123" "myhash"; return 0 ;;
+          compose) echo "ai-sandbox myhash"; return 0 ;;
+          image) echo "sha256:abc123"; return 0 ;;
+        esac
+      }
+      When call container_config_drifted
+      The status should eq 1
+    End
+
+    It 'returns 0 (drift) when the compose config hash differs from the container label, running container'
+      SANDBOX_NAME="test"
+      COMPOSE_PROJECT="ai-sandbox-test"
+      COMPOSE_FILES="-f docker-compose.yaml"
+      AI_SANDBOX_IMAGE_TAG="ai-sandbox:profile-abc"
+      container_labels_match() { return 0; }
+      docker() {
+        case "$1" in
+          inspect) printf '%s\x1f%s\n' "sha256:abc123" "oldhash"; return 0 ;;
+          compose) echo "ai-sandbox newhash"; return 0 ;;
+          image) echo "sha256:abc123"; return 0 ;;
+        esac
+      }
+      When call container_config_drifted
+      The status should eq 0
+    End
+
+    It 'returns 0 (drift) when the compose config hash differs from the container label, stopped container'
+      SANDBOX_NAME="test"
+      COMPOSE_PROJECT="ai-sandbox-test"
+      COMPOSE_FILES="-f docker-compose.yaml"
+      AI_SANDBOX_IMAGE_TAG="ai-sandbox:profile-abc"
+      container_labels_match() { return 0; }
+      docker() {
+        case "$1" in
+          inspect) printf '%s\x1f%s\n' "sha256:abc123" "oldhash"; return 0 ;;
+          compose) echo "ai-sandbox newhash"; return 0 ;;
+          image) echo "sha256:abc123"; return 0 ;;
+        esac
+      }
+      When call container_config_drifted
+      The status should eq 0
+    End
+
+    It 'returns 0 (drift) when the container image ID differs from the currently-tagged image (e.g. a same-tag rebuild that landed a new ID)'
+      SANDBOX_NAME="test"
+      COMPOSE_PROJECT="ai-sandbox-test"
+      COMPOSE_FILES="-f docker-compose.yaml"
+      AI_SANDBOX_IMAGE_TAG="ai-sandbox:profile-abc"
+      container_labels_match() { return 0; }
+      docker() {
+        case "$1" in
+          inspect) printf '%s\x1f%s\n' "sha256:old" "myhash"; return 0 ;;
+          compose) echo "ai-sandbox myhash"; return 0 ;;
+          image) echo "sha256:new"; return 0 ;;
+        esac
+      }
+      When call container_config_drifted
+      The status should eq 0
+    End
+
+    It 'returns 0 (drift) when the hash and image match but container_labels_match() reports a mismatch'
+      SANDBOX_NAME="test"
+      COMPOSE_PROJECT="ai-sandbox-test"
+      COMPOSE_FILES="-f docker-compose.yaml"
+      AI_SANDBOX_IMAGE_TAG="ai-sandbox:profile-abc"
+      container_labels_match() { return 1; }
+      docker() {
+        case "$1" in
+          inspect) printf '%s\x1f%s\n' "sha256:abc123" "myhash"; return 0 ;;
+          compose) echo "ai-sandbox myhash"; return 0 ;;
+          image) echo "sha256:abc123"; return 0 ;;
+        esac
+      }
+      When call container_config_drifted
+      The status should eq 0
+    End
+
+    It 'returns 0 (drift) and warns when "docker compose config --hash" fails'
+      SANDBOX_NAME="test"
+      COMPOSE_PROJECT="ai-sandbox-test"
+      COMPOSE_FILES="-f docker-compose.yaml"
+      AI_SANDBOX_IMAGE_TAG="ai-sandbox:profile-abc"
+      container_labels_match() { return 0; }
+      docker() {
+        case "$1" in
+          inspect) printf '%s\x1f%s\n' "sha256:abc123" "myhash"; return 0 ;;
+          compose) return 1 ;;
+          image) echo "sha256:abc123"; return 0 ;;
+        esac
+      }
+      When call container_config_drifted
+      The status should eq 0
+      The stderr should include 'warn:'
+    End
+
+    It 'returns 0 (drift) and warns when "docker compose config --hash" prints nothing (exit 0, empty output)'
+      SANDBOX_NAME="test"
+      COMPOSE_PROJECT="ai-sandbox-test"
+      COMPOSE_FILES="-f docker-compose.yaml"
+      AI_SANDBOX_IMAGE_TAG="ai-sandbox:profile-abc"
+      container_labels_match() { return 0; }
+      docker() {
+        case "$1" in
+          inspect) printf '%s\x1f%s\n' "sha256:abc123" "myhash"; return 0 ;;
+          compose) return 0 ;;
+          image) echo "sha256:abc123"; return 0 ;;
+        esac
+      }
+      When call container_config_drifted
+      The status should eq 0
+      The stderr should include 'warn:'
+    End
+
+    It 'returns 0 (drift) and warns when the image cannot be inspected'
+      SANDBOX_NAME="test"
+      COMPOSE_PROJECT="ai-sandbox-test"
+      COMPOSE_FILES="-f docker-compose.yaml"
+      AI_SANDBOX_IMAGE_TAG="ai-sandbox:profile-abc"
+      container_labels_match() { return 0; }
+      docker() {
+        case "$1" in
+          inspect) printf '%s\x1f%s\n' "sha256:abc123" "myhash"; return 0 ;;
+          compose) echo "ai-sandbox myhash"; return 0 ;;
+          image) return 1 ;;
+        esac
+      }
+      When call container_config_drifted
+      The status should eq 0
+      The stderr should include 'warn:'
     End
   End
 
@@ -2813,31 +2919,67 @@ Describe 'ai-sandbox.sh'
     # running yet, or running with a mismatched config) must still reset, so
     # task 001's own fix is unchanged for the restarts it actually targets.
     #
-    # Stubs is_container_running()/running_config_matches() directly (the
-    # same technique the do_create() ordering test above uses for
+    # phase-03/001 (Requirement 3): rebased onto container_config_drifted()
+    # rather than running_config_matches(). Stubs is_container_running()/
+    # container_config_drifted() directly (the same technique the
+    # do_create() ordering test above uses for
     # ensure_image()/reset_firewall_handshake()) rather than reconstructing a
-    # full docker-inspect mock line: this function's own logic is a pure
-    # boolean combination of those two helpers' return codes, already
-    # covered in isolation by their own Describe blocks above.
-    It 'returns false (skip the reset) when the container is already running and its config matches'
+    # full docker-mock chain: this function's own logic is a pure boolean
+    # combination of those two helpers' return codes, already covered in
+    # isolation by their own Describe blocks above.
+    It 'returns false (skip the reset) when the container is already running and the drift predicate reports no drift'
       is_container_running() { return 0; }
-      running_config_matches() { return 0; }
+      container_config_drifted() { return 1; }
       When call should_reset_firewall_handshake
       The status should be failure
     End
 
-    It 'returns true (do reset) when the container is running but its config does not match (genuine recreate)'
+    It 'returns true (do reset) when the container is running but the drift predicate reports drift (genuine recreate)'
       is_container_running() { return 0; }
-      running_config_matches() { return 1; }
+      container_config_drifted() { return 0; }
       When call should_reset_firewall_handshake
       The status should be success
     End
 
     It 'returns true (do reset) when no container is running at all (the genuine stop-then-start cycle task 001 fixes)'
       is_container_running() { return 1; }
-      running_config_matches() { return 2; }
+      container_config_drifted() { return 2; }
       When call should_reset_firewall_handshake
       The status should be success
+    End
+
+    # phase-03/002: the start/enter arm passes its once-sampled state and
+    # drift result in, so the predicate must not be re-run in that form.
+    Describe 'with precomputed state and drift arguments (phase-03/002)'
+      is_container_running() { echo "unexpected is_container_running" >&2; return 0; }
+      container_config_drifted() { echo "unexpected container_config_drifted" >&2; return 1; }
+
+      It 'skips the reset for running + no drift, without re-running either helper'
+        When call should_reset_firewall_handshake true 1
+        The status should be failure
+        The stderr should eq ''
+      End
+
+      It 'resets for running + drift'
+        When call should_reset_firewall_handshake true 0
+        The status should be success
+        The stderr should eq ''
+      End
+
+      It 'resets for stopped + no drift (a genuine restart, including the declined keep branch)'
+        When call should_reset_firewall_handshake false 1
+        The status should be success
+      End
+
+      It 'resets for stopped + drift'
+        When call should_reset_firewall_handshake false 0
+        The status should be success
+      End
+
+      It 'resets when no container exists'
+        When call should_reset_firewall_handshake false 2
+        The status should be success
+      End
     End
   End
 
@@ -5372,6 +5514,66 @@ EOF
     End
   End
 
+  Describe 'ssh_socket_is_live()'
+    # A real AF_UNIX socket special file is required for the `[ -S ]` cases --
+    # a bare path string can't fake the filesystem type `test -S` inspects.
+    # `s.close()` immediately after `bind()` leaves the socket file behind
+    # (UNIX domain sockets are filesystem entries; closing the fd does not
+    # unlink the path) without needing a backgrounded listener process --
+    # ssh-add is mocked as a shell function below and never actually
+    # connects, so nothing needs to be listening on it.
+    setup() {
+      SOCKLIVE_DIR="$(mktemp -d)"
+      SOCKLIVE_SOCK="${SOCKLIVE_DIR}/agent.sock"
+      python3 -c "
+import socket
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.bind('${SOCKLIVE_SOCK}')
+s.close()
+"
+      SOCKLIVE_REGULAR_FILE="${SOCKLIVE_DIR}/not-a-socket"
+      : > "${SOCKLIVE_REGULAR_FILE}"
+    }
+    cleanup() { rm -rf "${SOCKLIVE_DIR}"; }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'returns 1 for an empty path'
+      When call ssh_socket_is_live ""
+      The status should be failure
+      The output should eq ''
+      The stderr should eq ''
+    End
+
+    It 'returns 1 for a path that does not exist'
+      When call ssh_socket_is_live "${SOCKLIVE_DIR}/does-not-exist"
+      The status should be failure
+    End
+
+    It 'returns 1 for a regular file'
+      When call ssh_socket_is_live "${SOCKLIVE_REGULAR_FILE}"
+      The status should be failure
+    End
+
+    It 'returns 1 for a socket whose ssh-add -l exits 2 (cannot contact agent)'
+      ssh-add() { return 2; }
+      When call ssh_socket_is_live "${SOCKLIVE_SOCK}"
+      The status should be failure
+    End
+
+    It 'returns 0 for a socket whose ssh-add -l exits 0 (identities present)'
+      ssh-add() { return 0; }
+      When call ssh_socket_is_live "${SOCKLIVE_SOCK}"
+      The status should be success
+    End
+
+    It 'returns 0 for a socket whose ssh-add -l exits 1 (reachable, no identities)'
+      ssh-add() { return 1; }
+      When call ssh_socket_is_live "${SOCKLIVE_SOCK}"
+      The status should be success
+    End
+  End
+
   Describe '_ssh_mount_is_fresh()'
     setup() { SANDBOX_NAME="test"; export SSH_AUTH_SOCK="/tmp/agent.sock"; }
     Before 'setup'
@@ -5510,6 +5712,381 @@ EOF
       wait_for_container_ready() { return 0; }
       When call fix_ssh
       The variable CALL_LOG should match pattern "*run --rm -u root*firewall-handshake*compose -p ai-sandbox-flow-rook -f docker-compose.yaml up -d --force-recreate*"
+    End
+  End
+
+  Describe 'select_ssh_render_source()'
+    # One example per row of plan/notes/resolved-design.md's "SSH render
+    # source selection (phase 2)" table, plus the create/fix-ssh short
+    # circuits and the fail-for-start vs. fall-back-for-other split named in
+    # the task doc's Requirement 7. ssh_socket_is_live() is stubbed in the
+    # examples that need to control its outcome -- it has its own dedicated
+    # Describe block above, so re-deriving real live/dead sockets here would
+    # just be redundant coverage of the same predicate.
+    setup() { SANDBOX_NAME="test"; }
+    Before 'setup'
+
+    It 'renders the live socket for CMD=create, without even inspecting for a container'
+      CMD="create"
+      SSH_AUTH_SOCK="/tmp/live.sock"
+      docker() { echo "select_ssh_render_source must not call docker for create" >&2; return 1; }
+      When call select_ssh_render_source
+      The status should be success
+      The variable AI_SANDBOX_SSH_AUTH_SOCK_HOST should eq "/tmp/live.sock"
+      The variable SSH_RECORDED_SOCK_DEAD should eq "false"
+    End
+
+    It 'renders the live socket for CMD=fix-ssh, without even inspecting for a container'
+      CMD="fix-ssh"
+      SSH_AUTH_SOCK="/tmp/live.sock"
+      docker() { echo "select_ssh_render_source must not call docker for fix-ssh" >&2; return 1; }
+      When call select_ssh_render_source
+      The status should be success
+      The variable AI_SANDBOX_SSH_AUTH_SOCK_HOST should eq "/tmp/live.sock"
+    End
+
+    It 'renders the live socket when no container exists yet'
+      CMD="start"
+      SSH_AUTH_SOCK="/tmp/live.sock"
+      docker() { if [ "$1" = "inspect" ]; then return 1; fi; }
+      When call select_ssh_render_source
+      The status should be success
+      The variable AI_SANDBOX_SSH_AUTH_SOCK_HOST should eq "/tmp/live.sock"
+      The variable SSH_RECORDED_SOCK_DEAD should eq "false"
+    End
+
+    It 'renders the live socket when the recorded label is empty or missing'
+      CMD="start"
+      SSH_AUTH_SOCK="/tmp/live.sock"
+      docker() { if [ "$1" = "inspect" ]; then printf 'exited\x1f\n'; return 0; fi; }
+      When call select_ssh_render_source
+      The status should be success
+      The variable AI_SANDBOX_SSH_AUTH_SOCK_HOST should eq "/tmp/live.sock"
+    End
+
+    It 'pins to the recorded value unconditionally for a Running container, even a dead recorded value'
+      CMD="enter"
+      SSH_AUTH_SOCK="/tmp/live.sock"
+      docker() { if [ "$1" = "inspect" ]; then printf 'running\x1f/tmp/recorded-dead.sock\n'; return 0; fi; }
+      ssh_socket_is_live() { echo "must not be called for a running container" >&2; return 1; }
+      When call select_ssh_render_source
+      The status should be success
+      The variable AI_SANDBOX_SSH_AUTH_SOCK_HOST should eq "/tmp/recorded-dead.sock"
+      The variable SSH_RECORDED_SOCK_DEAD should eq "false"
+    End
+
+    It 'pins to the recorded value for a Stopped container whose recorded socket is live'
+      CMD="start"
+      SSH_AUTH_SOCK="/tmp/live.sock"
+      docker() { if [ "$1" = "inspect" ]; then printf 'exited\x1f/tmp/recorded.sock\n'; return 0; fi; }
+      ssh_socket_is_live() { [ "$1" = "/tmp/recorded.sock" ]; }
+      When call select_ssh_render_source
+      The status should be success
+      The variable AI_SANDBOX_SSH_AUTH_SOCK_HOST should eq "/tmp/recorded.sock"
+      The variable SSH_RECORDED_SOCK_DEAD should eq "false"
+    End
+
+    It 'falls back to the live socket and flags SSH_RECORDED_SOCK_DEAD for a Stopped container with a dead recorded socket and a live SSH_AUTH_SOCK'
+      CMD="start"
+      SSH_AUTH_SOCK="/tmp/live.sock"
+      docker() { if [ "$1" = "inspect" ]; then printf 'exited\x1f/tmp/recorded-dead.sock\n'; return 0; fi; }
+      ssh_socket_is_live() { [ "$1" = "/tmp/live.sock" ]; }
+      When call select_ssh_render_source
+      The status should be success
+      The variable AI_SANDBOX_SSH_AUTH_SOCK_HOST should eq "/tmp/live.sock"
+      The variable SSH_RECORDED_SOCK_DEAD should eq "true"
+    End
+
+    It 'fails closed for CMD=start when both the recorded and live sockets are dead'
+      CMD="start"
+      SSH_AUTH_SOCK="/tmp/live-dead.sock"
+      docker() { if [ "$1" = "inspect" ]; then printf 'exited\x1f/tmp/recorded-dead.sock\n'; return 0; fi; }
+      ssh_socket_is_live() { return 1; }
+      When call select_ssh_render_source
+      The status should equal 1
+      The stderr should include 'Host SSH agent is not reachable'
+      The stderr should include 'verify SSH_AUTH_SOCK points at a live socket'
+    End
+
+    It 'fails closed for CMD=enter when both the recorded and live sockets are dead'
+      CMD="enter"
+      SSH_AUTH_SOCK="/tmp/live-dead.sock"
+      docker() { if [ "$1" = "inspect" ]; then printf 'exited\x1f/tmp/recorded-dead.sock\n'; return 0; fi; }
+      ssh_socket_is_live() { return 1; }
+      When call select_ssh_render_source
+      The status should equal 1
+      The stderr should include 'Host SSH agent is not reachable'
+    End
+
+    It 'falls back to the live socket WITHOUT failing for a non-start/enter command when both sockets are dead'
+      CMD="stop"
+      SSH_AUTH_SOCK="/tmp/live-dead.sock"
+      docker() { if [ "$1" = "inspect" ]; then printf 'exited\x1f/tmp/recorded-dead.sock\n'; return 0; fi; }
+      ssh_socket_is_live() { return 1; }
+      When call select_ssh_render_source
+      The status should be success
+      The variable AI_SANDBOX_SSH_AUTH_SOCK_HOST should eq "/tmp/live-dead.sock"
+      The variable SSH_RECORDED_SOCK_DEAD should eq "true"
+      The stderr should eq ''
+    End
+  End
+
+  Describe 'adopt_ssh_source_for_recreate()'
+    It 'adopts the live socket when it is live'
+      SSH_AUTH_SOCK="/tmp/live.sock"
+      AI_SANDBOX_SSH_AUTH_SOCK_HOST="/tmp/recorded.sock"
+      ssh_socket_is_live() { [ "$1" = "/tmp/live.sock" ]; }
+      When call adopt_ssh_source_for_recreate
+      The status should be success
+      The variable AI_SANDBOX_SSH_AUTH_SOCK_HOST should eq "/tmp/live.sock"
+    End
+
+    It 'falls back to the already-pinned recorded socket when the live socket is dead but the recorded one is live'
+      SSH_AUTH_SOCK="/tmp/live-dead.sock"
+      AI_SANDBOX_SSH_AUTH_SOCK_HOST="/tmp/recorded.sock"
+      ssh_socket_is_live() { [ "$1" = "/tmp/recorded.sock" ]; }
+      When call adopt_ssh_source_for_recreate
+      The status should be success
+      The variable AI_SANDBOX_SSH_AUTH_SOCK_HOST should eq "/tmp/recorded.sock"
+    End
+
+    It 'falls back to the live value unchanged when neither the live nor the recorded socket is live'
+      SSH_AUTH_SOCK="/tmp/live-dead.sock"
+      AI_SANDBOX_SSH_AUTH_SOCK_HOST="/tmp/recorded-dead.sock"
+      ssh_socket_is_live() { return 1; }
+      When call adopt_ssh_source_for_recreate
+      The status should be success
+      The variable AI_SANDBOX_SSH_AUTH_SOCK_HOST should eq "/tmp/live-dead.sock"
+    End
+  End
+
+  Describe 'start_consent_gate() (phase-03/002)'
+    # confirm_stop_running() is stubbed to record the prompt reason (and the
+    # optional decline text) it was handed and to answer per $answer, so
+    # these examples exercise the gate's own branching without a TTY.
+    # adopt_ssh_source_for_recreate() is stubbed to a flag so the examples
+    # can assert it runs only on a confirmed recreate.
+    setup() {
+      SANDBOX_NAME=box
+      SSH_RECORDED_SOCK_DEAD=false
+      adopted=false
+      prompted=""
+      decline_text=""
+      answer=yes
+      START_UP_MODE="unset"
+    }
+    Before 'setup'
+    confirm_stop_running() {
+      prompted="$1"
+      decline_text="${2:-}"
+      [ "${answer}" = "yes" ]
+    }
+    adopt_ssh_source_for_recreate() { adopted=true; }
+    docker() {
+      if [ "$1" = "inspect" ]; then echo "/tmp/recorded-dead.sock"; return 0; fi
+      return 1
+    }
+
+    It 'does not prompt when there is no drift (running)'
+      When call start_consent_gate true 1
+      The status should be success
+      The variable START_UP_MODE should eq plain
+      The variable prompted should eq ''
+      The variable adopted should eq false
+    End
+
+    It 'does not prompt when there is no drift (stopped)'
+      When call start_consent_gate false 1
+      The status should be success
+      The variable START_UP_MODE should eq plain
+      The variable prompted should eq ''
+    End
+
+    It 'does not prompt when no container exists'
+      When call start_consent_gate false 2
+      The status should be success
+      The variable START_UP_MODE should eq plain
+      The variable prompted should eq ''
+    End
+
+    It 'keeps the running prompt text and recreates (adopting the SSH source) when confirmed'
+      When call start_consent_gate true 0
+      The status should be success
+      The variable prompted should eq 'stop the running sandbox and recreate it with the requested options'
+      The variable START_UP_MODE should eq recreate
+      The variable adopted should eq true
+    End
+
+    It 'aborts with status 1 when a running drifted container is declined'
+      answer=no
+      When call start_consent_gate true 0
+      The status should eq 1
+      The variable adopted should eq false
+    End
+
+    It 'uses a stopped-state prompt that does not claim the sandbox is running'
+      When call start_consent_gate false 0
+      The status should be success
+      The variable prompted should eq 'recreate the stopped sandbox with the changed configuration (anything changed inside the container outside mounted volumes will be lost)'
+      The variable prompted should not include 'running'
+      The variable START_UP_MODE should eq recreate
+      The variable adopted should eq true
+      The stderr should eq ''
+    End
+
+    It 'starts a declined stopped container as-is (keep) without aborting or adopting'
+      answer=no
+      When call start_consent_gate false 0
+      The status should be success
+      The variable START_UP_MODE should eq keep
+      The variable adopted should eq false
+      The variable decline_text should eq 'Not recreating.'
+    End
+
+    It 'explains a dead recorded SSH socket before the stopped-state prompt'
+      SSH_RECORDED_SOCK_DEAD=true
+      When call start_consent_gate false 0
+      The status should be success
+      The stderr should include 'SSH agent socket this sandbox was created with (/tmp/recorded-dead.sock) is gone'
+      The stderr should include "'ai-sandbox box fix-ssh' does this non-interactively"
+      The variable START_UP_MODE should eq recreate
+      The variable adopted should eq true
+    End
+
+    It 'aborts with status 1 (no keep) when a stopped container with a dead recorded SSH socket is declined'
+      SSH_RECORDED_SOCK_DEAD=true
+      answer=no
+      When call start_consent_gate false 0
+      The status should eq 1
+      The stderr should include 'is gone'
+      The stderr should include "Run 'ai-sandbox box fix-ssh', or re-run with --yes"
+      The variable START_UP_MODE should not eq keep
+      The variable adopted should eq false
+    End
+
+    # phase-03/004: declining a stopped recreate that would drop a sidecar-
+    # bearing capability (the persisted container's ai.sandbox.docker-proxy
+    # label is true, but this invocation's EFFECTIVE_PROXY would resolve it
+    # away) must abort instead of falling through to `keep` -- a keep start
+    # (`up -d --no-recreate --remove-orphans`) would tear down the
+    # docker-socket-proxy sidecar the unchanged container still expects.
+    # is_docker_proxy_label_true() is stubbed directly per example (bypassing
+    # the Describe-level docker() stub above, which is scoped to the SSH
+    # label lookup) so each example controls the persisted-label result
+    # independently of EFFECTIVE_PROXY.
+    It 'aborts with status 1 (no keep) when a stopped sidecar-dropping recreate is declined'
+      EFFECTIVE_PROXY=false
+      answer=no
+      is_docker_proxy_label_true() { return 0; }
+      When call start_consent_gate false 0
+      The status should eq 1
+      The stderr should include 'Declining this recreate will leave the sandbox unable to start'
+      The stderr should include 'docker-socket-proxy sidecar this stopped instance currently depends on'
+      The stderr should include "cannot be started without recreating it, because doing so would drop a capability"
+      The stderr should include "Re-run with --yes (or answer 'y') to recreate it with the dropped capability"
+      The variable START_UP_MODE should not eq keep
+      The variable adopted should eq false
+    End
+
+    It 'keeps (no abort) a declined stopped recreate when there is no persisted sidecar to drop'
+      EFFECTIVE_PROXY=false
+      answer=no
+      is_docker_proxy_label_true() { return 1; }
+      When call start_consent_gate false 0
+      The status should be success
+      The variable START_UP_MODE should eq keep
+      The variable adopted should eq false
+    End
+
+    It 'keeps (no abort) a declined stopped recreate when this invocation would not drop the capability'
+      EFFECTIVE_PROXY=true
+      answer=no
+      is_docker_proxy_label_true() { return 0; }
+      When call start_consent_gate false 0
+      The status should be success
+      The variable START_UP_MODE should eq keep
+      The variable adopted should eq false
+    End
+
+    It 'still recreates (adopting the SSH source) when a sidecar-dropping stopped recreate is confirmed'
+      EFFECTIVE_PROXY=false
+      answer=yes
+      is_docker_proxy_label_true() { return 0; }
+      When call start_consent_gate false 0
+      The status should be success
+      The stderr should include 'Declining this recreate will leave the sandbox unable to start'
+      The variable START_UP_MODE should eq recreate
+      The variable adopted should eq true
+    End
+
+    It 'lets the existing dead-socket abort take priority when both conditions apply'
+      SSH_RECORDED_SOCK_DEAD=true
+      EFFECTIVE_PROXY=false
+      answer=no
+      is_docker_proxy_label_true() { return 0; }
+      When call start_consent_gate false 0
+      The status should eq 1
+      The stderr should include 'SSH agent socket this sandbox was created with (/tmp/recorded-dead.sock) is gone'
+      The stderr should include 'Declining this recreate will leave the sandbox unable to start'
+      The stderr should include "Run 'ai-sandbox box fix-ssh', or re-run with --yes"
+      The variable START_UP_MODE should not eq keep
+      The variable adopted should eq false
+    End
+  End
+
+  Describe 'start_compose_up() (phase-03/002)'
+    setup() {
+      SANDBOX_NAME=box
+      COMPOSE_PROJECT=ai-sandbox-box
+      COMPOSE_FILES="-f a.yaml"
+      MOUNTS_STATE_FILE=/tmp/mounts-state.json
+      compose_args=""
+      wrote_state=false
+    }
+    Before 'setup'
+    docker() { compose_args="$*"; return 0; }
+    _vo_write_mounts_state() { wrote_state="$1"; }
+
+    It 'runs up -d --remove-orphans and writes the mounts state on the plain branch'
+      When call start_compose_up plain
+      The status should be success
+      The variable compose_args should eq 'compose -p ai-sandbox-box -f a.yaml up -d --remove-orphans'
+      The variable wrote_state should eq /tmp/mounts-state.json
+    End
+
+    It 'runs up -d --remove-orphans and writes the mounts state on the recreate branch'
+      When call start_compose_up recreate
+      The status should be success
+      The variable compose_args should eq 'compose -p ai-sandbox-box -f a.yaml up -d --remove-orphans'
+      The variable wrote_state should eq /tmp/mounts-state.json
+    End
+
+    It 'runs up -d --no-recreate, prints the not-applied notice, and skips the mounts-state write on the keep (declined) branch'
+      When call start_compose_up keep
+      The status should be success
+      The variable compose_args should eq 'compose -p ai-sandbox-box -f a.yaml up -d --no-recreate --remove-orphans'
+      The variable wrote_state should eq false
+      The stderr should include 'configuration changes were NOT applied'
+      The stderr should include "sandbox 'box' was started as it was created"
+    End
+
+    It 'prints the not-applied notice even under --quiet'
+      QUIET=1
+      When call start_compose_up keep
+      The status should be success
+      The stderr should include 'NOT applied'
+    End
+  End
+
+  Describe 'confirm_stop_running() optional decline text (phase-03/002)'
+    # The interactive (TTY) decline path itself is covered by the task's
+    # manual pty check; here, only that the optional second argument leaves
+    # the AUTO_YES auto-confirm behaviour unchanged.
+    It 'still auto-confirms silently under AUTO_YES when a decline text is supplied'
+      AUTO_YES=true
+      When call confirm_stop_running "do a thing" "Not recreating."
+      The status should be success
+      The stderr should eq ''
     End
   End
 

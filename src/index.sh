@@ -733,6 +733,19 @@ export DOCKER_DEFAULT_PLATFORM=linux/${HOST_ARCH}
 export TOOL_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/ai-sandbox"
 mkdir -p "${TOOL_CACHE_DIR}"
 
+# select_ssh_render_source() (src/utils.sh) selects and exports
+# AI_SANDBOX_SSH_AUTH_SOCK_HOST, the host path docker/docker-compose.yaml
+# renders into both the ai.sandbox.ssh-auth-sock-host label and the SSH bind
+# source -- see plan/notes/resolved-design.md, "SSH render source selection
+# (phase 2)". Must run before every `docker compose` invocation below that
+# could render the compose file: the start/enter arm's `up -d`, fix-ssh's
+# `up -d --force-recreate`, do_create()'s `up -d`, and the catch-all
+# passthrough at the bottom of this dispatch (e.g. a bare `up`). It can fail
+# closed (stopped container, both the recorded and live sockets dead, CMD is
+# start/enter) before any container mutation, so its own failure aborts the
+# launcher here rather than being allowed to silently render a dead path.
+select_ssh_render_source || exit 1
+
 # host-access capability: enumerate currently-LISTENing TCP ports on the host
 # so docker/init-firewall.sh's host-access case can allow-list them via
 # host.docker.internal (see plan/phase-02-network-capabilities/003-*.md).
@@ -810,14 +823,39 @@ if [ "${CMD}" == "create" ]; then
 fi
 
 if [ "${CMD}" == "start" ] || [ "${CMD}" == "enter" ]; then
-    # If a container is already running but its config differs from what this
-    # invocation would produce, `compose up -d` will silently recreate it. Ask
-    # first so the user can bail or rerun without conflicting flags.
-    if is_container_running && ! running_config_matches; then
-        confirm_stop_running "stop the running sandbox and recreate it with the requested options" || exit 1
-    fi
+    # Order matters (phase-03/002; plan/notes/resolved-design.md, "Consent
+    # gate (phase 3)"):
+    #   1. ensure_image, 2. cleanup_stale_container, 3. evaluate the drift
+    #   predicate and the container state once, 4. the consent gate (which
+    #   also adopts the live SSH socket on a confirmed recreate), 5. the
+    #   handshake reset, 6. `up -d` in the gate's mode, plus the mounts-state
+    #   write on the plain/recreate branches only, 7. readiness wait, stale-SSH
+    #   warning, shell.
+    #
+    # The gate must follow ensure_image: container_config_drifted() compares
+    # the container's .Image against the post-ensure_image image ID of
+    # AI_SANDBOX_IMAGE_TAG -- a rebuild is itself a recreate trigger that
+    # `up -d` would act on, so gating before it would let that recreate
+    # through unprompted. It must follow cleanup_stale_container so a
+    # dead/created leftover is gone (and reads as "no container", never
+    # prompted) before the state is sampled. The drift predicate covers every
+    # input Compose itself recreates on (whole-service config-hash and image
+    # ID), not just the hand-maintained label subset the old running-only
+    # gate compared, and applies to stopped containers too, which previously
+    # recreated silently.
     ensure_image
     cleanup_stale_container
+    start_drift_rc=0
+    container_config_drifted || start_drift_rc=$?
+    start_running=false
+    if is_container_running; then
+        start_running=true
+    fi
+    # Sets START_UP_MODE (plain | recreate | keep); returns 1 on an abort
+    # (running + declined, or stopped + declined with a dead recorded SSH
+    # socket), leaving the container untouched. See its header comment,
+    # src/utils.sh.
+    start_consent_gate "${start_running}" "${start_drift_rc}" || exit 1
     # reset_firewall_handshake() clears any previous lifecycle's leftover
     # handshake-protocol files from the firewall-handshake volume before this
     # (re)start -- the primary fix for followup 2ST6 (see
@@ -827,47 +865,32 @@ if [ "${CMD}" == "start" ] || [ "${CMD}" == "enter" ]; then
     # firewall-init's existence-only wait loop before this boot's own
     # 03-init-firewall overwrites it, causing a spurious handshake timeout on
     # every restart. Must run BEFORE `up -d` -- clearing after would not
-    # remove the window.
+    # remove the window. It also runs on the declined-stopped (`keep`)
+    # branch, since `ai-sandbox` genuinely restarts there too.
     #
     # Guarded by should_reset_firewall_handshake() (src/utils.sh,
-    # phase-01/002 review of task 001): when this invocation's `up -d` below
-    # is a no-op against an already-running, matching-config instance (the
-    # common plain `enter` case), `ai-sandbox` itself never restarts and so
-    # never regenerates expected-token, but `up -d` still unconditionally
-    # restarts the `firewall-init` sidecar -- clearing the token first would
-    # turn that previously-harmless idempotent path into a guaranteed
-    # spurious firewall-init failure. See that function's header comment for
-    # the full analysis.
-    if should_reset_firewall_handshake; then
+    # phase-01/002 review of task 001), fed the state and drift result
+    # sampled above rather than re-running the predicate: when this
+    # invocation's `up -d` below is a no-op against an already-running,
+    # non-drifted instance (the common plain `enter` case), `ai-sandbox`
+    # itself never restarts and so never regenerates expected-token, but
+    # `up -d` still unconditionally restarts the `firewall-init` sidecar --
+    # clearing the token first would turn that previously-harmless
+    # idempotent path into a guaranteed spurious firewall-init failure. See
+    # that function's header comment for the full analysis.
+    if should_reset_firewall_handshake "${start_running}" "${start_drift_rc}"; then
         reset_firewall_handshake
     fi
-    # --remove-orphans: this invocation's own resolved composition can
-    # legitimately drop a capability that adds a sidecar container/network
-    # (e.g. docker-compose.proxy.yaml's docker-socket-proxy) -- most notably
-    # an explicit `start --profile <non-docker>` against a docker-capable
-    # instance, which should_force_proxy_label_fallback() (src/utils.sh)
-    # above deliberately lets through rather than silently reverting (the
-    # "explicit invocation always wins" rule, docs/architecture.md). When
-    # that happens, COMPOSE_FILES here no longer declares the dropped
-    # sidecar's service, and without --remove-orphans `up -d` only warns
-    # ("Found orphan containers") and leaves it running -- orphaned outside
-    # every compose file this invocation passes, so nothing at this call
-    # site can stop/remove it later either. --remove-orphans makes this
-    # recreate authoritative over the whole compose project's container set,
-    # so the dropped capability's sidecar is torn down along with the
-    # composition change instead of leaking (followup iLwl).
-    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} up -d --remove-orphans
-    # Persist the mount state THIS `up -d` just applied (followup fism) --
-    # reached only on success (set -euo pipefail above). See
-    # _vo_write_mounts_state()'s own comment (src/volume-override.sh) for why
-    # this is not folded into generate_volume_override() itself. Recorded
-    # before the readiness wait below: the mounts are already bound the
-    # moment `up -d` returns, independent of whether the container's own
-    # cont-init.d chain goes on to succeed or halt.
-    # `${MOUNTS_STATE_FILE:-}`-gated (nounset-safe): always set by this point
-    # in a real invocation (assembled above, before command dispatch); the
-    # guard only matters to a unit test exercising this arm in isolation.
-    [ -n "${MOUNTS_STATE_FILE:-}" ] && _vo_write_mounts_state "${MOUNTS_STATE_FILE}"
+    # `up -d --remove-orphans` (plain/recreate) or `up -d --no-recreate
+    # --remove-orphans` plus a not-applied notice (keep). --remove-orphans
+    # (followup iLwl) keeps a dropped sidecar-bearing capability (e.g. the
+    # docker-socket-proxy after an explicit `start --profile <non-docker>`)
+    # from being leaked as an orphan. Persists the applied mount state
+    # (followup fism) only when this `up -d` actually applied it -- not on
+    # the keep branch, where the container kept its creation-time binds. See
+    # start_compose_up()'s header comment, src/utils.sh. Called as a plain
+    # statement so `set -e` aborts on a failed `up -d`.
+    start_compose_up "${START_UP_MODE}"
     # wait_for_container_ready() (followup fFSX): block here until this
     # boot's cont-init.d chain (firewall handshake, ~/.config overlay,
     # credentials, plugin setup) has actually finished, before warning about

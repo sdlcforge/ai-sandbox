@@ -269,6 +269,24 @@ four of those CMDs, on `CONFIG_FLAGS_PROVIDED`:
   container/label to consult, `detail` never consumes `EFFECTIVE_PROXY`, and
   the rest never touch composition.
 
+`is_docker_proxy_label_true` has a second, independent caller beyond the
+durability fallback above: `start_consent_gate()` (`src/utils.sh`) reads the
+same label on the **stopped**-instance decline branch to detect a case the
+fallback above does not cover — this invocation's own resolved composition
+(`EFFECTIVE_PROXY`) would drop the `docker` capability while the persisted
+container still carries the sidecar (e.g. a `docker`-capability instance
+later started with a non-docker profile set). Falling through to the
+ordinary `up -d --no-recreate --remove-orphans` keep-branch there would tear
+down the `docker-socket-proxy` sidecar out from under the unchanged
+`ai-sandbox` container, which still expects it — `firewall-init` then fails
+against the missing sidecar and the container halts. `start_consent_gate()`
+instead aborts before any `up -d` in that case, leaving the container and its
+sidecar untouched, with a message pointing at re-running with `--yes` (or
+answering `y`) to recreate with the capability actually dropped. See the
+"Matches" part of [Config persistence and
+restore](#config-persistence-and-restore) below for the consent gate's other
+abort condition (a dead recorded SSH socket) and how the two interact.
+
 See [Config persistence and restore](#config-persistence-and-restore) below
 for the full label/restore contract.
 
@@ -334,9 +352,11 @@ behavior, never to a fail-open one. It runs before every `up -d` that
 (re)starts the pair: `src/utils.sh`'s `fix_ssh()`, `src/create.sh`'s
 `do_create()`, and `src/index.sh`'s `start`/`enter` arm — except that the
 `start`/`enter` call is skipped, via `should_reset_firewall_handshake()`
-(combining the same `is_container_running()`/`running_config_matches()`
-checks used elsewhere in `src/index.sh` for idempotency), when the instance
-is already running with a matching config. In that no-op case `ai-sandbox`
+(evaluating `is_container_running()` together with `container_config_drifted()`
+— the same drift predicate `start_consent_gate()` uses to decide whether
+`start`/`enter` needs to prompt; see the "Matches" part of [Config
+persistence and restore](#config-persistence-and-restore) below), when the
+instance is already running with a matching config. In that no-op case `ai-sandbox`
 itself is not recreated, so `03-init-firewall` never reruns to regenerate a
 fresh token — clearing the still-valid existing one would instead strand the
 sidecar's own harmless restart (`docker compose up -d` restarts the
@@ -384,16 +404,30 @@ kill grace rather than by this 0.2 s figure.
 
 **Binding the marker to this boot (security-001, followup task 005).** A
 bare marker-existence check is not, by itself, proof that *this* boot wrote
-it: `should_reset_firewall_handshake()`'s `running_config_matches()` check
-does not see every trigger Docker Compose can use to recreate the
-`ai-sandbox` container — a `volume-maps` edit, a new `~/.<plugin>` dot-dir,
-a changed `file://` marketplace path, or a same-tag image rebuild can all
-change Compose's own service-config hash without changing anything
-`running_config_matches()` compares (see "Why a file, not a label" in
+it. Before the start-restart-idempotency plan's phase 3,
+`should_reset_firewall_handshake()`'s drift check did not see every trigger
+Docker Compose can use to recreate the `ai-sandbox` container — a
+`volume-maps` edit, a new `~/.<plugin>` dot-dir, a changed `file://`
+marketplace path, or a same-tag image rebuild could all change Compose's own
+service-config hash without changing anything the old field-by-field label
+comparison compared (see "Why a file, not a label" in
 [`docs/ai-sandbox-profiles-spec.md`](ai-sandbox-profiles-spec.md), which
-documents the same class of gap for a different label). On that path the
-recreated container mounts the same, persistent `firewall-handshake`
-volume, which can still carry the *previous* boot's `boot-complete` marker.
+documents the same class of gap for a different label). **That specific gap
+is now closed:** `should_reset_firewall_handshake()` inherits
+`container_config_drifted()` (`src/utils.sh`), which compares Compose's own
+`config --hash` output and the container's image ID directly rather than a
+fixed label list, so all four triggers above are detected as drift and
+routed through `start_consent_gate()`'s prompt instead of silently
+recreating — see the "Matches" part of [Config persistence and
+restore](#config-persistence-and-restore) below. A recreate of this kind
+reaching the code path below without the reset having run is no longer
+expected.
+What follows is now defense-in-depth for a narrower residual that no drift
+predicate can observe, because it never touches Compose's rendered config at
+all: a session with root inside the container forging the boot-complete
+marker's own mtime. On that path the recreated container mounts the same,
+persistent `firewall-handshake` volume, which can still carry the
+*previous* boot's `boot-complete` marker.
 `wait_for_container_ready()` closes this by also comparing the marker's own
 mtime against the container's current `.State.StartedAt` — both read from
 the same Docker VM kernel clock, so no clock-skew handling is needed — and
@@ -409,9 +443,10 @@ whose mtime always reads as current (e.g. a procfs entry), both pass the
 freshness check on every later boot, since `12-mark-boot-complete`'s
 plain `: >` write follows a planted symlink rather than replacing it, and
 `reset_firewall_handshake()` only clears the marker on the restarts
-`should_reset_firewall_handshake()` itself detects — not on the
-undetected-recreate cases this mechanism exists to cover. A single
-in-container-root forgery can therefore persist across multiple later
+`should_reset_firewall_handshake()` itself detects — not on an
+in-container-root forgery, which by construction leaves Compose's own
+config, and therefore `container_config_drifted()`'s answer, untouched. A
+single in-container-root forgery can therefore persist across multiple later
 lifecycles, not just the one that planted it, until a detected restart
 clears it. This is unchanged from the pre-signal state for anyone who
 already has root in the container (no new capability is granted, and
@@ -688,7 +723,7 @@ override, consumed directly by Docker Compose at container-create time (see
 [Caller-pinned host reachability: `--add-host`](#caller-pinned-host-reachability---add-host)
 below). The `ai-sandbox`-side env var exists purely for label-substitution
 symmetry with the other `CLI_*`-derived vars in this block, and to feed
-`running_config_matches()` via the `ai.sandbox.add-host` label (see
+`container_labels_match()` via the `ai.sandbox.add-host` label (see
 [Config persistence and restore](#config-persistence-and-restore) below).
 `restore_saved_config()` does not read this env var at all — it rehydrates
 `CLI_ADD_HOST` directly from the separate `ai.sandbox.config` label's
@@ -708,7 +743,7 @@ config-hash, and a config-hash change recreates the container — the same
 silent-recreate failure mode `ai.sandbox.profiles` closes for the
 profile-list dimension (see [Config persistence and
 restore](#config-persistence-and-restore) below). `AI_SANDBOX_GITHUB_CIDRS`
-is not compared by `running_config_matches()` and has no `ai.sandbox.*`
+is not compared by `container_labels_match()` and has no `ai.sandbox.*`
 label of its own, for the same reason.
 
 **host-access resolution-failure visibility.** `host-access`'s fail-soft
@@ -1251,10 +1286,17 @@ covers the host half that drives it.
   verifying delivery helper refuses. That makes a container still running a
   `"1"` image degrade down the same documented path as a genuinely pre-shim
   one, rather than failing verification on every forwarded signal. This label
-  is deliberately inert to `running_config_matches()` (`src/utils.sh`), which
-  checks an explicit list of `ai.sandbox.*` labels that does not include it —
-  so upgrading the image never forces an unwanted recreate prompt on a
-  running container. A container whose image predates the current value (or
+  is deliberately excluded from `container_labels_match()`'s (`src/utils.sh`)
+  explicit list of compared `ai.sandbox.*` labels — but that exclusion only
+  means the label itself never *independently* forces a prompt.
+  `container_config_drifted()` (`src/utils.sh`) separately compares the
+  container's `.Image` against the post-`ensure_image` image ID of
+  `AI_SANDBOX_IMAGE_TAG`, so a same-tag rebuild that only bumps this label's
+  value still surfaces a recreate/consent prompt through that check —
+  upgrading the image is not prompt-free. The label's exclusion from
+  `container_labels_match()` just means it never adds a *second*, independent
+  reason to prompt beyond what an image-ID or config-hash change already
+  triggers. A container whose image predates the current value (or
   whose exec genuinely fails with `126`/`127` and leaves no pid file behind)
   falls back to running the command without the shim, with a one-time
   warning.
@@ -1390,13 +1432,58 @@ The current design:
 
 - The container always uses a **stable in-container path**,
   `/run/ai-sandbox/ssh-auth.sock`, baked into the image as `ENV SSH_AUTH_SOCK`.
-- `docker/docker-compose.yaml` bind-mounts the host's current socket to that
-  target, and records the host path in the
-  `ai.sandbox.ssh-auth-sock-host` container label.
+- `docker/docker-compose.yaml` interpolates a dedicated **render-source**
+  variable, `AI_SANDBOX_SSH_AUTH_SOCK_HOST`, into both the
+  `ai.sandbox.ssh-auth-sock-host` container label and the bind-mount source
+  for that stable path — not the live `SSH_AUTH_SOCK` directly. `src/index.sh`
+  selects and exports that variable before any `docker compose` invocation
+  that renders the file, for every command except `create` and `fix-ssh`
+  (which always render the live socket, since `create` has no prior instance
+  to pin against and `fix-ssh`'s whole job is adopting the live one):
+  - No container, or an existing one whose label is empty or missing: the
+    live `SSH_AUTH_SOCK`, unchanged from before this mechanism existed.
+  - **Running** container: the *recorded* label value, unconditionally — a
+    live socket rotation no longer changes what Compose renders, so it no
+    longer changes Compose's config-hash and no longer silently recreates
+    the container.
+  - **Stopped** container with a live recorded socket: also the recorded
+    value, for the same reason.
+  - **Stopped** container with a *dead* recorded socket: falls back to the
+    live `SSH_AUTH_SOCK` and sets an indicator, `SSH_RECORDED_SOCK_DEAD=true`,
+    that the consent gate (see the "Matches" part of [Config persistence and
+    restore](#config-persistence-and-restore) below) uses to explain the
+    resulting prompt. For `start`/`enter` specifically, if the live socket is
+    *also* dead, this fails fast — printing `fix_ssh()`'s message and exiting
+    1 before touching the container at all — rather than rendering a dead
+    path into a recreate, which would leave Docker Desktop silently
+    materializing an empty directory at the missing host path.
+  - "Live" is `ssh_socket_is_live()` (`src/utils.sh`): the path is
+    non-empty, passes `[ -S ]`, and `SSH_AUTH_SOCK="<path>" ssh-add -l` does
+    not exit 2 — the same three-part check `ssh_preflight()` already applied,
+    now factored out and reused so a stale socket file left by a `SIGKILL`ed
+    agent (which passes `-S` but refuses connections) is caught consistently
+    everywhere.
+  - Everywhere that isn't a compose render keeps reading the live
+    `SSH_AUTH_SOCK` unchanged: `do_build`'s `build --ssh
+    "default=${SSH_AUTH_SOCK}"`, `ssh_preflight()`, and the comparison inside
+    `warn_if_ssh_mount_stale` below.
+- Once a recreate of an existing instance has actually been confirmed — by
+  prompt, `--yes`, or non-TTY auto-confirm — `adopt_ssh_source_for_recreate()`
+  (`src/utils.sh`) re-exports the render source, immediately before `up -d`,
+  as: the live socket if it's live; otherwise the recorded socket if *it's*
+  live; otherwise the live value unchanged. This makes a consented recreate
+  adopt whichever agent is actually live today, the same way `create` does,
+  so the stale-mount warning below doesn't fire again right after a recreate
+  the user just approved.
 - On `start` / `enter` / `attach`, `warn_if_ssh_mount_stale`
   (`src/utils.sh`) compares the label to the current host `SSH_AUTH_SOCK`.
   When they disagree, the mount is stale and SSH inside the container will
-  fail; the user sees a warning pointing at `ai-sandbox fix-ssh`.
+  fail; the user sees a warning pointing at `ai-sandbox fix-ssh`. Pinning the
+  render source above is what makes this warning actually reachable on
+  `start`/`enter`: before it, a rotated socket changed Compose's config-hash
+  and silently recreated the container on the very next `start`/`enter`
+  (adopting the new socket as a side effect), so this comparison almost never
+  found a live disagreement left to report.
 - `ai-sandbox fix-ssh` re-creates only the `ai-sandbox` service with the
   current host path mounted. We deliberately *don't* auto-recreate — doing
   so would kill in-flight Claude sessions or long-running processes without
@@ -1562,7 +1649,7 @@ is entitled to remove.
 **Container identity: presence, never the token.**
 `docker/docker-compose.yaml`'s `ai.sandbox.claude-credentials` label —
 following the `ai.sandbox.add-host`/`ai.sandbox.mounts` precedent — carries a
-boolean **presence** value, compared by `running_config_matches()`
+boolean **presence** value, compared by `container_labels_match()`
 (`src/utils.sh`) alongside the container's other composition dimensions (see
 [Config persistence and restore](#config-persistence-and-restore) below). It
 is set from exactly the condition that decides whether the credentials
@@ -1730,7 +1817,7 @@ the parser's own single source of truth — see
 above), which additionally rejects the reserved `host.docker.internal` name,
 dropping (with a warning) any entry that fails.
 
-**Matches (`running_config_matches`, `src/utils.sh`).** Compares the running
+**Matches (`container_labels_match()`, `src/utils.sh`).** Compares the
 container's labels against the current invocation's freshly-resolved
 effective values across the full derived-config dimension set: image tag,
 `ai.sandbox.profile-hash`, `ai.sandbox.mode`, `ai.sandbox.no-isolate-config`,
@@ -1786,8 +1873,8 @@ An explicit invocation that changes any of
 these (e.g. `enter --add-marketplace NEW`, `enter --allow-egress
 1.2.3.4:443`, `enter --add-host myhost:10.0.0.5`, or `enter
 --static-playground` on a container created without it) is now correctly
-detected as a config change and triggers the stop-and-recreate prompt
-instead of silently never applying. This is the
+detected as a config change and triggers the consent gate's recreate prompt
+(below) instead of silently never applying. This is the
 "explicit invocation always wins" invariant: whatever this invocation itself
 explicitly asked for takes effect, even over what's already persisted. The
 `EFFECTIVE_PROXY` label fallback described under
@@ -1799,9 +1886,77 @@ direction — it deliberately stops short of overriding an explicit
 changes composition, including dropping the `docker` capability, is never
 silently reverted by the persisted `ai.sandbox.docker-proxy` label.
 
+**The general drift predicate and the consent gate.**
+`container_labels_match()` above is one of three signals
+`container_config_drifted()` (`src/utils.sh`) folds into a single
+drift/no-drift answer, for **both** running and stopped containers: it
+reports drift when the label comparison above differs, when Compose's own
+`docker compose ... config --hash ai-sandbox` output differs from the
+container's `com.docker.compose.config-hash` label, or when the container's
+`.Image` differs from the post-`ensure_image` image ID of
+`AI_SANDBOX_IMAGE_TAG`. The hash and image-ID checks are what catch the
+inputs the field-by-field label list above cannot name individually —
+`ANTHROPIC_API_KEY`, a plugin dot-dir auto-mount, a
+`~/.config/ai-sandbox/volume-maps` edit, a profile `network.allow` edit, and
+a same-tag image rebuild all change Compose's rendered config or the image
+ID without changing any label `container_labels_match()` compares.
+`should_reset_firewall_handshake()` (see [Closing the restart
+gap](#egress-firewall-default-deny-enforced-by-a-privilege-isolated-sidecar)
+above) inherits this same predicate as "not (running and no drift)".
+
+`start_consent_gate()` (`src/utils.sh`, called from `src/index.sh`'s
+`start`/`enter` arm after `ensure_image` and `cleanup_stale_container`) is
+`container_config_drifted()`'s actual production caller. On drift it reuses
+`confirm_stop_running()` to prompt, with wording and consequences that differ
+by container state:
+
+- **Running:** the existing "stop the running sandbox and recreate it with
+  the requested options" prompt. Decline aborts, exit 1, container
+  untouched — unchanged from before this plan.
+- **Stopped:** a prompt that does not claim the sandbox is running
+  ("recreate the stopped sandbox with the changed configuration..."). A
+  confirmed recreate behaves exactly like the running case
+  (`up -d --remove-orphans`); a decline keeps the container as-is
+  (`up -d --no-recreate --remove-orphans`) and prints a notice that the
+  detected changes were **not** applied — unless one of the two abort
+  conditions below applies instead, in which case the decline aborts, exit
+  1, before any `up -d`.
+- **Two conditions force an abort on the stopped-decline branch instead of
+  the ordinary keep-as-is:** the recorded SSH socket is dead
+  (`SSH_RECORDED_SOCK_DEAD`, see [SSH agent forwarding is decoupled from the
+  host path](#ssh-agent-forwarding-is-decoupled-from-the-host-path) above —
+  starting as-is is not physically possible without a live bind source), or
+  this invocation's resolved composition would drop the `docker` capability
+  while the persisted container still carries the sidecar
+  (`is_docker_proxy_label_true()`, see [Docker access: proxy, not socket or
+  DinD](#docker-access-proxy-not-socket-or-dind) above — `--remove-orphans`
+  would otherwise tear the sidecar down out from under the kept `ai-sandbox`
+  container). Both print an explanatory line before the prompt and, on
+  decline, an error naming the remedy (`fix-ssh` for the dead-socket case;
+  re-running with `--yes` for the sidecar-drop case). If both conditions
+  apply at once, both explanatory lines print and whichever check runs first
+  also produces the decline-time error — aborting is correct either way, so
+  the two are not merged into one message.
+- Without drift, neither state prompts.
+
+A Compose or Docker upgrade that changes how `config --hash` itself is
+computed — not a configuration change at all — surfaces the same way: the
+first `start`/`enter` after the upgrade sees the container's stored hash
+(computed under the old algorithm) disagree with a freshly-computed one, so
+it prompts once. Once that recreate is confirmed, the new container's label
+is written under the new algorithm, so no further prompt follows from that
+cause alone — a one-time prompt per instance, not a recurring one.
+
+`running_config_matches()` itself is kept in `src/utils.sh` only for its own
+unit-test coverage: it has no production caller now that
+`container_config_drifted()`/`start_consent_gate()` are wired into the
+`start`/`enter` arm. It is a thin `is_container_running() || return 2;
+container_labels_match()` wrapper, behaviorally equivalent to what it always
+was for a running container.
+
 **Host-detected labels close a config-persistence gap (followup `yS0R`).**
 `ai.sandbox.lan-cidr` and `ai.sandbox.host-listen-ports` participate in
-`running_config_matches()` too, but asymmetrically from every label above:
+`container_labels_match()` too, but asymmetrically from every label above:
 neither is a CLI input, so neither has a field in the `ai.sandbox.config`
 JSON record and neither is rehydrated by `restore_saved_config()` — both are
 recomputed fresh from live host state on every invocation
@@ -1815,25 +1970,25 @@ with no consent prompt: the exact violation of the "no silent recreate
 without consent" principle every CLI-input dimension above already avoided.
 Routing both through the same label-plus-comparison shape used everywhere
 else closes that gap — a drift-triggered mismatch now surfaces through the
-ordinary stop-and-recreate consent prompt instead of a silent replace. Both
-comparisons are a no-op `"" = ""` when the corresponding capability is
-inactive.
+ordinary consent-gate prompt (running or stopped, per `start_consent_gate()`
+above) instead of a silent replace. Both comparisons are a no-op `"" = ""`
+when the corresponding capability is inactive.
 
 **Why restore and matches don't read the same labels.** They operate at
 different pipeline stages, not out of inconsistency: restore runs *before*
 `profile-installer.js` re-resolves anything, so it must seed the raw input
 globals; matches runs *after* resolution, comparing the freshly re-derived
-effective values against what's already baked into the running container.
-The reconciliation that matters is that both sides now cover the complete
-dimension set — restore reconstructs every *CLI* input, so after a restore
-(any per-instance `CMD` except `create` that triggers it, not just
-`start`/`enter`) `running_config_matches` returns true by construction and
-never false-prompts on those dimensions; matches compares every derived
-dimension an explicit invocation or host-state change could affect
-(`ai.sandbox.lan-cidr`/`ai.sandbox.host-listen-ports` are the two exceptions
-that are never part of restore at all, being host-detected rather than CLI
-input — see the `yS0R` paragraph above), so a real config change or a
-host-state drift is never silently dropped. Future maintainers should not
+effective values against what's already baked into the container (running or
+stopped). The reconciliation that matters is that both sides now cover the
+complete dimension set — restore reconstructs every *CLI* input, so after a
+restore (any per-instance `CMD` except `create` that triggers it, not just
+`start`/`enter`) `container_labels_match()` returns true (no drift) by
+construction and never false-prompts on those dimensions; matches compares
+every derived dimension an explicit invocation or host-state change could
+affect (`ai.sandbox.lan-cidr`/`ai.sandbox.host-listen-ports` are the two
+exceptions that are never part of restore at all, being host-detected rather
+than CLI input — see the `yS0R` paragraph above), so a real config change or
+a host-state drift is never silently dropped. Future maintainers should not
 try to "unify" the two into reading one literal label set — their differing
 pipeline stages make that impossible by design.
 

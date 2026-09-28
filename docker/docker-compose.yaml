@@ -46,10 +46,17 @@ services:
     stdin_open: true
     tty: true
     labels:
-      # Records the host SSH_AUTH_SOCK path that was current when the container
-      # was created. The launcher compares this to the current host path via
-      # docker inspect to detect drift after agent restarts / logouts.
-      ai.sandbox.ssh-auth-sock-host: "${SSH_AUTH_SOCK}"
+      # Records the SSH render source (AI_SANDBOX_SSH_AUTH_SOCK_HOST, below)
+      # this container was created/recreated with -- NOT necessarily the
+      # live host SSH_AUTH_SOCK. The launcher's select_ssh_render_source()
+      # (src/utils.sh) pins this to the recorded value for an existing
+      # container so a rotated host socket (logout, reboot, a new
+      # `ssh-agent`) does not, by itself, change this label and force a
+      # silent recreate; warn_if_ssh_mount_stale() then compares this
+      # against the LIVE SSH_AUTH_SOCK to warn (not pin) when they diverge.
+      # See plan/notes/resolved-design.md, "SSH render source selection
+      # (phase 2)".
+      ai.sandbox.ssh-auth-sock-host: "${AI_SANDBOX_SSH_AUTH_SOCK_HOST}"
       # Snapshot of the resolved composition + config-changing options the
       # launcher was invoked with. Used by running_config_matches() to detect
       # when a re-invocation would force a recreate, so we can prompt before
@@ -158,8 +165,13 @@ services:
       # Mechanism: overlay-privileges fragment, named playground-overlay volume, 06-overlay-playground cont-init stage
       - ${HOST_HOME}/playground:${HOST_HOME}/playground
       # SSH agent socket: host path is bind-mounted to a stable in-container path
-      # (decouples container env from host path changes).
-      - ${SSH_AUTH_SOCK}:/run/ai-sandbox/ssh-auth.sock
+      # (decouples container env from host path changes). Bind SOURCE uses the
+      # same pinned AI_SANDBOX_SSH_AUTH_SOCK_HOST as the label above -- not the
+      # live SSH_AUTH_SOCK -- so a rotated host socket does not change this
+      # bind source (and therefore Compose's config-hash) for an existing
+      # container. select_ssh_render_source() (src/utils.sh) is what decides
+      # which value that is; see plan/notes/resolved-design.md.
+      - ${AI_SANDBOX_SSH_AUTH_SOCK_HOST}:/run/ai-sandbox/ssh-auth.sock
       # Firewall handshake channel shared with the firewall-init sidecar. The
       # sidecar writes a completion marker here after applying the egress rules;
       # this container's 03-init-firewall cont-init stage blocks on it before

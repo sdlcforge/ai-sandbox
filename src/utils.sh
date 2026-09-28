@@ -1205,9 +1205,21 @@ function sandbox_profiles_label() {
     echo "${PROFILES[*]}"
 }
 
-# Return 0 if the running container's image + config-relevant labels match the
-# current invocation's composition, 1 if they differ, 2 if no container is
-# running. Reads AI_SANDBOX_IMAGE_TAG / PROFILE_COMPOSITION_HASH / EFFECTIVE_MODE
+# Return 0 if the container's image + config-relevant labels match the
+# current invocation's composition, 1 if they differ. Unlike before
+# phase-03/001, this makes no existence or running-state check of its own --
+# it is the "one mechanism, not two" label/derived-value comparison this
+# task extracts out of what used to be running_config_matches()'s whole
+# body, so it works the same way for a stopped container as for a running
+# one. Callers establish "a container exists" themselves before calling this
+# (running_config_matches() below via is_container_running(),
+# container_config_drifted() further below via its own single `docker
+# inspect`) -- calling this against a name with no container at all just
+# means every field reads empty, which happens to compare true against an
+# equally-empty/default current invocation rather than raising its own
+# error; that is harmless because no caller reaches this function without
+# having already confirmed existence for its own reason. Reads
+# AI_SANDBOX_IMAGE_TAG / PROFILE_COMPOSITION_HASH / EFFECTIVE_MODE
 # / NO_ISOLATE_CONFIG / EFFECTIVE_PROXY / AI_SANDBOX_CLEAN_SLATE /
 # AI_SANDBOX_MARKETPLACES / AI_SANDBOX_PLUGINS / AI_SANDBOX_ENABLE_ALL_PLUGINS /
 # AI_SANDBOX_ALLOW_EGRESS / STATIC_PLAYGROUND / AI_SANDBOX_ADD_HOST /
@@ -1288,8 +1300,7 @@ function sandbox_profiles_label() {
 # ai.sandbox.config entry of its own, `:-` defaults on both sides so a
 # container created before this comparison existed compares equal to a
 # current invocation with the same (possibly empty) profile list.
-function running_config_matches() {
-    is_container_running || return 2
+function container_labels_match() {
     local cur_image cur_hash cur_mode cur_no_isolate cur_proxy cur_clean ctr_name
     local cur_marketplaces cur_plugins cur_enable_all cur_allow_egress cur_static_playground
     local cur_add_host cur_mounts cur_lan_cidr cur_host_ports cur_claude_credentials
@@ -1360,6 +1371,103 @@ function running_config_matches() {
     return 0
 }
 
+# Thin wrapper over container_labels_match() for a running container. Its
+# 2/1/0 contract is unchanged (2 = not running, 1 = running but differs, 0 =
+# running and matches). phase-03/002 replaced its former src/index.sh
+# start/enter call site (the running-only recreate-confirmation gate) with
+# container_config_drifted() (below) plus start_consent_gate(), which cover
+# stopped containers and every Compose-level recreate trigger too; this
+# wrapper no longer has a production caller and is kept for its unit
+# coverage of the running-state short-circuit.
+function running_config_matches() {
+    is_container_running || return 2
+    container_labels_match
+}
+
+# Return 2 if no `ai-sandbox` container exists for this instance (running or
+# stopped); 0 if the container exists and `docker compose ... up -d` would
+# recreate it (drifted); 1 if it exists and would not (no drift).
+#
+# This is the general drift predicate phase-03/001 introduces: Compose
+# itself recreates `ai-sandbox` whenever the hash of the WHOLE rendered
+# service config, or the image ID, differs from what the existing container
+# carries. running_config_matches()'s hand-maintained comparison (now
+# container_labels_match(), above) is necessarily a subset of that -- every
+# input in Compose's config that isn't also one of those 17 fields silently
+# recreates the container without this predicate's two direct checks below.
+# See plan/notes/root-cause-investigation.md (Q4, "Candidate A") and
+# plan/notes/resolved-design.md ("Terms", the "Drift" definition) for the
+# research and design this implements. container_labels_match() stays in the
+# predicate anyway -- not because it is still load-bearing for "would this
+# recreate", but because its individual fields can explain *what* differs,
+# which the next task's prompt can surface.
+#
+# Call-order contract: only meaningful after ensure_image() has run for this
+# invocation (a rebuild can change AI_SANDBOX_IMAGE_TAG's resolved image ID,
+# which this predicate compares) and after the SSH render source has been
+# exported (phase 2's select_ssh_render_source(), which this predicate's
+# compose-hash comparison depends on to avoid flagging an ordinary socket
+# rotation as drift). src/index.sh's start/enter arm (phase-03/002) calls it
+# exactly once, after ensure_image() and cleanup_stale_container(), and feeds
+# the result to start_consent_gate() and should_reset_firewall_handshake().
+#
+# Reads the container's .Image and its com.docker.compose.config-hash label
+# together in one `docker inspect` -- the followup 4DzF pattern
+# container_labels_match() above also uses -- rather than a separate
+# existence probe plus two more single-field round trips: that inspect's own
+# success/failure doubles as the "does a container exist at all" check.
+# container_labels_match() still needs its own second `docker inspect` for
+# its 17-field set, so this predicate issues two batched calls total, not
+# the many single-field round trips 4DzF replaced.
+#
+# If the compose hash can't be computed (`config --hash` exits nonzero or
+# prints nothing) or the image can't be inspected (e.g. a race with a
+# concurrent `docker image rm`), this fails toward drift (returns 0) rather
+# than toward "no drift": a false "recreate" costs the user one extra
+# confirmation prompt, which is recoverable; a false "no recreate" would
+# silently skip the consent gate phase-03/002 builds on this predicate,
+# which is exactly the bug class this task exists to close. Either failure
+# prints a one-line `warn:` to stderr naming what failed.
+function container_config_drifted() {
+    local ctr_name sep fmt line cur_image_id cur_hash
+    local expected_hash_line expected_hash_status expected_hash
+    local image_id image_status
+
+    ctr_name="$(sandbox_container_name)"
+    sep=$'\x1f'
+    fmt="{{.Image}}${sep}{{index .Config.Labels \"com.docker.compose.config-hash\"}}"
+    # `docker inspect`'s own exit status is the existence check (mirrors
+    # is_container_running()/is_container_running_or_stopped() above) -- no
+    # separate round trip just to answer "does a container exist".
+    line="$(docker inspect -f "${fmt}" "${ctr_name}" 2>/dev/null)" || return 2
+    IFS="${sep}" read -r cur_image_id cur_hash <<< "${line}"
+
+    expected_hash_line="$(docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} config --hash ai-sandbox 2>/dev/null)"
+    expected_hash_status=$?
+    # `config --hash <service>` prints "<service> <hash>" -- take the token
+    # after the last space rather than assuming a fixed field count, since
+    # the service name itself is caller-controlled input to the format, not
+    # this function's own.
+    expected_hash="${expected_hash_line##* }"
+    if [ "${expected_hash_status}" -ne 0 ] || [ -z "${expected_hash}" ]; then
+        echo "warn: could not compute the expected compose config hash for service 'ai-sandbox' ('docker compose config --hash' failed or printed nothing); treating this as drift rather than risking a silent recreate." >&2
+        return 0
+    fi
+
+    image_id="$(docker image inspect -f '{{.Id}}' "${AI_SANDBOX_IMAGE_TAG}" 2>/dev/null)"
+    image_status=$?
+    if [ "${image_status}" -ne 0 ] || [ -z "${image_id}" ]; then
+        echo "warn: could not inspect image '${AI_SANDBOX_IMAGE_TAG}' to compare its ID against the container's; treating this as drift rather than risking a silent recreate." >&2
+        return 0
+    fi
+
+    [ "${cur_hash}" = "${expected_hash}" ] || return 0
+    [ "${cur_image_id}" = "${image_id}" ] || return 0
+    container_labels_match || return 0
+
+    return 1
+}
+
 # Return 0 (true) if src/index.sh's start/enter arm should call
 # reset_firewall_handshake() before this invocation's `up -d`, 1 (false)
 # otherwise.
@@ -1384,23 +1492,46 @@ function running_config_matches() {
 # exiting 1 with a spurious "did not write a boot token" error on every
 # plain `enter`/`start` against an already-running, unchanged instance.
 #
-# Reuses the same is_container_running() + running_config_matches()
-# combination the confirm_stop_running() gate a few lines above this
-# function's call site (src/index.sh) already uses to detect a
-# running-but-mismatched instance, rather than inventing a new check: that
-# gate acts on "running AND NOT matching" (prompt before recreating), this
-# one is its complement, "running AND matching" (skip the reset — the
-# inverse of "needs a reset").
+# phase-03/001: now expressed as "not (container is running and the general
+# drift predicate reports no drift)", inheriting container_config_drifted()
+# (above) rather than the narrower running_config_matches(). This is
+# strictly stricter, never looser: container_config_drifted() reports drift
+# on every input running_config_matches() already caught (it includes
+# container_labels_match()) plus every input only Compose's own config-hash
+# and image-ID comparison catch -- closing the same gate gap for the
+# handshake reset that phase-03/002 closes for the recreate-confirmation
+# prompt itself. The phase-01/002 constraint above is preserved exactly:
+# "running AND NOT drifted" still skips the reset, still evaluated with the
+# same short-circuit `is_container_running() &&` so an already-not-running
+# container never pays for the predicate's extra `docker compose config
+# --hash` / `docker image inspect` calls.
+#
+# phase-03/002: src/index.sh's start/enter arm now evaluates the container
+# state and container_config_drifted() exactly once, for its consent gate
+# (start_consent_gate(), below), and passes both results in here as
+# `$1` = "true"/"false" (running) and `$2` = container_config_drifted()'s
+# return code, so this guard does not re-run the predicate's docker
+# round trips. The rule itself stays in this one place for both forms.
+# Called with no arguments, it computes both itself, exactly as before.
 function should_reset_firewall_handshake() {
-    ! { is_container_running && running_config_matches; }
+    if [ "$#" -ge 2 ]; then
+        ! { [ "$1" = "true" ] && [ "$2" -ne 0 ]; }
+        return
+    fi
+    ! { is_container_running && ! container_config_drifted; }
 }
 
 # Prompt the user to confirm a destructive action that would stop the running
 # container. Returns 0 on confirmation, 1 on rejection. Auto-confirms when
 # AUTO_YES is set or when stdin is not a TTY (scripted/test environments).
 # $1 — short reason shown in the prompt, e.g. "stopping the running sandbox"
+# $2 — optional line printed on rejection (default "Aborted."). phase-03/002's
+#      stopped-container gate passes its own text here, because declining
+#      there does not abort: the container is still started as it was
+#      created.
 function confirm_stop_running() {
     local reason="${1:-stopping the running sandbox}"
+    local decline_msg="${2:-Aborted.}"
     if [ "${AUTO_YES:-false}" = "true" ]; then
         return 0
     fi
@@ -1412,7 +1543,7 @@ function confirm_stop_running() {
     read -r answer || answer=""
     case "${answer}" in
         y|Y|yes|YES) return 0 ;;
-        *) echo "Aborted." >&2; return 1 ;;
+        *) echo "${decline_msg}" >&2; return 1 ;;
     esac
 }
 
@@ -1699,15 +1830,23 @@ AI_SANDBOX_START_READY_TIMEOUT_DEFAULT=300
 # 005) for why the freshness half of this check exists: a bare `test -f`
 # success on the marker only proves SOME boot-complete marker exists on the
 # persistent firewall-handshake volume, not that THIS boot wrote it --
-# should_reset_firewall_handshake()'s running_config_matches() check does
-# not see every trigger Docker Compose can use to recreate a container -- a
+# a Compose-driven recreate can still leave a stale marker in place if
+# should_reset_firewall_handshake() (this file) ever mispredicts a genuine
+# restart as a no-op. Before phase-03/001, that was routine:
+# should_reset_firewall_handshake()'s running_config_matches() check did not
+# see every trigger Docker Compose can use to recreate a container -- a
 # volume-maps edit, a new ~/.<plugin> dot-dir, a changed file:// marketplace
-# path, or a same-tag image rebuild can all change Compose's own
-# service-config hash without changing anything running_config_matches()
-# compares (docs/ai-sandbox-profiles-spec.md, "Why a file, not a label",
-# documents the same class of gap for a different label). On that path the
-# recreated container mounts the same volume, which can still carry the
-# PREVIOUS boot's marker.
+# path, or a same-tag rebuild landing a new image ID could all change what
+# Compose's own `up -d` would do without changing anything
+# running_config_matches() compared (docs/ai-sandbox-profiles-spec.md, "Why
+# a file, not a label", documents the same class of gap for a different
+# label). should_reset_firewall_handshake() now checks
+# container_config_drifted() (this file, phase-03/001), which compares
+# Compose's own config-hash and the image ID directly and so catches all
+# four. This freshness check remains as defense in depth for whatever
+# narrower gap turns up next, and for container_config_drifted()'s own
+# fail-toward-drift behavior on a `docker inspect`/`docker compose config
+# --hash` hiccup (see that function's header comment above).
 #
 # Both timestamps are compared entirely on the SAME Docker VM kernel clock:
 # StartedAt is parsed and the marker's own mtime is read inside container
@@ -1846,12 +1985,38 @@ function cleanup_stale_container() {
 # SSH agent forwarding helpers.
 #
 # The container uses a stable internal socket path (/run/ai-sandbox/ssh-auth.sock)
-# set in the Dockerfile. docker-compose.yaml bind-mounts the host's current
-# SSH_AUTH_SOCK to that path and records the host value in the
-# ai.sandbox.ssh-auth-sock-host label. When the host agent restarts (logout,
-# reboot, new `eval $(ssh-agent)`), the label will no longer match the current
-# host env — the container's mount is stale and SSH inside the container will
-# fail. We detect this and tell the user to run `ai-sandbox fix-ssh`.
+# set in the Dockerfile. docker-compose.yaml bind-mounts a host socket path to
+# that path and records the bound value in the ai.sandbox.ssh-auth-sock-host
+# label. For an existing container, that bound value is whatever
+# select_ssh_render_source() (below) picks as the render source: the recorded
+# value for a Running container, or for a Stopped container whose recorded
+# socket is still live; otherwise -- no container yet, an empty/missing
+# recorded label, or a Stopped container whose recorded socket has died --
+# it falls back to the live SSH_AUTH_SOCK. See plan/notes/resolved-design.md's
+# "SSH render source selection (phase 2)" table for the full case breakdown.
+# When the host agent restarts (logout, reboot, new `eval $(ssh-agent)`), the
+# recorded label can drift from the current host env — the container's mount
+# is stale and SSH inside the container will fail. warn_if_ssh_mount_stale()
+# (below) detects this, always comparing against the live SSH_AUTH_SOCK, and
+# tells the user to run `ai-sandbox fix-ssh`.
+
+# Return 0 if the socket at $1 is a live SSH agent socket: the path is
+# non-empty, passes `[ -S ]`, and `SSH_AUTH_SOCK="$1" ssh-add -l` does not
+# exit 2 (rc 0 = has identities, rc 1 = reachable but no identities, rc 2 =
+# cannot contact the agent). The `ssh-add -l` probe is what catches a stale
+# socket file left behind by a SIGKILLed agent, which still passes `-S` but
+# refuses connections (plan/notes/ssh-bind-source-liveness.md, Q3) -- it
+# costs about 4ms. `[ -S ]` alone is not enough: it is true both for a live
+# socket and for that stale-file case.
+# Prints nothing -- this is a pure predicate; callers decide what to report.
+# $1 -- path to test.
+function ssh_socket_is_live() {
+    local path="${1:-}"
+    [ -n "${path}" ] || return 1
+    [ -S "${path}" ] || return 1
+    SSH_AUTH_SOCK="${path}" ssh-add -l >/dev/null 2>&1
+    [ "$?" -ne 2 ]
+}
 
 # Return 0 if the running container's recorded host SSH_AUTH_SOCK matches the
 # current host env. Return 1 if it has drifted. Return 2 if there's no container
@@ -1866,9 +2031,23 @@ function _ssh_mount_is_fresh() {
 }
 
 # Warn (non-fatal) if the running container's SSH socket mount is stale.
+#
+# `_ssh_mount_is_fresh || rc=$?` (not a bare `_ssh_mount_is_fresh` statement
+# followed by `case $?`) -- discovered via this task's own required manual
+# smoke check (a live SSH_AUTH_SOCK change against a RUNNING container,
+# reached via start/enter now that pinning stops that drift from recreating
+# the container first). Under this script's `set -euo pipefail`
+# (src/index.sh), a bare failing function-call statement trips errexit
+# immediately, before the following `case $?` ever runs, silently killing the
+# whole launcher with no message and no warning -- `attach`'s call site has
+# carried the identical latent bug since before this plan, since it also
+# never ran `up -d` first to force the label back in sync. The `||`
+# short-circuit shields the call from errexit while still capturing its exit
+# code; the case branches, return codes and warning text are all unchanged.
 function warn_if_ssh_mount_stale() {
-    _ssh_mount_is_fresh
-    case $? in
+    local rc=0
+    _ssh_mount_is_fresh || rc=$?
+    case "${rc}" in
         0|2) return 0 ;;
         1)
             echo "warn: host SSH_AUTH_SOCK has changed since the container was created." >&2
@@ -1881,27 +2060,37 @@ function warn_if_ssh_mount_stale() {
 
 # Verify the host SSH agent is reachable. Non-fatal; returns 1 if not.
 # ssh-add -l exits 0 with identities, 1 with no identities, 2 if it can't
-# contact the agent.
+# contact the agent. Refactored (phase-02-ssh-socket-pinning/001) onto
+# ssh_socket_is_live() above so the liveness semantics live in exactly one
+# place; this function's own two distinct qecho warnings and return codes are
+# unchanged -- the first `[ ! -S ]` check is kept explicit (rather than
+# collapsing straight into ssh_socket_is_live()) so it can still tell "not a
+# socket at all" apart from "socket exists but the agent doesn't answer" for
+# its warning text.
 function ssh_preflight() {
     if [ -z "${SSH_AUTH_SOCK:-}" ] || [ ! -S "${SSH_AUTH_SOCK}" ]; then
         qecho "warn: host SSH_AUTH_SOCK (${SSH_AUTH_SOCK:-unset}) is not a live socket"
         return 1
     fi
-    local rc
-    ssh-add -l >/dev/null 2>&1
-    rc=$?
-    if [ $rc -eq 2 ]; then
+    if ! ssh_socket_is_live "${SSH_AUTH_SOCK}"; then
         qecho "warn: cannot contact ssh-agent at ${SSH_AUTH_SOCK}"
         return 1
     fi
     return 0
 }
 
+# Shared "no reachable SSH agent" failure message -- printed verbatim by both
+# fix_ssh() (below) and select_ssh_render_source() (below) so the two call
+# sites cannot drift apart (phase-02-ssh-socket-pinning/001 Requirement 3).
+function print_ssh_agent_unreachable_message() {
+    echo "Host SSH agent is not reachable. Start one (e.g. 'eval \$(ssh-agent)') or" >&2
+    echo "verify SSH_AUTH_SOCK points at a live socket, then retry." >&2
+}
+
 # Recreate the ai-sandbox container with the current host SSH_AUTH_SOCK mounted.
 function fix_ssh() {
     if ! ssh_preflight; then
-        echo "Host SSH agent is not reachable. Start one (e.g. 'eval \$(ssh-agent)') or" >&2
-        echo "verify SSH_AUTH_SOCK points at a live socket, then retry." >&2
+        print_ssh_agent_unreachable_message
         return 1
     fi
     # 'ai-sandbox' / 'firewall-init' here are compose service names, not
@@ -1945,6 +2134,289 @@ function fix_ssh() {
     # adversarial verification -- about to halt on a firewall failure.
     wait_for_container_ready || return 1
     qecho "Container recreated with SSH_AUTH_SOCK=${SSH_AUTH_SOCK}"
+}
+
+# Select and export AI_SANDBOX_SSH_AUTH_SOCK_HOST (docker/docker-compose.yaml),
+# the host path Compose renders into both the ai.sandbox.ssh-auth-sock-host
+# label and the SSH bind source, for THIS invocation. Implements the table in
+# plan/notes/resolved-design.md, "SSH render source selection (phase 2)":
+#
+#   | Container state                    | SSH render source |
+#   |-------------------------------------|--------------------|
+#   | CMD is create or fix-ssh            | live               |
+#   | No container, or empty/missing label| live               |
+#   | Running                             | recorded (always)  |
+#   | Stopped, recorded socket live       | recorded           |
+#   | Stopped, recorded dead, live live   | live (+ dead flag) |
+#   | Stopped, both dead, CMD start/enter | fail, exit 1       |
+#   | Stopped, both dead, other CMD       | live (no failure)  |
+#
+# Pinning a RUNNING container unconditionally (even with a dead recorded
+# value) is what stops a rotated host socket from forcing a silent recreate
+# of a container the user is actively using -- `up -d` against a running
+# container with a matching config is a no-op regardless of whether the bind
+# source itself is still reachable; warn_if_ssh_mount_stale() (which always
+# compares against the LIVE SSH_AUTH_SOCK, never this pinned value) is what
+# tells the user to run `fix-ssh`. A stopped container instead needs the
+# recorded value to itself be live, or Docker's bind-mount setup hard-fails
+# the start with a raw `runc` error (ssh-bind-source-liveness.md, Q1) -- so a
+# dead recorded value there falls through to the live value, which is
+# ordinary drift for phase 3's consent gate (start_consent_gate()) to catch.
+#
+# Sets the global SSH_RECORDED_SOCK_DEAD to "true" when the stopped-container,
+# dead-recorded-socket case above is hit, "false" otherwise (every call
+# resets it). This is deliberately NOT phase 2's own concern to consume --
+# it exists purely as phase 3's interface, so its unified consent gate can
+# explain *why* a stopped container's drift prompt appeared (a dead SSH
+# socket vs. some other config change) without re-deriving the same
+# docker-inspect/liveness work this function already did. Exported (rather
+# than a plain shell global) so phase 3's consumption of it is a genuine
+# cross-scope read rather than shellcheck flagging it as unused (SC2034)
+# until that consumer lands.
+#
+# Uses one multi-field `docker inspect` for container state + the recorded
+# label (not two round trips) where practical, mirroring
+# running_config_matches()'s own multi-field pattern above.
+#
+# Returns 1 (after printing the shared unreachable-agent message) only for
+# the CMD=start/CMD=enter dead/dead case -- every other outcome returns 0.
+function select_ssh_render_source() {
+    export SSH_RECORDED_SOCK_DEAD=false
+
+    # create/fix-ssh always render the live socket -- create because no
+    # container exists yet to have a recorded value, fix-ssh because its own
+    # job (and its own ssh_preflight() gate, kept separately per Requirement
+    # 3) is to adopt whatever is live right now.
+    case "${CMD:-}" in
+        create|fix-ssh)
+            export AI_SANDBOX_SSH_AUTH_SOCK_HOST="${SSH_AUTH_SOCK:-}"
+            return 0
+            ;;
+    esac
+
+    local sep line state recorded
+    sep=$'\x1f'
+    if ! line="$(docker inspect -f \
+        "{{.State.Status}}${sep}{{index .Config.Labels \"ai.sandbox.ssh-auth-sock-host\"}}" \
+        "$(sandbox_container_name)" 2>/dev/null)"; then
+        # No container yet for this name -- unchanged behaviour, render live.
+        export AI_SANDBOX_SSH_AUTH_SOCK_HOST="${SSH_AUTH_SOCK:-}"
+        return 0
+    fi
+    IFS="${sep}" read -r state recorded <<< "${line}"
+
+    if [ -z "${recorded}" ]; then
+        # Label empty or missing (e.g. a container created before this label
+        # existed) -- unchanged behaviour, render live.
+        export AI_SANDBOX_SSH_AUTH_SOCK_HOST="${SSH_AUTH_SOCK:-}"
+        return 0
+    fi
+
+    if [ "${state}" = "running" ]; then
+        export AI_SANDBOX_SSH_AUTH_SOCK_HOST="${recorded}"
+        return 0
+    fi
+
+    # Not running (stopped/exited/paused/created/...): pin to the recorded
+    # value only while it is itself live.
+    if ssh_socket_is_live "${recorded}"; then
+        export AI_SANDBOX_SSH_AUTH_SOCK_HOST="${recorded}"
+        return 0
+    fi
+
+    # Recorded socket is dead. A no-recreate start against it hard-fails
+    # inside Docker (ssh-bind-source-liveness.md, Q1(d)), so this is not
+    # pinnable -- fall through to the live value, and flag the indicator for
+    # phase 3's consent gate.
+    export SSH_RECORDED_SOCK_DEAD=true
+    if { [ "${CMD:-}" = "start" ] || [ "${CMD:-}" = "enter" ]; } \
+        && ! ssh_socket_is_live "${SSH_AUTH_SOCK:-}"; then
+        # No live fallback either -- a recreate would just bake in another
+        # dead path (Docker Desktop silently creates an empty directory on
+        # the host at a missing bind source; see the Q1 side note). Fail
+        # closed before any container mutation, same message as fix_ssh()'s
+        # own preflight failure so the two call sites cannot drift.
+        print_ssh_agent_unreachable_message
+        return 1
+    fi
+    # Either CMD isn't start/enter (no start path is being attempted, so
+    # nothing here mutates the container -- render live without failing), or
+    # CMD is start/enter and the live value is itself live.
+    export AI_SANDBOX_SSH_AUTH_SOCK_HOST="${SSH_AUTH_SOCK:-}"
+    return 0
+}
+
+# Re-export AI_SANDBOX_SSH_AUTH_SOCK_HOST once a recreate of an EXISTING
+# container has been confirmed (plan/notes/resolved-design.md, "Recreate
+# adopts the live socket"), so the recreate adopts the current host agent the
+# way `create` does, rather than baking in whatever
+# select_ssh_render_source() above had already pinned (typically the
+# recorded value, for a running container). Order of preference:
+#
+#   1. the live SSH_AUTH_SOCK, if it is live;
+#   2. otherwise the recorded socket, if it is live -- already sitting in
+#      AI_SANDBOX_SSH_AUTH_SOCK_HOST from the select_ssh_render_source() call
+#      earlier in this invocation whenever it is live (a RUNNING container is
+#      always pinned to the recorded value, a stopped one whenever that value
+#      is live) -- so this needs no second docker inspect round trip to
+#      re-fetch it;
+#   3. otherwise the live value, unchanged from today's behaviour (a user
+#      with no reachable agent at all; broadening this into a friendlier
+#      error belongs to followup i3hO, not this plan).
+#
+# Call only once a recreate is already known/confirmed -- start_consent_gate()
+# (below, phase-03/002) calls this right after a confirmed recreate of an
+# existing container, running or stopped, before src/index.sh's `up -d`.
+function adopt_ssh_source_for_recreate() {
+    if ssh_socket_is_live "${SSH_AUTH_SOCK:-}"; then
+        export AI_SANDBOX_SSH_AUTH_SOCK_HOST="${SSH_AUTH_SOCK:-}"
+        return 0
+    fi
+    if ssh_socket_is_live "${AI_SANDBOX_SSH_AUTH_SOCK_HOST:-}"; then
+        return 0
+    fi
+    export AI_SANDBOX_SSH_AUTH_SOCK_HOST="${SSH_AUTH_SOCK:-}"
+}
+
+# Consent gate for src/index.sh's start/enter arm (phase-03/002;
+# plan/notes/resolved-design.md, "Consent gate (phase 3)", which is
+# authoritative, and plan/notes/stopped-drift-consent-policy.md). Decides how
+# this invocation's `up -d` may treat an EXISTING container, so no existing
+# container is ever recreated without consent -- running or stopped.
+#
+# $1 -- "true" if the container is running, "false" otherwise.
+# $2 -- container_config_drifted()'s return code: 0 = drifted (up -d would
+#       recreate), 1 = exists without drift, 2 = no container.
+# Both are evaluated once by the caller, after ensure_image() and
+# cleanup_stale_container(), and are also handed to
+# should_reset_firewall_handshake() so neither is re-derived.
+#
+# Sets the global START_UP_MODE for start_compose_up() (below):
+#   plain    -- no container, or no drift: nothing to consent to, no prompt.
+#   recreate -- drift, and the recreate was confirmed (prompt answered yes,
+#               --yes, or non-TTY auto-confirm via confirm_stop_running()).
+#               adopt_ssh_source_for_recreate() has already run.
+#   keep     -- stopped, drift, declined: start the container as it was
+#               created (`up -d --no-recreate`); the changes are not applied.
+# Returns 1 (caller exits 1, container untouched, nothing mutated) when:
+#   - running, drift, declined (unchanged from before this plan);
+#   - stopped, drift, declined, and SSH_RECORDED_SOCK_DEAD is "true"
+#     (select_ssh_render_source()): a no-recreate start cannot succeed there
+#     because the bind source is gone (plan/notes/ssh-bind-source-liveness.md,
+#     Q1(d)), so this aborts instead (planner resolution, "Declining when the
+#     recorded socket is dead");
+#   - stopped, drift, declined, and this invocation's resolved EFFECTIVE_PROXY
+#     would drop the docker capability that the persisted container's
+#     ai.sandbox.docker-proxy label (is_docker_proxy_label_true()) says it
+#     currently has: a no-recreate `up -d --no-recreate --remove-orphans`
+#     start would tear down the docker-socket-proxy sidecar the unchanged
+#     container still expects, so this aborts instead (phase-03/004, "Abort
+#     Decline On Sidecar Drop") rather than falling through to `keep`.
+# Returns 0 otherwise.
+# shellcheck disable=SC2034 # START_UP_MODE is this function's output, read by src/index.sh's start/enter arm
+function start_consent_gate() {
+    local running="$1" drift_rc="$2" recorded sidecar_will_drop=false
+    START_UP_MODE=plain
+    if [ "${drift_rc}" -ne 0 ]; then
+        return 0
+    fi
+
+    if [ "${running}" = "true" ]; then
+        confirm_stop_running "stop the running sandbox and recreate it with the requested options" || return 1
+        START_UP_MODE=recreate
+        adopt_ssh_source_for_recreate
+        return 0
+    fi
+
+    if [ "${SSH_RECORDED_SOCK_DEAD:-false}" = "true" ]; then
+        recorded="$(docker inspect -f '{{index .Config.Labels "ai.sandbox.ssh-auth-sock-host"}}' \
+            "$(sandbox_container_name)" 2>/dev/null)" || recorded=""
+        # Plain stderr, not qecho: this explains why a prompt is about to
+        # appear (or why a decline will abort), so --quiet must not hide it.
+        echo "The SSH agent socket this sandbox was created with (${recorded:-unknown}) is gone, so it can only be started by recreating it. 'ai-sandbox ${SANDBOX_NAME} fix-ssh' does this non-interactively." >&2
+    fi
+
+    # EFFECTIVE_PROXY (src/index.sh) is this invocation's resolved
+    # composition, already exported before command dispatch -- read as a
+    # global here, same as SSH_RECORDED_SOCK_DEAD and SANDBOX_NAME above.
+    # is_docker_proxy_label_true() (above) reads the persisted container's
+    # actual ai.sandbox.docker-proxy label. When the label is true but this
+    # invocation would resolve the capability away, a no-recreate `up -d
+    # --remove-orphans` (start_compose_up()'s `keep` mode) would drop the
+    # docker-socket-proxy sidecar out from under the unchanged container --
+    # phase-03/002's Requirement 5 regression (firewall-init then restarts
+    # against the missing sidecar and the container exits). Abort instead of
+    # falling through to `keep`, mirroring the dead-socket abort just above.
+    if [ "${EFFECTIVE_PROXY:-false}" != "true" ] && is_docker_proxy_label_true; then
+        sidecar_will_drop=true
+        # Plain stderr, not qecho: mirrors the dead-socket explanatory line
+        # above -- this explains why a decline will abort, so --quiet must
+        # not hide it.
+        echo "Declining this recreate will leave the sandbox unable to start, because dropping the docker capability would remove the docker-socket-proxy sidecar this stopped instance currently depends on." >&2
+    fi
+
+    if confirm_stop_running \
+        "recreate the stopped sandbox with the changed configuration (anything changed inside the container outside mounted volumes will be lost)" \
+        "Not recreating."; then
+        START_UP_MODE=recreate
+        adopt_ssh_source_for_recreate
+        return 0
+    fi
+
+    if [ "${SSH_RECORDED_SOCK_DEAD:-false}" = "true" ]; then
+        echo "Error: sandbox '${SANDBOX_NAME}' cannot be started without recreating it, because its SSH agent socket is gone. Run 'ai-sandbox ${SANDBOX_NAME} fix-ssh', or re-run with --yes to recreate it." >&2
+        return 1
+    fi
+    if [ "${sidecar_will_drop}" = "true" ]; then
+        echo "Error: sandbox '${SANDBOX_NAME}' cannot be started without recreating it, because doing so would drop a capability its running docker-socket-proxy sidecar depends on. Re-run with --yes (or answer 'y') to recreate it with the dropped capability." >&2
+        return 1
+    fi
+    START_UP_MODE=keep
+    return 0
+}
+
+# Run this start/enter invocation's `docker compose up -d` in the mode
+# start_consent_gate() (above) chose, then record the applied mount state
+# where (and only where) this `up -d` actually applied it.
+#
+# $1 -- START_UP_MODE: plain | recreate | keep.
+#
+# plain/recreate: `up -d --remove-orphans`, then _vo_write_mounts_state().
+# keep: `up -d --no-recreate --remove-orphans`, then a notice (plain echo to
+#   stderr, so --quiet does not hide it) that the changes were not applied.
+#   _vo_write_mounts_state() is deliberately skipped (followup fism's
+#   write-after-success rule): the container kept its creation-time binds,
+#   so recording this invocation's computed mount set would record binds
+#   that were never applied.
+#
+# --remove-orphans (followup iLwl): this invocation's own resolved
+# composition can legitimately drop a capability that adds a sidecar
+# container/network (e.g. docker-compose.proxy.yaml's docker-socket-proxy) --
+# most notably an explicit `start --profile <non-docker>` against a
+# docker-capable instance, which should_force_proxy_label_fallback() lets
+# through rather than silently reverting (the "explicit invocation always
+# wins" rule, docs/architecture.md). Without --remove-orphans, `up -d` only
+# warns ("Found orphan containers") and leaves the dropped sidecar running,
+# orphaned outside every compose file this invocation passes. With it, the
+# whole compose project's container set follows this invocation's
+# composition.
+#
+# Called as a plain statement (never inside `||`/`&&`/`if`) so the caller's
+# `set -e` still aborts on a failed `up -d` before the mounts-state write.
+function start_compose_up() {
+    local mode="$1"
+    if [ "${mode}" = "keep" ]; then
+        docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} up -d --no-recreate --remove-orphans
+        echo "Notice: the requested or detected configuration changes were NOT applied; sandbox '${SANDBOX_NAME}' was started as it was created. Re-run with --yes (or answer 'y') to recreate it with the changes." >&2
+        return 0
+    fi
+    docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} up -d --remove-orphans
+    # `${MOUNTS_STATE_FILE:-}`-gated (nounset-safe): always set in a real
+    # invocation (assembled in src/index.sh before command dispatch); the
+    # guard only matters to a unit test exercising this in isolation.
+    if [ -n "${MOUNTS_STATE_FILE:-}" ]; then
+        _vo_write_mounts_state "${MOUNTS_STATE_FILE}"
+    fi
 }
 
 # instance_cache_dir: echo the per-instance host cache directory that holds

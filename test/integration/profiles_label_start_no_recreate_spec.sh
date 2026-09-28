@@ -46,6 +46,7 @@ Describe 'A bare start does not recreate a profile-created instance (regression:
   state_dir="${TMPDIR:-/tmp}/${instance_name}.state"
   id_before_running_start_file="${state_dir}/id-before-running-start"
   id_before_stop_start_file="${state_dir}/id-before-stop-start"
+  created_before_stop_start_file="${state_dir}/created-before-stop-start"
 
   create_instance() {
     mkdir -p "${state_dir}"
@@ -70,6 +71,10 @@ Describe 'A bare start does not recreate a profile-created instance (regression:
 
   container_id() {
     docker inspect -f '{{.Id}}' "${container_name}" 2>/dev/null
+  }
+
+  container_created() {
+    docker inspect -f '{{.Created}}' "${container_name}" 2>/dev/null
   }
 
   profiles_label() {
@@ -115,6 +120,13 @@ Describe 'A bare start does not recreate a profile-created instance (regression:
   Describe 'a bare start after an explicit stop'
     capture_id_before_stop_start() {
       container_id > "${id_before_stop_start_file}"
+      # .Created, alongside .Id: phase-01/001 (stopped-start identity specs)
+      # extends this example so it asserts .Created too, not just .Id -- the
+      # sharper of the two signals for "not recreated" (a stop/start cycle
+      # changes .State.StartedAt but never .Created unless the container is
+      # genuinely recreated; see plan/notes/root-cause-investigation.md's Q1
+      # snapshot diff for A).
+      container_created > "${created_before_stop_start_file}"
     }
     BeforeAll 'capture_id_before_stop_start'
 
@@ -138,6 +150,10 @@ Describe 'A bare start does not recreate a profile-created instance (regression:
 
     It 'leaves the container ID unchanged (not recreated)'
       The value "$(container_id)" should eq "$(cat "${id_before_stop_start_file}")"
+    End
+
+    It 'leaves the container .Created unchanged (not recreated)'
+      The value "$(container_created)" should eq "$(cat "${created_before_stop_start_file}")"
     End
 
     It 'produces no Compose "Recreate" for the ai-sandbox service'
