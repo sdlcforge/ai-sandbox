@@ -54,3 +54,10 @@ Make the README's CLI reference and flag tables, `--help`, and the parser agree,
 - After fixing the README examples and tables.
 - After the `src/help.sh` changes.
 - After adding the unit guards.
+
+## Status
+
+- Outcome: succeeded (2026-09-28).
+- README CLI reference, Flags (with placement rule and per-verb applicability), and new Exit codes subsection rewritten from `src/options.sh`; the two broken examples now use `enter`.
+- `src/help.sh`: shared "Config options" block, `stop` reworded, `AI_SANDBOX_START_READY_TIMEOUT` added; Flow-probed headings unchanged.
+- New guards: `test/unit/help_parity_spec.sh`. `make build`, `make lint`, and the full `test/unit/ai_sandbox_spec.sh` (770 examples, 0 failures) pass.

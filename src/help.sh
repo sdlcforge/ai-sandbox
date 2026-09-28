@@ -18,24 +18,9 @@ Usage:
 
 Global commands:
   instances ls                       List all managed sandbox instances.
-  instances create <name> [options]  Create and start a new sandbox instance. Options:
-                                       --profile <name>   Compose a named profile. Repeatable.
-                                       --mode <mode>      Override mode: mirror or static.
-                                       --no-isolate-config  Share host ~/.config (read-write).
+  instances create <name> [options]  Create and start a new sandbox instance. Options: the Config
+                                     options below, plus:
                                        --enter            Open a shell after creating.
-                                       --add-marketplace <ref>  Register a plugin marketplace (https:// or
-                                                          file://). Repeatable; file:// paths are auto-
-                                                          mounted read-only into the container.
-                                       --enable-plugin <name>  Enable a named plugin from any registered
-                                                          marketplace. Repeatable.
-                                       --enable-all       Enable all plugins from the last marketplace.
-                                       --allow-egress <host-or-ip-or-cidr>:<port>  Allow outbound
-                                                          traffic to an additional host/IP/CIDR on the
-                                                          given port. Repeatable.
-                                       --clean            Start with no host ~/.claude bind-mount, no
-                                                          ~/.config overlay, and no plugin dir mounts.
-                                                          Implies static mode. Container gets a fresh
-                                                          empty ~/.claude; Claude Code is still installed.
   profiles ls                        List all available profiles.
   profiles create <name> [options]   Scaffold a new profile YAML by auto-discovering skills,
                                       hooks, and agents. Options:
@@ -50,7 +35,7 @@ Global commands:
 Per-instance commands (ai-sandbox <name> <command>):
   enter              Start the container (if needed) and open a shell. (default)
   start              Start in the background; do not attach.
-  stop               Pause the container (preserves it and its labels).
+  stop               Stop the container (preserved; restart with start/enter).
   delete             Remove the container (docker compose down). For a name that
                      resolves to a profile instead, removes its YAML file (e.g.
                      'ai-sandbox <profile-name> delete').
@@ -69,7 +54,24 @@ Per-instance commands (ai-sandbox <name> <command>):
   root-exec <cmd>    Run <cmd> inside the container as root.
   <other>            Forwarded to docker compose (e.g. 'logs -f', 'exec').
 
-Options (global):
+Config options (instances create, and per-instance start/enter/up; go AFTER the
+command word or the instance name, e.g. 'ai-sandbox enter --no-isolate-config'):
+  --profile <name>   Compose a named profile. Repeatable.
+  --mode <mode>      Override mode: mirror or static.
+  --no-isolate-config  Share host ~/.config (read-write).
+  --static-playground  Give ~/playground a copy-on-write overlay (writes stay in the container).
+  --add-marketplace <ref>  Register a plugin marketplace (https:// or file://). Repeatable;
+                     file:// paths are auto-mounted read-only into the container.
+  --enable-plugin <name>  Enable a named plugin from any registered marketplace. Repeatable.
+  --enable-all       Enable all plugins from the last marketplace.
+  --allow-egress <host-or-ip-or-cidr>:<port>  Allow outbound traffic to an additional
+                     host/IP/CIDR on the given port. Repeatable.
+  --add-host <name>:<ip>  Add an /etc/hosts entry (IPv4) to the container. Repeatable.
+  --clean            Start with no host ~/.claude bind-mount, no ~/.config overlay, and no
+                     plugin dir mounts. Implies static mode. Container gets a fresh empty
+                     ~/.claude; Claude Code is still installed.
+
+Options (global; also accepted before the command word):
   --force            Bypass host plugin-conflict pre-flight. Same as AI_SANDBOX_SKIP_PLUGIN_CHECK=1.
   -y, --yes          Skip confirmation prompts before stopping or recreating a container.
   -q, --quiet        Suppress informational output and notices (errors still print).
@@ -83,6 +85,8 @@ Options (detail only):
 Environment:
   AI_SANDBOX_SKIP_PLUGIN_CHECK=1       Same as --force.
   AI_SANDBOX_CLAUDE_TOKEN_FILE=<path>  Path to file containing a claude setup-token.
+  AI_SANDBOX_START_READY_TIMEOUT=<s>   Seconds start/enter/up/create wait for the container to finish
+                                       initializing (default 300).
 
 Exit codes:
   0  Success.
