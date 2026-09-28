@@ -198,3 +198,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: CLAUDE.md conventions (qecho/QUIET) do not yet mention notice(), QUIET_REQUESTED or -v; leave for phase-02 doc-updates.
+    - title: help_parity_spec covers long flags only; shor
+      id: 8rIb
+      date: "2026-09-28"
+      tags:
+        - type:ambiguity
+        - plan/phase:cli-sanity
+        - plan/slug:cli-sanity
+        - priority:unspecified
+        - effort:unspecified
+      text: help_parity_spec covers long flags only; short-flag help text (-y, -q, -v, -h) is not machine-checked.
