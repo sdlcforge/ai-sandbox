@@ -1892,7 +1892,7 @@ function is_build_stale() {
 
 function ensure_image() {
     if ! docker image inspect "${AI_SANDBOX_IMAGE_TAG}" >/dev/null 2>&1; then
-        notice "Image ${AI_SANDBOX_IMAGE_TAG} not found, building... (the first build can take several minutes)"
+        notice "Image not found, building ${AI_SANDBOX_IMAGE_TAG}... (the first build can take several minutes)"
         # do_build()'s own `docker compose build` prints its buildkit
         # progress straight to stdout with no QUIET awareness of its own
         # (confirmed via a live `start --quiet` stdout capture during the

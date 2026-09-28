@@ -614,7 +614,7 @@ Describe 'ai-sandbox.sh'
       SSH_AUTH_SOCK="/tmp/ssh"
       When call ensure_image
       # notice()/qecho() write to stderr, not stdout (followup DfUj).
-      The error should include 'Image ai-sandbox:profile-test not found, building'
+      The error should include 'Image not found, building ai-sandbox:profile-test'
       The error should include 'several minutes'
       The variable built should eq true
     End
