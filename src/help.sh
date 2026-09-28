@@ -70,5 +70,15 @@ Options (detail only):
 Environment:
   AI_SANDBOX_SKIP_PLUGIN_CHECK=1       Same as --force.
   AI_SANDBOX_CLAUDE_TOKEN_FILE=<path>  Path to file containing a claude setup-token.
+
+Exit codes:
+  0  Success.
+  1  General runtime failure (also: a declined confirmation prompt).
+  2  Usage error (bad or misplaced flag, bad value or name, unknown name or sub-verb).
+  3  Precondition not met (host plugin conflict, Docker daemon unavailable).
+  4  Reserved: the instance is not running (not emitted yet).
+  5  The container failed to finish initializing (readiness timeout or halt).
+  'detail --test-check' exits 0 if startable, 1 otherwise.
+  user-exec, root-exec, and docker compose passthrough return the forwarded command's own status.
 EOF
 }

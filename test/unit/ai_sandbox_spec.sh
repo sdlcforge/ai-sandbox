@@ -4272,6 +4272,56 @@ MOCK_DOCKER
     End
   End
 
+  Describe 'exit-code contract (audit finding M13)'
+    It 'defines the documented AI_SANDBOX_EXIT_* constants'
+      The variable AI_SANDBOX_EXIT_FAILURE should eq 1
+      The variable AI_SANDBOX_EXIT_USAGE should eq 2
+      The variable AI_SANDBOX_EXIT_PRECONDITION should eq 3
+      The variable AI_SANDBOX_EXIT_NOT_RUNNING should eq 4
+      The variable AI_SANDBOX_EXIT_NOT_READY should eq 5
+    End
+
+    It 'exits AI_SANDBOX_EXIT_USAGE (2) on an unrecognized instances sub-verb, message unchanged'
+      When run parse_options instances bogus
+      The status should eq 2
+      The stderr should include "'instances bogus' is not a recognized command"
+    End
+
+    It 'exits AI_SANDBOX_EXIT_USAGE (2) on a name that is not a known instance or profile, message unchanged'
+      docker() { return 0; }
+      profile_exists() { return 1; }
+      When run parse_options ghostname detail
+      The status should eq 2
+      The stderr should include 'is not a known instance or profile'
+    End
+
+    It 'exits AI_SANDBOX_EXIT_USAGE (2) on a removed flag (--docker), message unchanged'
+      When run parse_options instances create mybox --docker
+      The status should eq 2
+      The stderr should include '--profile docker'
+    End
+
+    It 'exits AI_SANDBOX_EXIT_USAGE (2) on an unknown pre-command flag'
+      When run parse_options --bogus
+      The status should eq 2
+      The stderr should include "is not one of ai-sandbox's pre-command options"
+    End
+
+    It 'exits AI_SANDBOX_EXIT_NOT_READY (5) from fix_ssh() when the readiness wait fails'
+      SANDBOX_NAME="test"
+      COMPOSE_FILES="-f docker-compose.yaml"
+      COMPOSE_PROJECT="ai-sandbox-test"
+      SSH_AUTH_SOCK="/tmp/agent.sock"
+      QUIET=1
+      ssh_preflight() { return 0; }
+      reset_firewall_handshake() { :; }
+      docker() { return 0; }
+      wait_for_container_ready() { return 1; }
+      When call fix_ssh
+      The status should eq 5
+    End
+  End
+
   Describe 'parse_options() — instances noun'
     # "instances ls" -> CMD=instances-ls (with empty SANDBOX_NAME) is already
     # covered by the 'routes "instances ls" to CMD=instances-ls...' It block

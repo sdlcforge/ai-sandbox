@@ -134,7 +134,7 @@ function validate_sandbox_name() {
     local name="$1"
     if [[ ! "${name}" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
         echo "Error: sandbox name '${name}' is invalid — must start with a lowercase letter or digit and contain only lowercase letters, digits, hyphens, and underscores" 1>&2
-        exit 1
+        exit "${AI_SANDBOX_EXIT_USAGE}"
     fi
 }
 
@@ -149,7 +149,7 @@ function check_reserved_name() {
     for rn in ${reserved_names}; do
         if [ "${name}" = "${rn}" ]; then
             echo "Error: '${name}' is a reserved name and cannot be used as a sandbox name" 1>&2
-            exit 1
+            exit "${AI_SANDBOX_EXIT_USAGE}"
         fi
     done
 }
@@ -449,7 +449,7 @@ function parse_options() {
         # the plain invalid-name error stays the accurate diagnosis there.
         if [ "${opts_terminated}" != "true" ] && [[ "${first_arg}" == -* ]]; then
             echo "Error: '${first_arg}' is not one of ai-sandbox's pre-command options (--force, --yes/-y, --quiet/-q, --help/-h, --) — ai-sandbox's own pre-command option scanning ends at the first non-option token, and '${first_arg}' was read there as a sandbox name or command word. Put ai-sandbox's own flags after the command word (e.g. 'ai-sandbox <name> <verb> ${first_arg}')." 1>&2
-            exit 1
+            exit "${AI_SANDBOX_EXIT_USAGE}"
         fi
 
         if [ "${first_arg}" = "ls" ]; then
@@ -471,7 +471,7 @@ function parse_options() {
             remaining=("${remaining[@]:1}")
             if [ "${#remaining[@]}" -eq 0 ]; then
                 echo "Error: 'instances' requires a sub-verb (ls or create)" 1>&2
-                exit 1
+                exit "${AI_SANDBOX_EXIT_USAGE}"
             fi
             local instances_verb="${remaining[0]}"
             remaining=("${remaining[@]:1}")
@@ -484,7 +484,7 @@ function parse_options() {
                     CMD="create"
                     if [ "${#remaining[@]}" -eq 0 ]; then
                         echo "Error: 'instances create' requires a sandbox name" 1>&2
-                        exit 1
+                        exit "${AI_SANDBOX_EXIT_USAGE}"
                     fi
                     SANDBOX_NAME="${remaining[0]}"
                     validate_sandbox_name "${SANDBOX_NAME}"
@@ -493,7 +493,7 @@ function parse_options() {
                     ;;
                 *)
                     echo "Error: 'instances ${instances_verb}' is not a recognized command (expected ls or create)" 1>&2
-                    exit 1
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
                     ;;
             esac
         elif [ "${first_arg}" = "profiles" ]; then
@@ -510,7 +510,7 @@ function parse_options() {
             remaining=("${remaining[@]:1}")
             if [ "${#remaining[@]}" -eq 0 ]; then
                 echo "Error: 'profiles' requires a sub-verb (ls or create)" 1>&2
-                exit 1
+                exit "${AI_SANDBOX_EXIT_USAGE}"
             fi
             local profiles_verb="${remaining[0]}"
             remaining=("${remaining[@]:1}")
@@ -523,7 +523,7 @@ function parse_options() {
                     CMD="profiles-create"
                     if [ "${#remaining[@]}" -eq 0 ]; then
                         echo "Error: 'profiles create' requires a profile name" 1>&2
-                        exit 1
+                        exit "${AI_SANDBOX_EXIT_USAGE}"
                     fi
                     SANDBOX_NAME="${remaining[0]}"
                     validate_sandbox_name "${SANDBOX_NAME}"
@@ -532,7 +532,7 @@ function parse_options() {
                     ;;
                 *)
                     echo "Error: 'profiles ${profiles_verb}' is not a recognized command (expected ls or create)" 1>&2
-                    exit 1
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
                     ;;
             esac
         else
@@ -680,7 +680,7 @@ function parse_options() {
                 i=$(( i + 1 ))
                 if [ "${i}" -ge "${#all_remaining[@]}" ]; then
                     echo "Error: --profile requires a profile name" 1>&2
-                    exit 1
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
                 fi
                 PROFILES+=("${all_remaining[${i}]}")
                 CONFIG_FLAGS_PROVIDED=true
@@ -689,26 +689,26 @@ function parse_options() {
                 i=$(( i + 1 ))
                 if [ "${i}" -ge "${#all_remaining[@]}" ]; then
                     echo "Error: --mode requires a value (mirror or static)" 1>&2
-                    exit 1
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
                 fi
                 MODE_OVERRIDE="${all_remaining[${i}]}"
                 if [ "${MODE_OVERRIDE}" != "mirror" ] && [ "${MODE_OVERRIDE}" != "static" ]; then
                     echo "Error: --mode must be 'mirror' or 'static' (got '${MODE_OVERRIDE}')" 1>&2
-                    exit 1
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
                 fi
                 CONFIG_FLAGS_PROVIDED=true
                 ;;
             --no-chromium)
                 echo "Error: --no-chromium has been removed. Chromium is opt-in via '--profile chromium'." 1>&2
-                exit 1
+                exit "${AI_SANDBOX_EXIT_USAGE}"
                 ;;
             --no-docker|-D)
                 echo "Error: --no-docker/-D has been removed. The Docker CLI is opt-in via '--profile docker'." 1>&2
-                exit 1
+                exit "${AI_SANDBOX_EXIT_USAGE}"
                 ;;
             --docker)
                 echo "Error: --docker has been removed. Use '--profile docker' instead." 1>&2
-                exit 1
+                exit "${AI_SANDBOX_EXIT_USAGE}"
                 ;;
             --no-isolate-config)
                 NO_ISOLATE_CONFIG=true
@@ -722,14 +722,14 @@ function parse_options() {
                 i=$(( i + 1 ))
                 if [ "${i}" -ge "${#all_remaining[@]}" ]; then
                     echo "Error: --add-marketplace requires a ref (https:// or file://)" 1>&2
-                    exit 1
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
                 fi
                 _ref="${all_remaining[${i}]}"
                 case "${_ref}" in
                     https://*|file://*) ;;
                     *)
                         echo "Error: --add-marketplace ref must start with https:// or file:// (got '${_ref}')" 1>&2
-                        exit 1
+                        exit "${AI_SANDBOX_EXIT_USAGE}"
                         ;;
                 esac
                 CLI_MARKETPLACES+=("${_ref}")
@@ -739,7 +739,7 @@ function parse_options() {
                 i=$(( i + 1 ))
                 if [ "${i}" -ge "${#all_remaining[@]}" ]; then
                     echo "Error: --enable-plugin requires a plugin name" 1>&2
-                    exit 1
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
                 fi
                 CLI_PLUGINS+=("${all_remaining[${i}]}")
                 CONFIG_FLAGS_PROVIDED=true
@@ -752,7 +752,7 @@ function parse_options() {
                 i=$(( i + 1 ))
                 if [ "${i}" -ge "${#all_remaining[@]}" ]; then
                     echo "Error: --allow-egress requires a spec (<host-or-ip-or-cidr>:<port>)" 1>&2
-                    exit 1
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
                 fi
                 _spec="${all_remaining[${i}]}"
                 # Reject anything but exactly one ':' up front -- this also
@@ -762,7 +762,7 @@ function parse_options() {
                 _colon_count="$(grep -o ':' <<< "${_spec}" | wc -l | tr -d ' ')"
                 if [ "${_colon_count}" -ne 1 ]; then
                     echo "Error: --allow-egress spec must contain exactly one ':' separating host from port (got '${_spec}')" 1>&2
-                    exit 1
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
                 fi
                 _egress_host="${_spec%%:*}"
                 _egress_port="${_spec##*:}"
@@ -773,11 +773,11 @@ function parse_options() {
                 # sites apply byte-for-byte the same rules.
                 if ! is_valid_egress_port "${_egress_port}"; then
                     echo "Error: --allow-egress port must be an integer 1-65535 (got '${_egress_port}' in '${_spec}')" 1>&2
-                    exit 1
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
                 fi
                 if ! is_valid_egress_host "${_egress_host}"; then
                     echo "Error: --allow-egress host part must be an IPv4 address, IPv4 CIDR, or hostname (got '${_egress_host}' in '${_spec}')" 1>&2
-                    exit 1
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
                 fi
                 CLI_ALLOW_EGRESS+=("${_spec}")
                 CONFIG_FLAGS_PROVIDED=true
@@ -786,7 +786,7 @@ function parse_options() {
                 i=$(( i + 1 ))
                 if [ "${i}" -ge "${#all_remaining[@]}" ]; then
                     echo "Error: --add-host requires a spec (<name>:<ip>)" 1>&2
-                    exit 1
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
                 fi
                 _spec="${all_remaining[${i}]}"
                 # Reject anything but exactly one ':' up front, matching the
@@ -794,7 +794,7 @@ function parse_options() {
                 _colon_count="$(grep -o ':' <<< "${_spec}" | wc -l | tr -d ' ')"
                 if [ "${_colon_count}" -ne 1 ]; then
                     echo "Error: --add-host spec must contain exactly one ':' separating name from ip (got '${_spec}')" 1>&2
-                    exit 1
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
                 fi
                 _add_host_name="${_spec%%:*}"
                 _add_host_ip="${_spec##*:}"
@@ -806,7 +806,7 @@ function parse_options() {
                 # sites apply byte-for-byte the same rules.
                 if ! is_valid_egress_hostname "${_add_host_name}"; then
                     echo "Error: --add-host name part must be a valid hostname (got '${_add_host_name}' in '${_spec}')" 1>&2
-                    exit 1
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
                 fi
                 # host.docker.internal is reserved: it is already the
                 # container's static host-gateway alias
@@ -822,11 +822,11 @@ function parse_options() {
                 # previously-saved config via is_valid_add_host_spec().
                 if is_reserved_add_host_name "${_add_host_name}"; then
                     echo "Error: --add-host name part 'host.docker.internal' is reserved -- it is already the container's static host-gateway alias and cannot be overridden via --add-host (got '${_spec}')" 1>&2
-                    exit 1
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
                 fi
                 if ! is_valid_ipv4_literal "${_add_host_ip}"; then
                     echo "Error: --add-host ip part must be an IPv4 address (got '${_add_host_ip}' in '${_spec}')" 1>&2
-                    exit 1
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
                 fi
                 CLI_ADD_HOST+=("${_spec}")
                 CONFIG_FLAGS_PROVIDED=true
@@ -915,7 +915,7 @@ function parse_options() {
     if [ -n "${SANDBOX_NAME_KIND}" ]; then
         if [ "${SANDBOX_NAME_KIND}" = "unknown" ]; then
             echo "Error: '${SANDBOX_NAME}' is not a known instance or profile" 1>&2
-            exit 1
+            exit "${AI_SANDBOX_EXIT_USAGE}"
         elif [ "${SANDBOX_NAME_KIND}" = "profile" ]; then
             local profile_verb_ok=false pc
             for pc in ${PROFILE_COMMANDS}; do
@@ -926,7 +926,7 @@ function parse_options() {
             done
             if [ "${profile_verb_ok}" != "true" ]; then
                 echo "Error: '${SANDBOX_NAME}' is a profile, not an instance — 'ai-sandbox ${SANDBOX_NAME} ${CMD}' is not supported for profiles; only detail/delete are allowed" 1>&2
-                exit 1
+                exit "${AI_SANDBOX_EXIT_USAGE}"
             fi
         fi
         # SANDBOX_NAME_KIND = "instance": every PER_INSTANCE_COMMANDS word,

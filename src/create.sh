@@ -98,7 +98,7 @@ function do_create() {
     # success message (step 7), so neither happens while the container is
     # still initializing or after it has already halted on a firewall
     # failure.
-    wait_for_container_ready || return 1
+    wait_for_container_ready || return "${AI_SANDBOX_EXIT_NOT_READY}"
 
     # --- 5. Warn if SSH mount is stale ---
     warn_if_ssh_mount_stale
