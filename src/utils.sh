@@ -1907,6 +1907,66 @@ function do_clean_images() {
     fi
 }
 
+# Remove only the images one instance used: each image named in "$@" (the
+# instance's container image and its current composition tag; empty and
+# duplicate arguments are ignored), skipping any that no longer exist and any
+# that another container (running or stopped) still references. Call this
+# after the instance's own container is gone, so it does not count as a user.
+# One stderr line per kept image names the container(s) using it. The removal
+# listing matches do_clean_images(): verbose (QUIET=0) only.
+function do_clean_instance_images() {
+    local img users seen=" "
+    local -a to_remove=()
+    for img in "$@"; do
+        [ -n "${img}" ] || continue
+        case "${seen}" in *" ${img} "*) continue ;; esac
+        seen="${seen}${img} "
+        docker image inspect "${img}" >/dev/null 2>&1 || continue
+        users="$(docker ps -a --filter "ancestor=${img}" --format '{{.Names}}' 2>/dev/null | paste -sd, - | sed 's/,/, /g' || true)"
+        if [ -n "${users}" ]; then
+            echo "Kept image ${img} (in use by ${users})." >&2
+            continue
+        fi
+        to_remove+=("${img}")
+    done
+    if [ "${#to_remove[@]}" -gt 0 ]; then
+        docker image rm -f "${to_remove[@]}" >/dev/null 2>&1 || true
+        if [ "${QUIET:-1}" = "0" ]; then
+            echo "deleted images:"
+            printf '  %s\n' "${to_remove[@]}"
+        fi
+    fi
+}
+
+# Gate for `clean --all`: prints every ai-sandbox:* image that would be
+# deleted (stderr), then asks "Delete these N images? [y/N]" on a TTY. -y
+# (AUTO_YES) skips the prompt. Without a TTY and without -y it refuses with a
+# hint and returns AI_SANDBOX_EXIT_PRECONDITION. Returns 1 on a declined
+# prompt, 0 to proceed (including when there are no images to delete).
+function confirm_clean_all_images() {
+    local images count answer
+    images="$(docker images --format '{{.Repository}}:{{.Tag}}' \
+        | awk -F: '$1 == "ai-sandbox" {print}' || true)"
+    [ -n "${images}" ] || return 0
+    count="$(printf '%s\n' "${images}" | wc -l | tr -d ' ')"
+    echo "Images to be deleted:" >&2
+    # shellcheck disable=SC2086 # intentional word-splitting across image tags
+    printf '  %s\n' ${images} >&2
+    if [ "${AUTO_YES:-false}" = "true" ]; then
+        return 0
+    fi
+    if [ ! -t 0 ]; then
+        echo "Error: refusing to delete ${count} images without confirmation: no TTY. Re-run with -y (e.g. 'ai-sandbox clean --all -y') to proceed." >&2
+        return "${AI_SANDBOX_EXIT_PRECONDITION}"
+    fi
+    printf 'Delete these %s images? [y/N] ' "${count}" >&2
+    read -r answer || answer=""
+    case "${answer}" in
+        y|Y|yes|YES) return 0 ;;
+        *) echo "Aborted." >&2; return 1 ;;
+    esac
+}
+
 # Clears the previous lifecycle's handshake-protocol files
 # (expected-token/applied/applied-ipv6) -- and, since followup fFSX, the
 # launcher's cont-init-chain completion marker (boot-complete, written by
