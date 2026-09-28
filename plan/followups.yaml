@@ -63,15 +63,6 @@ items:
         - effort:unspecified
         - plan/phase:firewall-enforcement
       text: '[phase-01-firewall-enforcement/001-author-failing-egress-test.md] Design note: only the disallowed-host probe in the new firewall test is gated by AI_SANDBOX_SKIP_EGRESS_NET; the new allowed-host-reachable probe is also network-dependent but has no opt-out, unlike the existing SSH-auth test''s pattern. Worth reconsidering if a genuinely network-isolated CI runner is ever used. (test/integration/container_spec.sh)'
-    - title: 'Generated-file manual edit: make/60-test.inte'
-      id: ZTNl
-      date: "2026-07-26"
-      tags:
-        - type:ambiguity
-        - plan/phase:test-isolation-foundation
-        - priority:unspecified
-        - effort:unspecified
-      text: 'Generated-file manual edit: make/60-test.integration-bash.mk was hand-edited to add the HOME= staging prefix to its two recipe lines. The file''s header/footer are intact but its trailing ''# @sdlcforge/gen-make hash: 305f7ef684ee'' comment is now stale/mismatched against the manual edit. A future gen-make regeneration will not know about this customization and could silently drop the wiring — whoever next regenerates make/ needs to reapply this two-line change.'
     - title: Staged-HOME fixture fixed path symlink risk
       id: fkD2
       date: "2026-07-25"
