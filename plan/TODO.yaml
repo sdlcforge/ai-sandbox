@@ -56,3 +56,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 6
+          slug: add-verbose-flag-and-build-notice
+          title: Add Verbose Flag And Build Notice
+          path: phase-01-cli-sanity/006-add-verbose-flag-and-build-notice.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
