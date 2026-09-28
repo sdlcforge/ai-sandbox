@@ -28,7 +28,7 @@ phases:
             branch: plan/cli-sanity-01-002
             commit:
                 - b771367
-            merge: null
+            merge: 8d1fe900d8ad0d3d82ae1e0f6688513472ce78f9
         - number: 3
           slug: add-version-flag
           title: Add Version Flag
