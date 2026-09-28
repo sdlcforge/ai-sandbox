@@ -41,6 +41,13 @@ MARKER="${MARKER_DIR}/boot-complete"
 # The marker directory already exists, mode 0700 (03-init-firewall creates
 # it before this stage's gate can ever pass); mkdir -p is defensive.
 mkdir -p "${MARKER_DIR}"
+
+# Remove any planted symlink at this path rather than following it (`: >`
+# would otherwise write through a symlink to wherever it points). The
+# reader side (wait_for_container_ready()'s marker-freshness check,
+# src/utils.sh) independently rejects a non-regular-file marker; this is
+# the producer-side half of the same hardening (followup ZaSa).
+rm -f "${MARKER}"
 if ! : > "${MARKER}"; then
   echo "warn: could not write ${MARKER}; 'ai-sandbox <name> start'/'enter' will wait out its full readiness timeout instead of detecting this completed boot" >&2
   exit 0
