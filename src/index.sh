@@ -99,6 +99,11 @@ if [ "${CMD}" = "help" ]; then
     exit 0
 fi
 
+if [ "${CMD}" = "version" ]; then
+    print_version || exit 1
+    exit 0
+fi
+
 if [ "${CMD}" = "kill-local-ai" ]; then
     require_tools jq
     kill_local_ai "${ARGS[@]+"${ARGS[@]}"}"
@@ -146,13 +151,7 @@ if [ "${CMD}" != "detail" ]; then
 fi
 
 # --- Phase: resolve script dir / project root (follows symlinks) ---
-SOURCE="${BASH_SOURCE[0]}"
-while [ -L "$SOURCE" ]; do
-    DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
-    SOURCE="$(readlink "$SOURCE")"
-    [[ $SOURCE != /* ]] && SOURCE="$DIR/$SOURCE"
-done
-SCRIPT_DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+SCRIPT_DIR="$(resolve_script_dir "${BASH_SOURCE[0]}")"
 PROJECT_ROOT="$(cd -P "${SCRIPT_DIR}/.." && pwd)"
 
 # --- Phase: restore saved config for every per-instance command except create (no config flags) ---

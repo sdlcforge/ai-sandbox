@@ -40,9 +40,9 @@
 # forwarding verb never needs it.
 #
 # The Phase 1 prescan is bounded: it consumes only its own four flags
-# (`--force`, `--yes`/`-y`, `--quiet`/`-q`, `--help`/`-h`) plus `--`, and
+# (`--force`, `--yes`/`-y`, `--quiet`/`-q`, `--help`/`-h`, `--version`) plus `--`, and
 # stops at the first token that is none of those -- for a per-instance
-# invocation, `<name>`. Those same four flags are therefore also accepted by
+# invocation, `<name>`. Those same flags are therefore also accepted by
 # the Phase 3 post-command scan, so every non-forwarding verb keeps the flag
 # surface it has always had (`<name> delete --force`, `<name> stop -q`,
 # `<name> --help`, ...). Between a sandbox name and its verb they keep working
@@ -369,6 +369,9 @@ function parse_options() {
             --help|-h)
                 CMD="help"
                 ;;
+            --version)
+                CMD="version"
+                ;;
             --)
                 # End of ai-sandbox's own options, universally. The remaining
                 # tokens are still operands (Phase 2 resolves `<name>` and the
@@ -392,8 +395,8 @@ function parse_options() {
     # We collect remaining positional args here, then process them below.
     local positional=("$@")
 
-    # If --help/-h was already set via leading flag, nothing else to do for CMD
-    if [ "${CMD}" = "help" ]; then
+    # If --help/-h or --version was already set via leading flag, nothing else to do for CMD
+    if [ "${CMD}" = "help" ] || [ "${CMD}" = "version" ]; then
         export SANDBOX_NAME SANDBOX_NAME_KIND SANDBOX_PROFILES CMD ARGS PROFILES MODE_OVERRIDE \
                NO_ISOLATE_CONFIG STATIC_PLAYGROUND CONFIG_FLAGS_PROVIDED AUTO_YES ENTER_AFTER_CREATE \
                STATUS_JSON STATUS_TEST_CHECK CLEAN_ALL QUIET \
@@ -450,7 +453,7 @@ function parse_options() {
         # (still invalid) operand rather than a mis-placed ai-sandbox flag, so
         # the plain invalid-name error stays the accurate diagnosis there.
         if [ "${opts_terminated}" != "true" ] && [[ "${first_arg}" == -* ]]; then
-            echo "Error: '${first_arg}' is not one of ai-sandbox's pre-command options (--force, --yes/-y, --quiet/-q, --help/-h, --) — ai-sandbox's own pre-command option scanning ends at the first non-option token, and '${first_arg}' was read there as a sandbox name or command word. Put ai-sandbox's own flags after the command word (e.g. 'ai-sandbox <name> <verb> ${first_arg}')." 1>&2
+            echo "Error: '${first_arg}' is not one of ai-sandbox's pre-command options (--force, --yes/-y, --quiet/-q, --help/-h, --version, --) — ai-sandbox's own pre-command option scanning ends at the first non-option token, and '${first_arg}' was read there as a sandbox name or command word. Put ai-sandbox's own flags after the command word (e.g. 'ai-sandbox <name> <verb> ${first_arg}')." 1>&2
             exit "${AI_SANDBOX_EXIT_USAGE}"
         fi
 
@@ -619,9 +622,10 @@ function parse_options() {
     # Everything Phase 2 did not consume as a name / noun / verb, including
     # flags that preceded the command word inside the per-instance shape.
     local all_remaining=("${remaining[@]+"${remaining[@]}"}")
-    # Set when `--help`/`-h` is seen in ai-sandbox's own option space; handled
-    # after the loop so the short-circuit is expressed once (see below).
+    # Set when `--help`/`-h` or `--version` is seen in ai-sandbox's own option space;
+    # handled after the loop so the short-circuit is expressed once (see below).
     local help_requested=false
+    local version_requested=false
     local i=0
     while [ "${i}" -lt "${#all_remaining[@]}" ]; do
         local rarg="${all_remaining[${i}]}"
@@ -676,6 +680,14 @@ function parse_options() {
                 # `<name> user-exec claude --help` keeps --help for `claude`.
                 CMD="help"
                 help_requested=true
+                break
+                ;;
+            --version)
+                # ai-sandbox's own version, same as a pre-command `--version`.
+                # Stop scanning immediately, matching --help's behavior.
+                # Unreachable past the boundary.
+                CMD="version"
+                version_requested=true
                 break
                 ;;
             --profile)
@@ -891,14 +903,15 @@ function parse_options() {
         i=$(( i + 1 ))
     done
 
-    # `--help`/`-h` seen in ai-sandbox's own option space resolves to the
-    # global help command, with no instance context -- byte-identical to what
-    # `ai-sandbox --help` has always produced, so `ai-sandbox <name> --help`
-    # keeps printing help rather than resolving/verb-gating <name>. Clearing
-    # SANDBOX_NAME_KIND also makes Phase 3.5's verb-gating a no-op below, which
-    # is what keeps `ai-sandbox <unknown-name> --help` printing help instead of
-    # erroring, as it does today.
-    if [ "${help_requested}" = "true" ]; then
+    # `--help`/`-h` or `--version` seen in ai-sandbox's own option space
+    # resolves to the global help/version command, with no instance context --
+    # byte-identical to what `ai-sandbox --help` has always produced, so
+    # `ai-sandbox <name> --help` keeps printing help rather than
+    # resolving/verb-gating <name>. Clearing SANDBOX_NAME_KIND also makes
+    # Phase 3.5's verb-gating a no-op below, which is what keeps
+    # `ai-sandbox <unknown-name> --help` printing help instead of erroring, as
+    # it does today.
+    if [ "${help_requested}" = "true" ] || [ "${version_requested}" = "true" ]; then
         SANDBOX_NAME=""
         SANDBOX_NAME_KIND=""
         ARGS=()
