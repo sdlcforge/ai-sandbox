@@ -18,7 +18,7 @@ phases:
             branch: plan/cli-sanity-01-001
             commit:
                 - 2bcb54b
-            merge: null
+            merge: cd06966f97487458712b4e4115cf1edba0101bed
         - number: 2
           slug: narrow-host-ai-process-matcher
           title: Narrow Host AI Process Matcher
