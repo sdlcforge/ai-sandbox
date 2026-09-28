@@ -998,9 +998,17 @@ elif [ "${CMD}" == "delete" ]; then
     qecho "Sandbox '${SANDBOX_NAME}' deleted."
 
 elif [ "${CMD}" == "clean" ]; then
+    # `clean --all`: list + confirm (or refuse without a TTY) BEFORE anything,
+    # including this instance's teardown, is removed.
+    if [ "${CLEAN_ALL:-false}" = "true" ]; then
+        confirm_clean_all_images || exit $?
+    fi
     if is_container_running; then
         confirm_stop_running "stop and delete the running sandbox" || exit 1
     fi
+    # Read the image this instance's container runs BEFORE `compose down`
+    # removes the container; empty when the container does not exist.
+    _clean_container_image="$(docker inspect -f '{{.Config.Image}}' "$(sandbox_container_name)" 2>/dev/null || true)"
     docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} down
     # See the `delete` arm above for why these are targeted rather than
     # `down -v`, and for why stdout is suppressed alongside stderr here (task
@@ -1024,7 +1032,11 @@ elif [ "${CMD}" == "clean" ]; then
     remove_claude_credentials_state
     # See the `delete` arm above for the followup 5bp3(a) rationale.
     remove_instance_cache_dir
-    do_clean_images
+    if [ "${CLEAN_ALL:-false}" = "true" ]; then
+        do_clean_images
+    else
+        do_clean_instance_images "${_clean_container_image}" "${AI_SANDBOX_IMAGE_TAG}"
+    fi
 else
     # Unrecognized verb -- forwards to `docker compose <word>` untouched.
     # Not a FORWARDING_VERBS member itself (that table only names
