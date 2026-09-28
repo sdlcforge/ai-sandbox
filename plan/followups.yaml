@@ -168,3 +168,13 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: Task 009 (README/help reconciliation) and phase-02 architecture docs should mention `kill-local-ai [--dry-run] [-y]` and exit codes 2/3; README, docs/architecture.md and CLAUDE.md still describe the old non-interactive kill-local-ai behavior.
+    - title: test/destructive/clean_spec.sh was not run (r
+      id: X7vx
+      date: "2026-09-28"
+      tags:
+        - type:ambiguity
+        - plan/phase:cli-sanity
+        - plan/slug:cli-sanity
+        - priority:unspecified
+        - effort:unspecified
+      text: test/destructive/clean_spec.sh was not run (requires interactive `make test.destructive`, which deletes docker images); run it manually before release to confirm clean and clean --all behavior against real docker.
