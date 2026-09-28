@@ -193,16 +193,6 @@ items:
         - plan/slug:decided-followups
         - effort:unspecified
       text: '[minor, phase-02 gate re-run] wait_for_container_ready() (src/utils.sh) runs a separate docker exec test -f followed by _boot_complete_marker_is_current()''s own docker exec for every poll iteration while a stale-but-present marker persists across polls (bounded by AI_SANDBOX_START_READY_TIMEOUT, default 300s) - doubling Docker API round trips during that window versus the pre-freshness-check cost. The idempotent fast path (fresh marker on iteration 1) is unaffected. Recommendation: fetch started_at once unconditionally at the top of the function (not gated on marker presence) and combine the existence+freshness check into one docker exec per iteration, e.g. `test -f "$1" && marker_epoch=$(stat -c %Y "$1") && started_epoch=$(date -d "$2" +%s) && [ "$marker_epoch" -ge "$started_epoch" ]`, passing values positionally as the current code already does.'
-    - title: Redundant jq spawns in mounts rendering
-      id: F81L
-      date: "2026-09-23"
-      tags:
-        - type:optimization
-        - priority:low
-        - plan/phase:phase-02-decided-followup-fixes
-        - plan/slug:decided-followups
-        - effort:unspecified
-      text: '[suggestion, phase-02 gate re-run] Two cold-path (admin-command-only) spots spawn more jq processes than needed over small, already-in-memory JSON: (1) src/status.sh''s _render_status_human() mounts block runs jq four separate times over the same mounts_state_json (two `... | length` gating calls plus two `-r` row-extraction calls) - derive the gating booleans from whether the already-extracted TSV rows are non-empty instead of two extra length calls. (2) src/volume-override.sh''s _vo_write_mounts_state() spawns one `jq -n` per effective/dropped mount entry inside a bash for loop, then a final `jq -s ''.''` to assemble the array, instead of building each array with a single jq invocation over the parallel bash arrays. Both are negligible in absolute cost given typical mount-list sizes; recorded for a future cleanup pass, not urgent.'
     - title: Further hardening of boot-complete marker
       id: ZaSa
       date: "2026-09-23"
