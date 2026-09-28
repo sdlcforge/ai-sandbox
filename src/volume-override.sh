@@ -83,10 +83,16 @@
 # nothing depends on it, since no two winners can now share a destination
 # and Docker applies nested binds parent-before-child regardless of order.
 #
-# The dedup key is the normalized destination path (_vo_normalize_dst()):
-# duplicate separators collapsed, `.`/`..` resolved, trailing separator
-# stripped except for `/`. A collision identical to the winner in source path
-# and read-only mode is dropped silently (no information lost); a differing
+# The dedup key is the normalized destination path (_vo_normalize_dst()),
+# additionally passed through _vo_resolve_container_alias() (followup vZba)
+# so that two mounts naming the same effective container path through one of
+# the base image's own directory symlinks (e.g. `/var/run/myapp` and
+# `/run/myapp`) collide too: duplicate separators collapsed, `.`/`..`
+# resolved, trailing separator stripped except for `/`, then a fixed,
+# base-image-specific alias table applied -- see _vo_resolve_container_alias()
+# below for why this is a hardcoded table and not host-filesystem symlink
+# resolution. A collision identical to the winner in source path and
+# read-only mode is dropped silently (no information lost); a differing
 # collision is dropped with a warning naming both sources so a silently
 # discarded (or downgraded) mount -- the pre-existing defect this dedup rule
 # fixes -- is never silent again. See "What a collision does today" in the
@@ -103,11 +109,18 @@
 
 # Normalizes an absolute (or relative) destination path for the mount dedup
 # key: collapses duplicate '/' separators, resolves '.'/'..' segments, and
-# strips a trailing separator except for the root itself. Symlinks are never
-# resolved -- the destination is a container path, and resolving it against
-# the host filesystem would be meaningless (docs/ai-sandbox-profiles-spec.md,
-# "Deduplication"). Bash-3.2-safe: no associative arrays, no negative array
-# indices (`unset` targets a computed non-negative index instead).
+# strips a trailing separator except for the root itself. Does NOT resolve
+# symlinks itself -- the destination is a container path, and resolving it
+# against the *host* filesystem would be meaningless (docs/ai-sandbox-
+# profiles-spec.md, "Deduplication"; this script's own host may not even
+# share the container's directory layout, e.g. macOS's unrelated
+# `/var` -> `/private/var` symlink). _vo_claim_mount() below additionally
+# runs this function's output through _vo_resolve_container_alias() for the
+# dedup key specifically, which is a fixed table of the *container* base
+# image's own directory symlinks, not host-filesystem resolution (followup
+# vZba) -- see that function's own comment. Bash-3.2-safe: no associative
+# arrays, no negative array indices (`unset` targets a computed non-negative
+# index instead).
 function _vo_normalize_dst() {
     local path="$1"
     local abs=""
@@ -145,6 +158,47 @@ function _vo_normalize_dst() {
     printf '%s' "${joined}"
 }
 
+# Resolves a normalized destination path through the container base image's
+# own directory symlinks, for the mount-dedup key ONLY -- the emitted `dst`
+# itself is never rewritten (see _vo_claim_mount()'s emission of the
+# caller's original ${dst}, unchanged, below). Mirrors bin/profile-
+# installer.js's CONTAINER_DIR_SYMLINKS table and resolveContainerAliases()
+# algorithm exactly, and for the same reason that function gives: Linux
+# mount(2) resolves a bind-mount target through symlinks in every path
+# component, so a `dst` of `/var/run/myapp` actually lands at `/run/myapp`
+# inside the container, identical to a second mount source that named
+# `/run/myapp` directly -- and without this, those two would collide only by
+# accident of spelling, not by the effective container path they name
+# (followup vZba: previously the two would both be emitted and silently
+# stack rather than being deduped with a warning).
+#
+# Deliberately a fixed table of the *container* base image's own aliases
+# (docker/Dockerfile.base: FROM ubuntu:latest, standard Debian/Ubuntu
+# base-files FHS layout) -- NOT a host-filesystem realpath/readlink: this
+# script runs on the host (macOS-first, see CLAUDE.md) generating a compose
+# override before the container (or even its filesystem) exists, so there is
+# nothing on the host to resolve against, and the host's own unrelated
+# symlinks (e.g. macOS's `/var` -> `/private/var`) would produce an actively
+# wrong answer, not merely a missing one, if used instead. Audited against
+# the built image the same way bin/profile-installer.js's table comment
+# documents: `/var/run` -> `/run` and `/var/lock` -> `/run/lock` are the only
+# base-files directory symlinks whose target could plausibly collide with
+# another declared mount; the image's other directory symlinks (`/bin`,
+# `/sbin`, `/lib` -> `/usr/*`) are not realistic mount-destination targets.
+# Table kept flat (no entry's target sits under another entry's link), same
+# constraint the JS-side table documents, so a single non-chaining pass
+# (this case statement) is sufficient.
+#
+# $1 an already-_vo_normalize_dst()-normalized destination path
+function _vo_resolve_container_alias() {
+    local path="$1"
+    case "${path}" in
+        /var/run|/var/run/*) printf '%s' "/run${path#/var/run}" ;;
+        /var/lock|/var/lock/*) printf '%s' "/run/lock${path#/var/lock}" ;;
+        *) printf '%s' "${path}" ;;
+    esac
+}
+
 # Claims a mount destination for the four-source dedup/precedence rule
 # described above. Callers MUST invoke this in precedence order (highest
 # first) -- precedence is expressed purely as "the first call for a given
@@ -166,6 +220,7 @@ function _vo_claim_mount() {
     local src="$1" dst="$2" ro="$3" label="$4"
     local dst_norm
     dst_norm="$(_vo_normalize_dst "${dst}")"
+    dst_norm="$(_vo_resolve_container_alias "${dst_norm}")"
 
     if [ "${#_VO_WIN_DST_NORM[@]}" -gt 0 ]; then
         local i
