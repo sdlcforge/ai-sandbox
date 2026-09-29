@@ -83,11 +83,13 @@ phases:
           slug: reduce-preflight-jq-spawns
           title: Reduce Preflight jq Spawns
           path: phase-01-plugin-safety-hardening/007-reduce-preflight-jq-spawns.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: Cut jq spawns 33->15 (classify) and 34->16 (check_plugin_safety) on a 10-plugin fixture (~366ms->~250ms) by reading each input file with one validating+extracting jq call; installPath map and official-marketplace verdict built once. Output/warnings identical across 29 comparison scenarios; no spec changes. make test.unit 1115/0.
           git:
-            branch: null
-            commit: []
+            branch: plan/plugin-safety-followups-01-007
+            commit:
+                - f9cb288
             merge: null
         - number: 8
           slug: update-user-docs
