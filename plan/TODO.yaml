@@ -145,7 +145,7 @@ phases:
           slug: fix-readme-installpath-wording
           title: Fix README InstallPath Wording
           path: phase-03-remediation-01/003-fix-readme-installpath-wording.md
-          done: false
+          done: true
           tier: haiku-med
           digest: README lines 480-484 now state the installPath shape check applies to all allowlist entries including flow@sdlcforge when an installPath is present. help_parity and lint pass.
           git:
