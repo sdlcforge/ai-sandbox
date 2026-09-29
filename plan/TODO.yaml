@@ -63,7 +63,7 @@ phases:
           slug: reject-removed-force-token
           title: Reject The Removed Force Flag In Option Space
           path: phase-01-plugin-safety-hardening/006-reject-removed-force-token.md
-          done: false
+          done: true
           tier: haiku-med
           digest: Added --force rejection in option parsing with a removal message pointing to --allow-plugin / AI_SANDBOX_SKIP_PLUGIN_CHECK. Updated two --force opaque examples to expect usage errors; added four passthrough examples (logs -f, logs --force, user-exec, after --) confirming opacity past the boundary; help_parity exclusion updated.
           git:
