@@ -54,7 +54,7 @@ phases:
             branch: plan/plugin-safety-followups-01-004
             commit:
                 - 476024f
-            merge: null
+            merge: 8a357184dee284193a36ffe9dca5f4eb72bfab69
         - number: 5
           slug: notice-ignored-allow-plugin
           title: Notice When Allow-Plugin Is Not Recorded For The Verb Or Mode
