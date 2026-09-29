@@ -50,3 +50,10 @@ architectural_impact: false
 
 - [Design note](../notes/static-playground-ownership-design.md)
 - `docker/rootfs/etc/cont-init.d/06-overlay-playground`, `docker/rootfs/etc/cont-init.d/02-overlay-config`
+
+## Status
+
+- Outcome: succeeded (2026-09-29).
+- Findings note: [playground-persisted-upper-metacopy.md](../notes/playground-persisted-upper-metacopy.md) answers all five questions with quoted output and ends with the mount-ladder recommendation.
+- Headline: a stub-bearing upper remounted plain mounts but every stub path returns EPERM (kernel: "refusing to follow metacopy origin"), so the fallback arm must not mount plain over it; plain-created uppers remount `metacopy=on` cleanly.
+- Validation: all four checks passed; throwaway volumes/containers removed (docker ps -a and docker volume ls unchanged); only files under plan/ changed.
