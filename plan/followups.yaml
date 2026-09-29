@@ -194,14 +194,6 @@ items:
         - priority:low
         - effort:unspecified
       text: record_plugin_acknowledgements in src/plugin-safety.sh runs under `check_plugin_safety || exit`, which disables set -e. If the mkdir -p or the append to the allowed-plugins store fails (unwritable config directory), the function still prints "Recorded acknowledgement for ..." so the user is told the acknowledgement persisted when it did not, and the warning reappears on next start. Guard the mkdir and append and print the success line only after both succeed; otherwise warn and continue.
-    - title: Preflight jq spawn count and ancestor claude
-      id: mp7a
-      date: "2026-09-28"
-      tags:
-        - type:optimization
-        - priority:low
-        - effort:unspecified
-      text: '[plugin-safety-preflight phase-01 review, efficiency-001/002/003 + correctness note] src/plugin-safety.sh runs roughly 16 fixed jq spawns plus 3-5 per loaded plugin per start-like verb (per-file validity pass duplicates enumeration parses; ~/.claude.json is parsed three times; per-plugin installPath and official-marketplace lookups). Only matters if latency is measurable: resolve installPaths in one jq pass, merge the two claude.json queries, hoist loop-invariant key lists. Separately, _ps_refusal_condition counts any host claude as a live writer, including the ancestor claude that invoked ai-sandbox (Flow sandbox mode) since only $$ and $PPID are excluded; confirm that is intended for the denied-plugin case.'
     - title: Preflight runs before profile plugins are set
       id: Z07k
       date: "2026-09-29"
