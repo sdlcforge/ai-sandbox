@@ -35,3 +35,22 @@ Scope: `src/index.sh`, at the plugin-preflight phase around the `plugin_prefligh
 - `plan/notes/planner-decisions.md`: rmXZ(5) decisions.
 - `src/plugin-conflicts.sh`: `plugin_preflight_applies()`.
 - `CLAUDE.md`, "Conventions": `notice()` usage.
+
+## Status
+
+Implemented successfully. Added notice emission when `--allow-plugin` is provided on a verb or in a mode where the plugin preflight does not run (detail, stop, static mode). The implementation:
+
+1. **Code changes**: Modified `src/index.sh` lines 379-390 to add an else block that emits a notice when CLI_ALLOW_PLUGIN is non-empty but the preflight doesn't apply
+2. **Pattern used**: Created a temporary array `_notice_allow_ids` to safely check if CLI_ALLOW_PLUGIN has elements, using the parameter expansion guard `${CLI_ALLOW_PLUGIN[@]+"..."}` for set -u safety
+3. **Tests added**: Five unit test examples in `test/unit/ai_sandbox_spec.sh` (lines 10020-10075) verifying:
+   - Notice appears for non-preflight verbs (detail) with --allow-plugin IDs
+   - Notice appears in static mode with --allow-plugin IDs
+   - Notice absent when --allow-plugin not provided
+   - Notice suppressed under explicit -q (QUIET_REQUESTED=1)
+   - Notice absent on preflight verbs (start) in mirror mode
+
+**Validation results**:
+- `make build` ✓
+- `make lint` ✓ (all shellcheck warnings disabled with proper justification)
+- `shellspec test/unit/ai_sandbox_spec.sh --example '*allow-plugin*'` ✓ (all 5 examples pass)
+- Modified files: only `src/index.sh` and `test/unit/ai_sandbox_spec.sh` ✓
