@@ -112,7 +112,7 @@ phases:
           slug: record-playground-metacopy-trust-assumption
           title: Record The Playground Metacopy Xattr Trust Assumption
           path: phase-05-remediation-01/002-record-playground-metacopy-trust-assumption.md
-          done: false
+          done: true
           tier: sonnet-low
           digest: 'Added the metacopy xattr trust-assumption paragraph to the static-playground section of docs/architecture.md: overlay mounts metacopy=on over a container-writable persisted upper, container holds CAP_SYS_ADMIN and passwordless sudo so xattrs are not protected from the in-container agent, adds nothing beyond the accepted model, upper must not be seeded from or shared with an untrusted source. Docs only, lint clean. The older ''deliberately unfixed here'' paragraph still says no metacopy and is reconciled by phase 4 task 001.'
           findings:
