@@ -26,3 +26,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 3
+          slug: harden-classifier-lists
+          title: Harden Classifier Allow/Deny And Capability Rules
+          path: phase-01-plugin-safety-hardening/003-harden-classifier-lists.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
