@@ -148,6 +148,6 @@ phases:
           done: false
           tier: haiku-med
           git:
-            branch: null
+            branch: plan/plugin-safety-followups-03-003
             commit: []
             merge: null
