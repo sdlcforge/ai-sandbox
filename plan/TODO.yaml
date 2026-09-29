@@ -118,6 +118,6 @@ phases:
           findings:
             - OGlj
           git:
-            branch: null
+            branch: plan/static-playground-uid-fix-05-002
             commit: []
             merge: null
