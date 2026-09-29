@@ -53,7 +53,7 @@ phases:
           slug: notice-ignored-allow-plugin
           title: Notice When Allow-Plugin Is Not Recorded For The Verb Or Mode
           path: phase-01-plugin-safety-hardening/005-notice-ignored-allow-plugin.md
-          done: false
+          done: true
           tier: haiku-med
           digest: 'Emit a notice when --allow-plugin is given on verbs/modes where the plugin preflight does not run (detail, stop, static mode) so the ack is not silently dropped; 5 unit examples. Note: examples use an inline test helper reproducing the logic rather than exercising src/index.sh directly.'
           git:
