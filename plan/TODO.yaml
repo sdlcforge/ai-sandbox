@@ -16,6 +16,16 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 2
+          slug: playground-metacopy-mount-ladder
+          title: Mount The Playground Overlay With A Metacopy Ladder
+          path: phase-01-playground-metacopy-mount/002-playground-metacopy-mount-ladder.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 2
       slug: tolerant-scoped-reown
       title: Tolerant Scoped Reown
