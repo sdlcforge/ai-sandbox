@@ -66,3 +66,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 7
+          slug: reduce-preflight-jq-spawns
+          title: Reduce Preflight jq Spawns
+          path: phase-01-plugin-safety-hardening/007-reduce-preflight-jq-spawns.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
