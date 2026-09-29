@@ -67,7 +67,8 @@ phases:
           tier: haiku-med
           git:
             branch: plan/plugin-safety-followups-01-006
-            commit: []
+            commit:
+                - 9dbad6a
             merge: null
         - number: 7
           slug: reduce-preflight-jq-spawns
