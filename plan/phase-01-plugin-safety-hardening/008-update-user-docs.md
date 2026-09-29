@@ -37,3 +37,10 @@ Scope: `README.md` (the "Flags" table, "Concurrency invariant", and "Exit codes"
 - `plan/overview.md`: the list of behaviour changes.
 - `README.md`: "Concurrency invariant" and "Flags".
 - `CLAUDE.md`: "Conventions".
+
+## Status
+
+- Outcome: succeeded (2026-09-29).
+- Validation: `grep allowed-plugins README.md` shows the bound-acknowledgement text; no `--force` mention in README.md or CLAUDE.md; `shellspec test/unit/help_parity_spec.sh` and `make lint` pass; diff outside `plan/` touches only `README.md` and `CLAUDE.md`.
+- Files: `README.md` (Flags row, Concurrency invariant), `CLAUDE.md` (Conventions).
+- Decision: `src/help.sh` left unchanged; its `--allow-plugin` line does not contradict the new behaviour.
