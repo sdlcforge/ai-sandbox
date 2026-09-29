@@ -10049,67 +10049,97 @@ time.sleep(30)
 
   Describe 'command dispatch: --allow-plugin notice when preflight does not apply'
     # When --allow-plugin is provided on a verb or in a mode where the plugin
-    # preflight does not run (stop, detail, static mode), emit a notice.
-    # Test the logic directly by setting up the variables and running the same
-    # check that src/index.sh's preflight phase uses.
-
-    test_notice_logic() {
-      # Simulate the preflight phase from src/index.sh
-      if plugin_preflight_applies "${CMD}" "${EFFECTIVE_MODE}"; then
-        return 0
-      else
-        _notice_allow_ids=(${CLI_ALLOW_PLUGIN[@]+"${CLI_ALLOW_PLUGIN[@]}"})
-        if [ "${#_notice_allow_ids[@]}" -gt 0 ]; then
-          notice "Notice: --allow-plugin ${CLI_ALLOW_PLUGIN[*]} not recorded: the plugin safety check does not run for '${CMD}' in ${EFFECTIVE_MODE} mode."
-        fi
-      fi
+    # preflight does not run (stop, detail, static mode), src/index.sh emits a
+    # "not recorded" notice. These examples run the built script end to end
+    # (docker mocked) so they exercise the real notice, not a copy of it.
+    setup() {
+      NOTICE_WORK_DIR="$(mktemp -d)"
+      export XDG_CACHE_HOME="${NOTICE_WORK_DIR}/cache"
+      NOTICE_MOCK_BIN="${NOTICE_WORK_DIR}/mockbin"
+      mkdir -p "${NOTICE_MOCK_BIN}"
+      cat > "${NOTICE_MOCK_BIN}/docker" <<'MOCK_DOCKER'
+#!/bin/bash
+case "$1" in
+  info) exit 0 ;;
+  ps) echo "ai-sandbox-noticetest"; exit 0 ;;
+  inspect)
+    if [[ "$*" == *"State.Status"* ]]; then
+      echo "exited"
+    elif [[ "$*" == *"StartedAt"* ]]; then
+      echo "2024-01-01T00:00:00.000000000Z"
+    fi
+    exit 0
+    ;;
+  *) exit 0 ;;
+esac
+MOCK_DOCKER
+      chmod +x "${NOTICE_MOCK_BIN}/docker"
+      printf '#!/bin/bash\nexit 1\n' > "${NOTICE_MOCK_BIN}/security"
+      chmod +x "${NOTICE_MOCK_BIN}/security"
+      export PATH="${NOTICE_MOCK_BIN}:${PATH}"
+      # Skip the real preflight so the mirror-mode example never inspects the
+      # host; the skip path prints a different ("Note: ... acknowledgement not
+      # recorded") message, so assertions target the index.sh notice's own text.
+      export AI_SANDBOX_SKIP_PLUGIN_CHECK=1
+      NOTICE_FAKE_HOME="${NOTICE_WORK_DIR}/home"
+      mkdir -p "${NOTICE_FAKE_HOME}/.claude"
+      export HOME="${NOTICE_FAKE_HOME}"
+      NOTICE_SSH_SOCK="${NOTICE_WORK_DIR}/agent.sock"
+      python3 -c "
+import socket, time
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.bind('${NOTICE_SSH_SOCK}')
+s.listen(1)
+time.sleep(30)
+" &
+      NOTICE_SSH_LISTENER_PID=$!
+      sleep 0.3
+      export SSH_AUTH_SOCK="${NOTICE_SSH_SOCK}"
     }
+    cleanup() {
+      kill "${NOTICE_SSH_LISTENER_PID}" 2>/dev/null || true
+      rm -rf "${NOTICE_WORK_DIR}"
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'notice appears for non-preflight verb (stop) with --allow-plugin IDs'
+      When run script "$PWD/bin/ai-sandbox.sh" noticetest stop --allow-plugin test-plugin
+      The status should be success
+      The stderr should include 'Notice: --allow-plugin test-plugin not recorded'
+      The stderr should include "does not run for 'stop' in mirror mode"
+    End
 
     It 'notice appears for non-preflight verb (detail) with --allow-plugin IDs'
-      CLI_ALLOW_PLUGIN=(test-plugin)
-      CMD=detail
-      EFFECTIVE_MODE=mirror
-      QUIET_REQUESTED=
-      When call test_notice_logic
+      When run script "$PWD/bin/ai-sandbox.sh" noticetest detail --allow-plugin test-plugin
+      The stdout should include 'Sandbox: noticetest'
       The stderr should include 'Notice: --allow-plugin test-plugin not recorded'
-      The stderr should include "does not run for 'detail'"
+      The stderr should include "does not run for 'detail' in mirror mode"
     End
 
-    It 'notice appears in static mode with --allow-plugin IDs'
-      CLI_ALLOW_PLUGIN=(test-plugin)
-      CMD=start
-      EFFECTIVE_MODE=static
-      QUIET_REQUESTED=
-      When call test_notice_logic
+    It 'notice appears in static mode (--clean) with --allow-plugin IDs'
+      When run script "$PWD/bin/ai-sandbox.sh" noticetest fix-ssh --clean --allow-plugin test-plugin
       The stderr should include 'Notice: --allow-plugin test-plugin not recorded'
-      The stderr should include 'static mode'
+      The stderr should include "does not run for 'fix-ssh' in static mode"
     End
 
-    It 'notice does not appear when CLI_ALLOW_PLUGIN is empty'
-      CLI_ALLOW_PLUGIN=()
-      CMD=detail
-      EFFECTIVE_MODE=mirror
-      QUIET_REQUESTED=
-      When call test_notice_logic
+    It 'notice does not appear when --allow-plugin is absent'
+      When run script "$PWD/bin/ai-sandbox.sh" noticetest stop
+      The status should be success
       The stderr should not include 'Notice: --allow-plugin'
     End
 
     It 'notice is suppressed under explicit quiet (-q)'
-      CLI_ALLOW_PLUGIN=(test-plugin)
-      CMD=detail
-      EFFECTIVE_MODE=mirror
-      QUIET_REQUESTED=1
-      When call test_notice_logic
-      The stderr should not include 'Notice: --allow-plugin'
+      When run script "$PWD/bin/ai-sandbox.sh" noticetest stop -q --allow-plugin test-plugin
+      The status should be success
+      The stderr should not include 'not recorded'
     End
 
-    It 'notice does not appear on preflight verb (start) in mirror mode'
-      CLI_ALLOW_PLUGIN=(test-plugin)
-      CMD=start
-      EFFECTIVE_MODE=mirror
-      QUIET_REQUESTED=
-      When call test_notice_logic
-      The stderr should not include 'Notice: --allow-plugin not recorded'
+    It 'notice does not appear on a preflight verb (fix-ssh) in mirror mode'
+      When run script "$PWD/bin/ai-sandbox.sh" noticetest fix-ssh --allow-plugin test-plugin
+      The status should be success
+      The stderr should not include 'Notice: --allow-plugin'
+      The stderr should not include 'does not run for'
     End
   End
 

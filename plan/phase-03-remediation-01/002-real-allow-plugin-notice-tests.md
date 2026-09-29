@@ -20,3 +20,9 @@ Scope: `test/unit/ai_sandbox_spec.sh` (and `src/index.sh` only if needed to make
 - Temporarily breaking the notice in `src/index.sh` (comment out the `notice` call) and rebuilding makes the positive examples fail. Restore it afterward and say in the report that you checked.
 - `make test.unit` passes.
 - `git diff --stat -- . ':!plan'` touches only `test/unit/ai_sandbox_spec.sh` (plus `src/index.sh` only if required).
+
+## Status
+
+- Outcome: succeeded (2026-09-29).
+- Replaced the inline `test_notice_logic` examples in `test/unit/ai_sandbox_spec.sh` with examples that run the built script (docker/security/ssh mocks): `stop`, `detail`, and `fix-ssh --clean` print the notice; no `--allow-plugin` and `-q` do not; `fix-ssh` in mirror mode (preflight applies) prints neither the notice nor `does not run for`.
+- Validation: lint, `--example '*allow-plugin*'` (13 pass), and `make test.unit` run; commenting out the `notice` call in `src/index.sh` made the three positive examples fail, and it was restored.
