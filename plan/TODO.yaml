@@ -36,3 +36,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 4
+          slug: bind-acknowledgements
+          title: Bind Acknowledgements And Harden The Ack Store
+          path: phase-01-plugin-safety-hardening/004-bind-acknowledgements.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
