@@ -29,7 +29,17 @@ phases:
     - number: 2
       slug: tolerant-scoped-reown
       title: Tolerant Scoped Reown
-      tasks: []
+      tasks:
+        - number: 1
+          slug: tolerant-scoped-reown-engine
+          title: Make sandbox-volumes reown Scoped, Tolerant And Playground-Safe
+          path: phase-02-tolerant-scoped-reown/001-tolerant-scoped-reown-engine.md
+          done: false
+          tier: sonnet-high
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 3
       slug: coverage-and-docs
       title: Coverage And Documentation
