@@ -198,3 +198,51 @@ items:
       text: 'Supersedes fUDV. Replace the "is a host claude running" process check in the plugin-conflict preflight (instances create / fix-ssh, mirror mode) with capability-based introspection of loaded plugins, MCP servers and hooks (user, project, .mcp.json). Classify: declarative-only (skills/commands/agents) = safe; hooks/MCP servers/bin/daemons = unknown unless allow/deny lists say otherwise. Allowlist: flow + verifiable official plugins; denylist: known multi-host-unsafe (e.g. claude-mem, sqlite). Unknown => warn with safe list, unknown list, and concrete corruption risk (shared DB across hosts), persistable per-plugin acknowledgement (--allow-plugin X) instead of blanket --force. Keep a hard refuse only for a denylisted plugin with a live host claude. Also verify whether mirror mode bind-mounts plugin data dirs and Claude''s own state (~/.claude.json, history, sessions) since sharing the path, not concurrency, is the real trigger.'
       depends_on:
         - fUDV
+    - title: Unknown post-verb flags silently ignored
+      id: lsji
+      date: "2026-09-28"
+      tags:
+        - type:enhancement
+        - priority:low
+        - effort:unspecified
+      text: After --force was removed, `ai-sandbox <name> start --force` and `ai-sandbox instances create x --force` are accepted and the token is ignored (passed through as an opaque ARGS token) rather than raising a usage error, so a script still passing --force gets no bypass and no error. Nothing unsafe follows since the preflight runs normally. Tightening would need a parser change in src/options.sh that must not break docker compose passthrough such as `mybox logs -f`. Decide whether to reject specifically the removed --force token in those positions.
+    - title: Ack store reports success on write failure
+      id: jVMS
+      date: "2026-09-28"
+      tags:
+        - type:bug
+        - priority:low
+        - effort:unspecified
+      text: record_plugin_acknowledgements in src/plugin-safety.sh runs under `check_plugin_safety || exit`, which disables set -e. If the mkdir -p or the append to the allowed-plugins store fails (unwritable config directory), the function still prints "Recorded acknowledgement for ..." so the user is told the acknowledgement persisted when it did not, and the warning reappears on next start. Guard the mkdir and append and print the success line only after both succeed; otherwise warn and continue.
+    - title: Preflight allow/ack hardening (minor)
+      id: rmXZ
+      date: "2026-09-28"
+      tags:
+        - type:security
+        - priority:low
+        - effort:unspecified
+      text: '[plugin-safety-preflight phase-01 review, security-002/004/005 + correctness-004/005] Minor hardening candidates in src/plugin-safety.sh and src/options.sh, all warning-suppression only (denied items can never be acked): (1) flow@sdlcforge is allowlisted on the key string alone, unlike official entries which verify known_marketplaces.json; also official verification does not check installPath lies under the marketplace install location. (2) Capability detection knows only hooks/mcp/lsp/bin; a plugin with other runtime components would classify safe, so default unrecognised manifest keys to unknown. (3) Acks are keyed by bare plugin name, so they survive version/capability changes and cover same-named plugins from other marketplaces; the store is unlocked plain text and a relative XDG_CONFIG_HOME would write relative to CWD (ignore non-absolute). (4) A profile-declared bare plugin name equal to a denylisted plugin (e.g. claude-mem without @thedotmack) classifies unknown (warn) rather than denied. (5) --allow-plugin is silently accepted and dropped on verbs/modes where the preflight does not run (stop, detail, static mode); consider a notice.'
+    - title: next-steps.md describes old preflight
+      id: 0AXi
+      date: "2026-09-28"
+      tags:
+        - type:documentation
+        - priority:low
+        - effort:unspecified
+      text: '[plugin-safety-preflight phase-01 review, doc-currency] docs/next-steps.md lines ~10-12 still say the preflight in src/plugin-conflicts.sh only prevents the container starting when host claude or plugin workers are running. The preflight now lives in src/plugin-safety.sh (check_plugin_safety, called from src/index.sh) and refuses only when a denylisted plugin is loaded and a host writer is live, warning otherwise. Reword. (docs/architecture.md --force mentions at lines ~74, 79, 2134 are covered by the pending phase-02 architecture docs task.)'
+    - title: Preflight jq spawn count and ancestor claude
+      id: mp7a
+      date: "2026-09-28"
+      tags:
+        - type:optimization
+        - priority:low
+        - effort:unspecified
+      text: '[plugin-safety-preflight phase-01 review, efficiency-001/002/003 + correctness note] src/plugin-safety.sh runs roughly 16 fixed jq spawns plus 3-5 per loaded plugin per start-like verb (per-file validity pass duplicates enumeration parses; ~/.claude.json is parsed three times; per-plugin installPath and official-marketplace lookups). Only matters if latency is measurable: resolve installPaths in one jq pass, merge the two claude.json queries, hoist loop-invariant key lists. Separately, _ps_refusal_condition counts any host claude as a live writer, including the ancestor claude that invoked ai-sandbox (Flow sandbox mode) since only $$ and $PPID are excluded; confirm that is intended for the denied-plugin case.'
+    - title: Denied-plugin writer match may miss workers
+      id: eOJk
+      date: "2026-09-28"
+      tags:
+        - type:security
+        - priority:medium
+        - effort:unspecified
+      text: '[plugin-safety-preflight phase-01 review, security-001 + security-003; complements 3D6r] src/plugin-safety.sh plugin_worker_matches narrows the hard-refusal live-writer check to processes under the denied plugin''s installPath or ~/.claude/plugins/cache/*/<name> (or a process whose basename is claude). A claude-mem worker running from elsewhere (e.g. ~/.claude/plugins/marketplaces/<mkt>/... or ~/.claude/plugins/data/<name>-<mkt>) after host claude has exited would not count, silently skipping the sole hard refusal. Verify empirically where claude-mem''s worker executes and widen matching if needed. Related fail-open gaps: a malformed/unreadable settings.json yields no loaded plugins so the denylist is not applied (the warning should say the scan was incomplete), and project/local settings are read only from $PWD/.claude so running from a project subdirectory misses enabledPlugins; consider resolving from the git/project root. Also the cache glob is not marketplace-scoped (confirm intended and comment).'
