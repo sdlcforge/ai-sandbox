@@ -70,7 +70,7 @@ phases:
             branch: plan/plugin-safety-followups-01-006
             commit:
                 - 9dbad6a
-            merge: null
+            merge: f596ca249dcf2017a4f8ca8eec73112b4484ed15
         - number: 7
           slug: reduce-preflight-jq-spawns
           title: Reduce Preflight jq Spawns
