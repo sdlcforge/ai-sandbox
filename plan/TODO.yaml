@@ -87,7 +87,8 @@ phases:
           tier: sonnet-med
           git:
             branch: plan/plugin-safety-followups-01-007
-            commit: []
+            commit:
+                - f9cb288
             merge: null
         - number: 8
           slug: update-user-docs
