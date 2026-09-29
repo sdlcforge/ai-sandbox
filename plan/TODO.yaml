@@ -18,7 +18,7 @@ phases:
             branch: plan/plugin-safety-followups-01-001
             commit:
                 - a44a8b5
-            merge: null
+            merge: f8098439ffe791bfda8934dd85b18a1c88a37d61
         - number: 2
           slug: close-scan-fail-open-gaps
           title: Close Plugin Scan Fail-Open Gaps
