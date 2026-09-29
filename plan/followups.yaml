@@ -81,16 +81,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: plan/notes/root-cause-investigation.md documents a separate, still-open defect class (host-state inputs — SSH_AUTH_SOCK rotation, ANTHROPIC_API_KEY, volume-maps, plugin dot-dirs, network.allow — silently recreating or bypassing the running-instance consent gate). Explicitly out of this task's scope per the task doc's Purpose and scope; noted here only so it isn't lost.
-    - title: 'Doc link-chain scope: non-doc orphans'
-      id: rPxP
-      date: "2026-09-27"
-      tags:
-        - type:documentation
-        - priority:low
-        - plan/phase:stopped-start-idempotency
-        - plan/slug:start-restart-idempotency
-        - effort:unspecified
-      text: '[phase-review, phase-01-stopped-start-idempotency, link-chain check — minor, non-blocking, pre-existing, unrelated to this phase''s diff] The README-rooted doc reachability check found 3 files structurally unreachable from README.md: .claude/CLAUDE.md (auto-populated claude-mem/Claude-Code memory digest, not authored documentation), .claude/plans/adaptive-tickling-pascal.md (a saved Claude Code plan-mode artifact, referenced from docs/next-steps.md only as inline-code text, not a Markdown link), and test/fixtures/plugins/hello-world-marketplace/plugins/hello-world/skills/hello-world/SKILL.md (a test fixture mimicking a third-party plugin''s SKILL.md). No dangling forward-links were found; the real published doc set (README.md, CLAUDE.md, docs/architecture.md, docs/ai-sandbox-profiles-spec.md, docs/next-steps.md, profiles/README.md) is fully interconnected. None of these three are genuine "forgot to link" gaps — they''re tooling/memory/fixture artifacts that arguably shouldn''t be in scope for a link-chain check at all, the same way plan/ is already excluded. Recommend either explicitly scoping the link-chain check to exclude .claude/ and test/fixtures/ (mirroring the plan/ exclusion), or, if any of these three is meant to be discoverable documentation, linking it properly. No urgency.'
     - title: shellspec on this machine reads `-e` as an en
       id: 10Xb
       date: "2026-09-28"
