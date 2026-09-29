@@ -5,6 +5,7 @@ phases:
     - number: 1
       slug: playground-metacopy-mount
       title: Playground Overlay Metacopy Mount
+      diff_base: 5027d59fb8c26bca452a40f0f37f2d8ee72e765f
       tasks:
         - number: 1
           slug: verify-persisted-upper-metacopy
