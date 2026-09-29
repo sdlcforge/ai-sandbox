@@ -16,3 +16,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 2
+          slug: close-scan-fail-open-gaps
+          title: Close Plugin Scan Fail-Open Gaps
+          path: phase-01-plugin-safety-hardening/002-close-scan-fail-open-gaps.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
