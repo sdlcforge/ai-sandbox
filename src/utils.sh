@@ -1153,7 +1153,7 @@ function restore_saved_config() {
         local saved_profiles saved_mode saved_no_isolate saved_clean
         local saved_marketplaces saved_plugins saved_enable_all saved_allow_egress
         local saved_static_playground saved_add_host saved_claude_credentials
-        local saved_marketplaces_count saved_plugins_count saved_allow_egress_count
+        local saved_marketplaces_count saved_plugins_count saved_allow_egress_count saved_add_host_count
         ctr_name="$(sandbox_container_name)"
         saved_config_b64="$(docker inspect -f \
             '{{index .Config.Labels "ai.sandbox.config"}}' \
@@ -1210,6 +1210,7 @@ function restore_saved_config() {
         saved_allow_egress_count="$(printf '%s' "${saved_config_json}" | jq -r '(.allow_egress // []) | length' 2>/dev/null || true)"
         saved_static_playground="$(printf '%s' "${saved_config_json}" | jq -r 'if .static_playground == null then "" else (.static_playground | tostring) end' 2>/dev/null || true)"
         saved_add_host="$(printf '%s' "${saved_config_json}" | jq -r '(.add_host // []) | join("|")' 2>/dev/null || true)"
+        saved_add_host_count="$(printf '%s' "${saved_config_json}" | jq -r '(.add_host // []) | length' 2>/dev/null || true)"
         saved_claude_credentials="$(printf '%s' "${saved_config_json}" | jq -r 'if .claude_credentials == null then "" else (.claude_credentials | tostring) end' 2>/dev/null || true)"
 
         if [ -n "${saved_profiles}" ]; then
@@ -1356,6 +1357,13 @@ function restore_saved_config() {
             # validate, rather than restoring it verbatim.
             local _restored_ah _validated_add_host=() _ah
             IFS='|' read -ra _restored_ah <<< "${saved_add_host}"
+            if [ "${#_restored_ah[@]}" -ne "${saved_add_host_count:-0}" ]; then
+                # Count-preserving check: same rationale as saved_allow_egress
+                # above -- a literal '|' in a saved spec corrupts the
+                # join/split round-trip, so fail closed.
+                echo "Warning: dropping all restored --add-host specs -- '|'-split produced ${#_restored_ah[@]} entries but the saved config had ${saved_add_host_count:-0}, indicating a literal '|' in an entry corrupted the round-trip" 1>&2
+                _restored_ah=()
+            fi
             for _ah in "${_restored_ah[@]}"; do
                 if is_valid_add_host_spec "${_ah}"; then
                     _validated_add_host+=("${_ah}")
@@ -1716,12 +1724,13 @@ function container_config_drifted() {
 # state and container_config_drifted() exactly once, for its consent gate
 # (start_consent_gate(), below), and passes both results in here as
 # `$1` = "true"/"false" (running) and `$2` = container_config_drifted()'s
-# return code, so this guard does not re-run the predicate's docker
+# return code (0 = drift, 1 = no drift, 2 = no container; only 1 skips the
+# reset), so this guard does not re-run the predicate's docker
 # round trips. The rule itself stays in this one place for both forms.
 # Called with no arguments, it computes both itself, exactly as before.
 function should_reset_firewall_handshake() {
     if [ "$#" -ge 2 ]; then
-        ! { [ "$1" = "true" ] && [ "$2" -ne 0 ]; }
+        ! { [ "$1" = "true" ] && [ "$2" -eq 1 ]; }
         return
     fi
     # shellcheck disable=SC2119 # no cached status available here; query fresh
