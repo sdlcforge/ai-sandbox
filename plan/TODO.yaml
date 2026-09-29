@@ -3,7 +3,7 @@ version: 1
 title: ""
 remediation:
     rounds: 1
-    tasks_added: 0
+    tasks_added: 1
 phases:
     - number: 1
       slug: playground-metacopy-mount
@@ -90,4 +90,19 @@ phases:
       slug: remediation-01
       title: Remediation Round 1
       kind: remediation
-      tasks: []
+      tasks:
+        - number: 1
+          slug: harden-playground-overlay-failure-arms
+          title: Harden Playground Overlay Failure Arms And Marker Guard
+          path: phase-05-remediation-01/001-harden-playground-overlay-failure-arms.md
+          done: false
+          tier: sonnet-med
+          findings:
+            - WyQl
+            - fztX
+            - 6o9d
+            - nGNO
+          git:
+            branch: null
+            commit: []
+            merge: null
