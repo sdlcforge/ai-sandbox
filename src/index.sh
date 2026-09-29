@@ -371,6 +371,13 @@ else
 fi
 export EFFECTIVE_MODE
 
+# Derive the profile's plugin list before the preflight: check_plugin_safety's
+# _ps_enumerate_profile_plugins reads AI_SANDBOX_PLUGINS, so it must be set here
+# rather than with the other AI_SANDBOX_* derivations below (which export it).
+# PROFILE_JSON is already the CLI-merged JSON at this point (set above).
+AI_SANDBOX_PLUGINS="$(printf '%s\n' "${PROFILE_JSON}" \
+  | jq -r '(.plugins // []) | join("|")')"
+
 # --- Phase: plugin-conflict pre-flight (start/enter/up/create/fix-ssh, mirror mode only) ---
 # Static mode doesn't mount ~/.claude from the host, so there's no shared state
 # that could be corrupted. check_plugin_safety (src/plugin-safety.sh) classifies
@@ -460,8 +467,6 @@ fi
 # Join arrays with | (not :) so URLs containing colons pass through correctly.
 AI_SANDBOX_MARKETPLACES="$(printf '%s\n' "${PROFILE_JSON}" \
   | jq -r '(.marketplaces // []) | join("|")')"
-AI_SANDBOX_PLUGINS="$(printf '%s\n' "${PROFILE_JSON}" \
-  | jq -r '(.plugins // []) | join("|")')"
 AI_SANDBOX_ENABLE_ALL_PLUGINS="$(printf '%s\n' "${PROFILE_JSON}" \
   | jq -r '.enable_all_plugins // false')"
 # Profile `network.allow` entries (hostnames or CIDRs) -- extends the default

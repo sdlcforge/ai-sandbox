@@ -295,10 +295,11 @@ running:
   plugin a profile installs takes part in the scan even when it is not yet
   installed on the host (it is then classified by the lists only, otherwise
   `unknown`; a bare profile name equal to the name part of a denylisted key
-  resolves to that key and classifies `denied`, see the known limitation
-  below). When `$PWD` is a subdirectory of a git repository, the scan also
-  reads the repository root's `.claude/settings.local.json` (as `local` scope,
-  below the `$PWD` local file in precedence), its `.mcp.json`, and the
+  resolves to that key and classifies `denied`, so it can lead to the
+  live-writer refusal like any other denied item). When `$PWD` is a
+  subdirectory of a git repository, the scan also reads the repository root's
+  `.claude/settings.local.json` (as `local` scope, below the `$PWD` local file
+  in precedence), its `.mcp.json`, and the
   `~/.claude.json` `projects[<root>]` entry (`_ps_project_root()`). Claude
   Code reads `settings.local.json` from the repository root, but the docs are
   silent on where it resolves `.mcp.json` and `projects[<path>]` from a
@@ -389,7 +390,8 @@ line is harmless. It is a
 preflight acknowledgement only: it is deliberately kept out of
 `AI_SANDBOX_CONFIG_JSON`, container labels, `running_config_matches()`, and
 `restore_saved_config()`. Acknowledging a `denied` item does **not** lift the
-refusal. `AI_SANDBOX_SKIP_PLUGIN_CHECK=1` is the only bypass, and it skips the
+refusal, and `--allow-plugin <id>` for a denied id records nothing: it prints a
+note that the acknowledgement does not apply to denied items. `AI_SANDBOX_SKIP_PLUGIN_CHECK=1` is the only bypass, and it skips the
 whole preflight.
 
 **Scan-incomplete notice and `mktemp`.** `check_plugin_safety()` captures the
@@ -398,16 +400,13 @@ parse warning occurred. If `mktemp` fails, the classifier still runs with its
 stderr uncaptured (its warnings go straight to the terminal): only the
 scan-incomplete notice is lost, and the refusal decision is unchanged.
 
-**Known limitation: profile plugins are not scanned in a normal invocation.**
-The preflight reads `AI_SANDBOX_PLUGINS`, but `src/index.sh` assigns it (from
-`PROFILE_JSON`) only after the preflight has run, so unless the variable
-happens to be exported in the caller's environment the profile-plugin scan is
-empty. Consequently profile-declared plugins are not classified, and the
-rule that resolves a bare profile name equal to a denylisted plugin name to
-its denylist key (classifying it `denied`) has no effect in practice. This is
-a pre-existing ordering defect tracked as a project followup, not intended
-design. Plugins loaded through settings, `installed_plugins.json`, and the
-MCP and hooks sources are unaffected.
+**Profile plugins are scanned.** `src/index.sh` derives `AI_SANDBOX_PLUGINS`
+from the resolved (CLI-merged) `PROFILE_JSON` immediately before the preflight
+runs, so `_ps_enumerate_profile_plugins` sees every plugin the profile declares
+in a normal invocation. A bare profile name equal to the name part of a
+denylisted key (V1: `claude-mem`) resolves to that key and classifies `denied`;
+like any denied item it triggers the live-writer refusal when a host writer is
+live, and only warns otherwise. The later `AI_SANDBOX_*` exports are unchanged.
 
 **Accepted risk: Claude's own state and shared text files.** In mirror mode
 the host and the sandbox both write Claude Code's own state under the shared

@@ -1046,9 +1046,31 @@ function check_plugin_safety() {
 
     # Ids passed on this command line suppress their warning for this run even
     # if the store write fails; the store then binds them to the current row.
+    # A denied item can never be acknowledged (the refusal is unchanged), so an id
+    # whose only rows are denied gets a message instead of a store write; an id that
+    # also has a non-denied row records against those rows only.
     local acked=""
     if [ "${#cli_ack[@]}" -gt 0 ]; then
-        record_bound_plugin_acknowledgements "${rows}" "${cli_ack[@]}"
+        local ack_id ack_class ack_denied ack_other
+        local -a ack_record=()
+        local rows_nondenied
+        rows_nondenied=$(printf '%s\n' "${rows}" | awk -F'\t' '$2 != "denied"')
+        for ack_id in "${cli_ack[@]}"; do
+            ack_denied=false
+            ack_other=false
+            while IFS=$'\t' read -r id ack_class _; do
+                [ "${id}" = "${ack_id}" ] || continue
+                if [ "${ack_class}" = "denied" ]; then ack_denied=true; else ack_other=true; fi
+            done <<< "${rows}"
+            if [ "${ack_denied}" = true ] && [ "${ack_other}" = false ]; then
+                printf "Note: --allow-plugin '%s' does not apply: '%s' is a denied item and a denied item cannot be acknowledged (nothing was recorded).\n" "${ack_id}" "${ack_id}" >&2
+            else
+                ack_record+=("${ack_id}")
+            fi
+        done
+        if [ "${#ack_record[@]}" -gt 0 ]; then
+            record_bound_plugin_acknowledgements "${rows_nondenied}" "${ack_record[@]}"
+        fi
         acked="$(printf '%s\n' "${cli_ack[@]}")"
     fi
     acked="$(list_acknowledged_plugins)${acked:+$'\n'}${acked}"
