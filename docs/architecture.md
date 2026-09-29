@@ -1446,6 +1446,23 @@ strip any existing row for their own key (`^config\t` / `^playground\t`),
 ensure the two header lines are present, then append — correct regardless of
 which script runs first or how many restarts have happened.
 
+**Metacopy xattr trust assumption.** The playground overlay mounts
+`metacopy=on` (which implies `redirect_dir`) over an upper directory on the
+container-writable, persisted `playground-overlay` named volume, and
+overlayfs follows the `trusted.overlay.*` origin/redirect/metacopy xattrs it
+finds on that upper. Those xattrs are not protected from the in-container
+agent: the container holds `CAP_SYS_ADMIN` (via
+`docker/docker-compose.overlay-privileges.yaml`) and the user has
+passwordless sudo, so the agent can already write them. This grants nothing
+beyond the already-accepted model — a compromised agent runs arbitrary code
+as root and can already unmount the overlay or write through the
+sudo-reachable RW bind — and the egress firewall, not the capability set, is
+the boundary (see the [cap-set trade-off
+paragraph](#config-is-copy-on-write-by-default) above rather than restated
+here). The corollary is that the `playground-overlay` volume must never be
+seeded from, or shared with, an untrusted source (for example, attached to
+another instance): its xattrs would be honored as-is.
+
 The cap-set and performance trade-offs mirror the `~/.config` section above:
 the broad `CAP_SYS_ADMIN` grant is accepted for the same reason (the egress
 firewall is this project's primary boundary, not the capability set), and
