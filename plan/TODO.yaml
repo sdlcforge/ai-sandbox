@@ -56,3 +56,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 6
+          slug: reject-removed-force-token
+          title: Reject The Removed Force Flag In Option Space
+          path: phase-01-plugin-safety-hardening/006-reject-removed-force-token.md
+          done: false
+          tier: haiku-med
+          git:
+            branch: null
+            commit: []
+            merge: null
