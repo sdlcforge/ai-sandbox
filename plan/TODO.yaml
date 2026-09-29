@@ -5,4 +5,14 @@ phases:
     - number: 1
       slug: plugin-safety-hardening
       title: Plugin Safety Followup Hardening
-      tasks: []
+      tasks:
+        - number: 1
+          slug: widen-denied-writer-matching
+          title: Widen Denied-Plugin Live-Writer Matching
+          path: phase-01-plugin-safety-hardening/001-widen-denied-writer-matching.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
