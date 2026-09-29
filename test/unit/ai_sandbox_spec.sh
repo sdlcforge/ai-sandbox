@@ -4370,13 +4370,12 @@ MOCK_DOCKER
         up
       End
 
-      It "does not treat --force as a flag after the non-forwarding verb $1 (removed; it is an opaque post-command token)"
+      It "rejects --force after the non-forwarding verb $1 with a usage error (removed flag)"
         stub_name_as_instance
-        AI_SANDBOX_SKIP_PLUGIN_CHECK=
-        When call parse_options mybox "$1" --force
-        The variable CMD should eq "$1"
-        The variable AI_SANDBOX_SKIP_PLUGIN_CHECK should eq ''
-        The variable "ARGS[*]" should eq '--force'
+        When run parse_options mybox "$1" --force
+        The status should eq "${AI_SANDBOX_EXIT_USAGE}"
+        The stderr should include "Error: --force has been removed"
+        The stderr should include "--allow-plugin"
       End
 
       It "accepts --yes and -y after the non-forwarding verb $1"
@@ -4631,10 +4630,11 @@ MOCK_DOCKER
 
       # --force was removed outright (no alias, no warning). Before the name
       # or the noun word it is an unknown pre-command option and fails like
-      # any other; after the command word or the created name the parser
-      # treats an unrecognized flag as an opaque post-command token (it lands
-      # in ARGS, exactly as `--bogus` does), so it is neither consumed nor an
-      # error, and never sets AI_SANDBOX_SKIP_PLUGIN_CHECK.
+      # any other; after the command word or the created name the exact token
+      # --force is rejected with a usage error and the removal message.
+      # Tokens after a forwarding verb (user-exec, logs) or after `--` stay
+      # opaque and are never matched against the --force arm (see the passthrough
+      # boundary check at the top of the Phase 3 loop).
       It 'rejects a bare --force before the noun word as an unknown option'
         AI_SANDBOX_SKIP_PLUGIN_CHECK=
         When run parse_options --force instances ls
@@ -4642,13 +4642,43 @@ MOCK_DOCKER
         The stderr should include "'--force' is not one of ai-sandbox's pre-command options"
       End
 
-      It 'no longer consumes a bare --force after the created name (it stays an opaque token; the skip variable is untouched)'
-        AI_SANDBOX_SKIP_PLUGIN_CHECK=
-        When call parse_options instances create mybox --force
-        The variable CMD should eq create
-        The variable SANDBOX_NAME should eq mybox
-        The variable AI_SANDBOX_SKIP_PLUGIN_CHECK should eq ''
+      It 'rejects a bare --force after the created name with a usage error (removed flag)'
+        When run parse_options instances create mybox --force
+        The status should eq "${AI_SANDBOX_EXIT_USAGE}"
+        The stderr should include "Error: --force has been removed"
+        The stderr should include "--allow-plugin"
+      End
+
+      It 'allows -f after a forwarding verb (logs; stays opaque post-passthrough-boundary)'
+        stub_name_as_instance
+        When call parse_options mybox logs -f
+        The variable CMD should eq logs
+        The variable "ARGS[*]" should eq '-f'
+        The status should be success
+      End
+
+      It 'allows --force after a forwarding verb (logs; stays opaque post-passthrough-boundary)'
+        stub_name_as_instance
+        When call parse_options mybox logs --force
+        The variable CMD should eq logs
         The variable "ARGS[*]" should eq '--force'
+        The status should be success
+      End
+
+      It 'allows --force after a forwarding verb (user-exec; stays opaque post-passthrough-boundary)'
+        stub_name_as_instance
+        When call parse_options mybox user-exec cmd --force
+        The variable CMD should eq user-exec
+        The variable "ARGS[*]" should eq 'cmd --force'
+        The status should be success
+      End
+
+      It 'allows --force after the -- boundary marker (stays opaque post-boundary)'
+        stub_name_as_instance
+        When call parse_options mybox start -- --force
+        The variable CMD should eq start
+        The variable "ARGS[*]" should eq '--force'
+        The status should be success
       End
 
       It 'no longer accepts a prescan flag interleaved into the noun grammar, and says so loudly (deliberate narrowing; see src/options.sh header)'
