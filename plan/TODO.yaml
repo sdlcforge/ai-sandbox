@@ -131,3 +131,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 2
+          slug: real-allow-plugin-notice-tests
+          title: Replace Inline Allow-Plugin Notice Tests
+          path: phase-03-remediation-01/002-real-allow-plugin-notice-tests.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
