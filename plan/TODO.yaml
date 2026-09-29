@@ -116,7 +116,8 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/plugin-safety-followups-02-001
-            commit: []
+            commit:
+                - 7dfa5b0
             merge: null
     - number: 3
       slug: remediation-01
