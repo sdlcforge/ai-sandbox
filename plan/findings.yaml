@@ -18,4 +18,13 @@ items:
         - plan/phase:playground-metacopy-mount
         - effort:unspecified
       text: '[phase-review security-001 + correctness-002, docker/rootfs/etc/cont-init.d/06-overlay-playground ~lines 78-100] The failure arms call `umount "${TARGET}"` unconditionally. TARGET (${HOST_HOME}/playground) is already a mount before this script runs (the compose :ro host bind). (a) The findmnt-mismatch arm unmounts the overlay; if the marker pre-existed, the MARKER_PREEXISTED=1 branch runs a second umount and strips the :ro bind. (b) When the metacopy=on mount is rejected and the marker pre-existed, nothing was mounted by this script, so its umount removes the base bind. Either way ~/playground is left an empty unbound directory, contradicting the comment that the :ro view stays (fails closed; availability/accuracy issue). Also `umount ... || true` swallows a failed unmount, so the plain retry could mount over a live metacopy overlay and then drop the marker. Recommendation: track whether this script''s own overlay mount succeeded (e.g. MOUNTED=1 after mount returns 0), umount only then and at most once, verify TARGET is no longer the overlay before retrying plain or removing the marker. Add unit tests asserting umount is not called when the metacopy mount was rejected, and at most once in the mismatch arm (test/unit/overlay_playground_metacopy_spec.sh mocks umount, so it only counts calls today).'
+    - title: Weak never-chowns assertion in overlay spec
+      id: 6o9d
+      date: "2026-09-29"
+      tags:
+        - type:bug
+        - priority:low
+        - plan/phase:playground-metacopy-mount
+        - effort:unspecified
+      text: '[phase-review correctness-003, test/unit/overlay_playground_metacopy_spec.sh ~line 76] The "never chowns" example asserts only `CHOWN_CALL_LOG should not include ''-Rh''`. The script legitimately chowns UPPER and TARGET non-recursively, so a regression adding `chown -R` or `find ... -exec chown` would still pass; `find` is not stubbed either. Recommendation: assert no logged chown call matches a recursive flag (e.g. `(^| )-[a-zA-Z]*R`), or that the log holds only the two expected non-recursive calls, and stub `find` and assert it is never called.'
 closed: []
