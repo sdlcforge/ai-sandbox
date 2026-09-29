@@ -16,7 +16,8 @@ phases:
           digest: Measured metacopy remount behaviour on a persisted upper in real containers. Stub-bearing upper remounted plain gives EPERM on every stub, so the fallback arm must not mount plain over one; plain-created upper remounts cleanly with metacopy=on. Vanished-origin errno is cache-dependent (EIO cold, ESTALE warm, ENOENT on warm data read). Mount cost is ~10ms constant; owner-only walk is ~2-3x faster. Marker-file ladder recommendation is in the note.
           git:
             branch: plan/static-playground-uid-fix-01-001
-            commit: []
+            commit:
+                - d5a4494
             merge: null
         - number: 2
           slug: playground-metacopy-mount-ladder
