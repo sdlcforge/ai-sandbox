@@ -6,3 +6,7 @@ phases:
       slug: playground-metacopy-mount
       title: Playground Overlay Metacopy Mount
       tasks: []
+    - number: 2
+      slug: tolerant-scoped-reown
+      title: Tolerant Scoped Reown
+      tasks: []
