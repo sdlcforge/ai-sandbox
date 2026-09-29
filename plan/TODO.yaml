@@ -99,6 +99,7 @@ phases:
           path: phase-05-remediation-01/001-harden-playground-overlay-failure-arms.md
           done: false
           tier: sonnet-med
+          digest: 'Hardened 06-overlay-playground failure arms: MOUNTED flag so umount runs only after this script''s own mount succeeded, at most once, never on a rejected mount or the marker-present refusal arm; findmnt FSTYPE confirmation before plain retry/marker removal; marker fail-closed (metacopy=on only if marker exists on disk). Strengthened never-chowns test and added examples, five of which fail on the old script. make lint and make test.unit green (1146 examples). Live static-playground checks on a staged HOME passed: findmnt metacopy=on after create and after restart, static_playground_spec.sh 7 examples 0 failures, instance torn down.'
           findings:
             - WyQl
             - fztX
