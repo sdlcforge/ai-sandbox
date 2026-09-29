@@ -27,7 +27,7 @@ Describe 'print_help() (src/help.sh)'
       help="$(print_help)"
       while IFS= read -r flag; do
         case "${flag}" in
-          --docker|--no-docker|--no-chromium|--) continue ;;
+          --docker|--no-docker|--no-chromium|--force|--) continue ;;
         esac
         case "${help}" in
           *"${flag}"*) ;;
