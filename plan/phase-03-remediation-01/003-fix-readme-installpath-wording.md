@@ -16,3 +16,20 @@ Scope: `README.md` only.
 - `grep -n "flow@sdlcforge" README.md` shows the corrected statement.
 - `shellspec test/unit/help_parity_spec.sh` passes, and `make lint` passes.
 - `git diff --stat -- . ':!plan'` touches only `README.md`.
+
+## Status
+
+Implementation succeeded on 2026-09-29.
+
+**Outcome:** Validation all passed.
+
+**Changes made:**
+- Rewrote the "allowed" bullet in README.md (lines 480-484) to clarify that the installPath shape check applies to all allowlist entries when an installPath is present, including `flow@sdlcforge`. The text now explicitly states that both `flow@sdlcforge` and official marketplace entries require a well-formed installPath if one exists, with the distinction being that `flow@sdlcforge` has no marketplace verification requirement.
+
+**Validation results:**
+- `grep -n "flow@sdlcforge" README.md` confirms the corrected statement is present.
+- `shellspec test/unit/help_parity_spec.sh` passed (3 examples, 0 failures).
+- `make lint` passed.
+- `git diff --stat -- . ':!plan'` confirmed only README.md was modified.
+
+**Commit:** fb568f6
