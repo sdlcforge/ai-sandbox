@@ -188,16 +188,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: Since task 005 the plugin-conflict preflight also runs on `instances create` and `fix-ssh` in mirror mode. When ai-sandbox is invoked from inside a host Claude session (e.g. by Flow sandbox mode), the invoking claude is the grandparent process; only $$ and $PPID are excluded, so a mirror-mode create is refused unless --force or a staged HOME is used. Decide how to exclude the invoking ancestor chain (or document --force for Flow), and coordinate with Flow, whose classifier does not check `instances create` output for the refusal (also flagged in task 005).
-    - title: Capability-based plugin safety preflight
-      id: 1o23
-      date: "2026-09-28"
-      tags:
-        - type:enhancement
-        - priority:unspecified
-        - effort:unspecified
-      text: 'Supersedes fUDV. Replace the "is a host claude running" process check in the plugin-conflict preflight (instances create / fix-ssh, mirror mode) with capability-based introspection of loaded plugins, MCP servers and hooks (user, project, .mcp.json). Classify: declarative-only (skills/commands/agents) = safe; hooks/MCP servers/bin/daemons = unknown unless allow/deny lists say otherwise. Allowlist: flow + verifiable official plugins; denylist: known multi-host-unsafe (e.g. claude-mem, sqlite). Unknown => warn with safe list, unknown list, and concrete corruption risk (shared DB across hosts), persistable per-plugin acknowledgement (--allow-plugin X) instead of blanket --force. Keep a hard refuse only for a denylisted plugin with a live host claude. Also verify whether mirror mode bind-mounts plugin data dirs and Claude''s own state (~/.claude.json, history, sessions) since sharing the path, not concurrency, is the real trigger.'
-      depends_on:
-        - fUDV
     - title: Unknown post-verb flags silently ignored
       id: lsji
       date: "2026-09-28"
