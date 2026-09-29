@@ -1779,6 +1779,33 @@ FIXTURE
       The stderr should include 'produced 3 entries but the saved config had 2'
     End
 
+    It 'drops all restored add-host specs when a literal | in an entry corrupts the join/split round-trip'
+      SANDBOX_NAME="test"
+      CONFIG_FLAGS_PROVIDED=false
+      PROFILES=()
+      MODE_OVERRIDE=""
+      NO_ISOLATE_CONFIG=false
+      CLEAN_SLATE=false
+      CLI_MARKETPLACES=()
+      CLI_PLUGINS=()
+      CLI_ENABLE_ALL=false
+      CLI_ALLOW_EGRESS=()
+      CLI_ADD_HOST=(sentinel:1.2.3.4)
+      config_b64="$(encode_config '{"version":1,"add_host":["a.test:1.2.3.4|b.test:5.6.7.8","c.test:9.9.9.9"]}')"
+      docker() {
+        if [ "$1" = "inspect" ]; then
+          if [[ "$*" == *"ai.sandbox.config"* ]]; then
+            echo "${config_b64}"
+          fi
+          return 0
+        fi
+      }
+      When call restore_saved_config
+      The variable "CLI_ADD_HOST[*]" should eq 'sentinel:1.2.3.4'
+      The stderr should include 'dropping all restored --add-host specs'
+      The stderr should include 'produced 3 entries but the saved config had 2'
+    End
+
     It 'drops all restored plugins when a literal | in an entry corrupts the join/split round-trip (followup YjnD)'
       SANDBOX_NAME="test"
       CONFIG_FLAGS_PROVIDED=false
@@ -3366,6 +3393,11 @@ FIXTURE
 
       It 'resets when no container exists'
         When call should_reset_firewall_handshake false 2
+        The status should be success
+      End
+
+      It 'resets for running + drift_rc 2 (no container is not "no drift")'
+        When call should_reset_firewall_handshake true 2
         The status should be success
       End
     End
