@@ -11,7 +11,7 @@ phases:
           slug: widen-denied-writer-matching
           title: Widen Denied-Plugin Live-Writer Matching
           path: phase-01-plugin-safety-hardening/001-widen-denied-writer-matching.md
-          done: false
+          done: true
           tier: sonnet-med
           digest: Widened plugin_worker_matches() with an optional marketplace argument covering the marketplace checkout (via marketplace.json source, with root fallback) and the plugin data dir; _ps_collect_denied_workers() passes the marketplace; cache-glob, residual-gap and mp7a ancestor-claude comments added; 8 new examples. make test.unit 1061/0.
           git:
