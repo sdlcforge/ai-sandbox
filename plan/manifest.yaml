@@ -1,2 +1,4 @@
 version: 1
-plans: []
+plans:
+    - slug: static-playground-uid-fix
+      status: working
