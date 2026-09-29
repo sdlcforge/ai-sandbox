@@ -166,9 +166,7 @@ Path to a shell script run at image build time after all `packages` have been in
 
 Claude Code plugin names to install and enable when the image is built. Plugin names are matched exactly — no substring matching — consistent with the plugin safety preflight's `name@marketplace` list matching and its strict host-process matching (see [`docs/architecture.md`'s "Concurrency invariant"](architecture.md#concurrency-invariant-why-plugin-detection-is-strict-about-matching)).
 
-Plugins declared here take part in the plugin safety preflight's scan (`AI_SANDBOX_PLUGINS`), even when they are not yet installed on the host: such a plugin is classified by the allowlist and denylist only, and is otherwise `unknown` (which warns unless acknowledged with `--allow-plugin <name>`). A bare name that equals the name part of a denylisted plugin key (V1: `claude-mem`) is meant to resolve to that key and classify as `denied`.
-
-> **Known limitation:** the preflight reads `AI_SANDBOX_PLUGINS` before `src/index.sh` derives it from the resolved profile, so in a normal invocation a profile's `plugins` are not yet visible to the preflight. Profile plugin scanning, and the bare-denylisted-name rule above, are therefore not effective until that ordering is fixed (a pre-existing defect, tracked as a project followup). Plugins loaded through the host's settings are scanned regardless.
+Plugins declared here take part in the plugin safety preflight's scan (`AI_SANDBOX_PLUGINS`), even when they are not yet installed on the host: such a plugin is classified by the allowlist and denylist only, and is otherwise `unknown` (which warns unless acknowledged with `--allow-plugin <name>`). A bare name that equals the name part of a denylisted plugin key (V1: `claude-mem`) resolves to that key and classifies as `denied`, so it warns and, when a live host writer exists, refuses to start the container like any denied item (acknowledging it with `--allow-plugin` does not lift the refusal).
 
 > **Note:** Plugin names listed here are enabled individually. To register the marketplace that provides them, use the `marketplaces` field.
 

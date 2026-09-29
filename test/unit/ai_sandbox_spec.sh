@@ -7949,6 +7949,76 @@ MOCK_DOCKER
     End
   End
 
+  Describe 'plugin safety preflight sees profile-declared plugins through the real index.sh path (followup Z07k)'
+    # check_plugin_safety runs in src/index.sh before the AI_SANDBOX_* exports, so
+    # this runs the real built script (`When run script`) with a profile that
+    # declares the bare name `claude-mem`, which must resolve to the denylisted
+    # key claude-mem@thedotmack and classify `denied`. The preflight is skipped
+    # under a non-canonical $HOME (macOS), so $HOME is left real; `ps` is stubbed
+    # so the live-writer set is deterministic, and `docker` is stubbed so no
+    # container work happens. If the host already loads claude-mem itself the
+    # example cannot tell the two paths apart, so it skips.
+    host_loads_claude_mem() {
+      grep -qs '"claude-mem@' "${HOME}/.claude/settings.json" "${HOME}/.claude/settings.local.json" "${HOME}/.claude/plugins/installed_plugins.json"
+    }
+    setup() {
+      PSF_WORK_DIR="$(mktemp -d)"
+      export XDG_CACHE_HOME="${PSF_WORK_DIR}/cache"
+      export XDG_CONFIG_HOME="${PSF_WORK_DIR}/config"
+      mkdir -p "${XDG_CONFIG_HOME}/ai-sandbox/profiles" "${PSF_WORK_DIR}/mockbin"
+      cat > "${XDG_CONFIG_HOME}/ai-sandbox/profiles/psftest.yaml" <<'PROFILE'
+metadata:
+  name: psftest
+  version: "1.0.0"
+  description: "declares a bare denylisted plugin name"
+plugins:
+  - claude-mem
+PROFILE
+      cat > "${PSF_WORK_DIR}/mockbin/docker" <<'MOCK_DOCKER'
+#!/bin/bash
+case "$1" in
+  inspect) exit 1 ;;
+  *) exit 0 ;;
+esac
+MOCK_DOCKER
+      cat > "${PSF_WORK_DIR}/mockbin/ps" <<'MOCK_PS'
+#!/bin/bash
+[ -z "${PSF_FAKE_CLAUDE:-}" ] || printf '%s\n' "${PSF_FAKE_CLAUDE}"
+exit 0
+MOCK_PS
+      chmod +x "${PSF_WORK_DIR}/mockbin/docker" "${PSF_WORK_DIR}/mockbin/ps"
+      export PATH="${PSF_WORK_DIR}/mockbin:${PATH}"
+      unset AI_SANDBOX_SKIP_PLUGIN_CHECK AI_SANDBOX_PLUGINS
+      export PSF_FAKE_CLAUDE=""
+      export TERM=
+    }
+    cleanup() {
+      rm -rf "${PSF_WORK_DIR}"
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'flags the profile-declared bare claude-mem as denied (warning) when no host writer is live'
+      Skip if 'the host already loads claude-mem' host_loads_claude_mem
+      When run script "$PWD/bin/ai-sandbox.sh" instances create psfbox --profile psftest
+      The stderr should include 'Flagged items:'
+      The stderr should include 'claude-mem (denied)'
+      The stderr should not include 'ERROR: a denylisted plugin is loaded'
+      # Past the preflight the stubbed docker never becomes ready; all that matters
+      # here is that the run was not refused (exit 3).
+      The status should not eq 3
+    End
+
+    It 'refuses (exit 3) a profile-declared bare claude-mem when a host claude is live'
+      Skip if 'the host already loads claude-mem' host_loads_claude_mem
+      export PSF_FAKE_CLAUDE="4242 claude"
+      When run script "$PWD/bin/ai-sandbox.sh" instances create psfbox --profile psftest
+      The status should eq 3
+      The stderr should include 'ERROR: a denylisted plugin is loaded and a host process is a live writer'
+      The stderr should include 'claude-mem (denied)'
+    End
+  End
+
   Describe 'command dispatch: teardown commands survive an unresolvable restored profile (regression: profile-restore hard-failure on teardown commands)'
     # End-to-end regression coverage for task doc requirement 1
     # (plan/phase-01-fix-orphaned-sidecar-teardown/002-fix-review-regressions.md):
