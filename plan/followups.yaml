@@ -178,14 +178,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Phase-1 review minor notes not fixed in the review-fix batch: (a) confirm_clean_all_images uses inline `[ ! -t 0 ]` while kill-local-ai uses stubbable _kill_local_stdin_is_tty (src/utils.sh); (b) do_clean_images re-queries images at deletion time, so an image built between the `clean --all` listing and deletion is deleted unlisted; (c) get_version''s sed matches any `"version":` line at any indentation (breaks if package.json gains a nested version key); (d) -y asymmetry: confirm_stop_running auto-confirms without a TTY while kill-local-ai and clean --all refuse without -y — consider documenting in README; (e) after the review-fix batch, run test/destructive/clean_spec.sh manually.'
-    - title: Preflight runs before profile plugins are set
-      id: Z07k
-      date: "2026-09-29"
-      tags:
-        - type:bug
-        - priority:medium
-        - effort:unspecified
-      text: 'In src/index.sh, check_plugin_safety runs (around line 380) before AI_SANDBOX_PLUGINS is derived from PROFILE_JSON (around line 463) and exported, so _ps_enumerate_profile_plugins sees no profile-declared plugins in a normal invocation. The profile-plugin scan and the bare-denylisted-profile-name to denied rule in _ps_resolve_profile_key in src/plugin-safety.sh are therefore only effective in unit tests that set the variable directly. Fix by deriving AI_SANDBOX_PLUGINS (or computing the profile plugin list from PROFILE_JSON inside check_plugin_safety) before the preflight, and add an example that runs the preflight through index.sh with a profile declaring claude-mem. Decide first: once live, a bare profile name resolving to claude-mem@thedotmack classifies denied and refuses whenever any host claude runs (a warning-to-refusal conversion); either accept it, restrict the bare-name fallback to warn-as-denied without entering the refusal set, or resolve bare names against the profile''s own marketplaces first.'
     - title: --allow-plugin on denied item says Recorded
       id: lxmT
       date: "2026-09-29"
