@@ -120,4 +120,14 @@ phases:
     - number: 3
       slug: remediation-01
       title: Phase 01 Review Remediation
-      tasks: []
+      tasks:
+        - number: 1
+          slug: fix-mktemp-preflight-bypass
+          title: Fix mktemp Preflight Bypass
+          path: phase-03-remediation-01/001-fix-mktemp-preflight-bypass.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
