@@ -218,3 +218,11 @@ items:
         - priority:medium
         - effort:unspecified
       text: '[plugin-safety-preflight phase-01 review, security-001 + security-003; complements 3D6r] src/plugin-safety.sh plugin_worker_matches narrows the hard-refusal live-writer check to processes under the denied plugin''s installPath or ~/.claude/plugins/cache/*/<name> (or a process whose basename is claude). A claude-mem worker running from elsewhere (e.g. ~/.claude/plugins/marketplaces/<mkt>/... or ~/.claude/plugins/data/<name>-<mkt>) after host claude has exited would not count, silently skipping the sole hard refusal. Verify empirically where claude-mem''s worker executes and widen matching if needed. Related fail-open gaps: a malformed/unreadable settings.json yields no loaded plugins so the denylist is not applied (the warning should say the scan was incomplete), and project/local settings are read only from $PWD/.claude so running from a project subdirectory misses enabledPlugins; consider resolving from the git/project root. Also the cache glob is not marketplace-scoped (confirm intended and comment).'
+    - title: mktemp failure skips whole plugin preflight
+      id: 9aTP
+      date: "2026-09-29"
+      tags:
+        - type:bug
+        - priority:high
+        - effort:unspecified
+      text: 'check_plugin_safety in src/plugin-safety.sh runs scan_err=$(mktemp) || return 0 before classifying. If mktemp fails (unwritable or full TMPDIR), the function returns 0 silently, skipping all warnings and the denied-plugin live-writer refusal, a second silent whole-preflight bypass that contradicts the rule that AI_SANDBOX_SKIP_PLUGIN_CHECK=1 is the only bypass. Fix: do not return on mktemp failure; fall back to running the classifier with stderr uncaptured (losing only the scan-incomplete line), or emit a sentinel from the classifier instead of a temp file. Add an example that stubs mktemp to fail and asserts a denied item plus live writer still refuses.'
