@@ -54,3 +54,12 @@ architectural_impact: true
 
 - [Design note](../notes/static-playground-ownership-design.md)
 - `docker/docker-compose.static-playground.yaml`, `docker/rootfs/etc/cont-init.d/02-overlay-config`
+
+## Status
+
+- Outcome: succeeded (live-instance checks not run; see below). Date: 2026-09-29.
+- `docker/rootfs/etc/cont-init.d/06-overlay-playground` now mounts `metacopy=on`, verifies with `findmnt`, falls back to a plain mount only when the upper cannot hold stubs, and refuses a plain mount over a stub-bearing upper (`.metacopy-used` marker, per `plan/notes/playground-persisted-upper-metacopy.md`), leaving the base `:ro` view with a warning. No chown or walk added.
+- New spec: `test/unit/overlay_playground_metacopy_spec.sh` (6 examples; fails against the pre-change script).
+- Validation: `make lint` pass; `make test.unit` 1142 examples 0 failures; firewall-gate spec passes; `grep -nE 'chown -R|find '` on the script matches nothing.
+- Not run: live `--static-playground` instance checks (findmnt, integration spec, restart remount) -- need a real container; manager/operator action.
+- Decisions: the note's optional `find` stub probe was omitted (the marker is exact and the validation grep forbids `find `); the marker is removed again only when this run created it and metacopy never took effect, so a kernel without metacopy is not permanently blocked from the plain fallback.
