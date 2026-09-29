@@ -30,7 +30,7 @@ phases:
             branch: plan/plugin-safety-followups-01-002
             commit:
                 - bd1e671
-            merge: null
+            merge: 4718d37fa47c015ea3ba00e556c61397a4d2bd86
         - number: 3
           slug: harden-classifier-lists
           title: Harden Classifier Allow/Deny And Capability Rules
