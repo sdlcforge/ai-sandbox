@@ -87,7 +87,7 @@ The image is rebuilt automatically when any file under `docker/` (Dockerfile, co
 | `--enable-all` | `start`, `enter`, `up`, `instances create` | Enable all plugins from the last marketplace. |
 | `--allow-egress <host>:<port>` | `start`, `enter`, `up`, `instances create` | Allow outbound traffic to an additional host, IPv4 address, or IPv4 CIDR on a port (repeatable). |
 | `--add-host <name>:<ip>` | `start`, `enter`, `up`, `instances create` | Add an `/etc/hosts` entry (IPv4) to the container (repeatable). |
-| `--allow-plugin <id>` | `start`, `enter`, `up`, `instances create`, `fix-ssh` | Acknowledge an unknown plugin, MCP server, or hooks block (`<plugin>`, `mcp:<server>`, `hooks:<user\|project\|local>`) flagged by the [plugin safety pre-flight](#concurrency-invariant). The acknowledgement is auto-saved to `~/.config/ai-sandbox/allowed-plugins`. Repeatable. |
+| `--allow-plugin <id>` | `start`, `enter`, `up`, `instances create`, `fix-ssh` | Acknowledge an unknown plugin, MCP server, or hooks block (`<plugin>`, `mcp:<server>`, `hooks:<user\|project\|local>`) flagged by the [plugin safety pre-flight](#concurrency-invariant). The acknowledgement is auto-saved to `~/.config/ai-sandbox/allowed-plugins`. Repeatable. On verbs or modes where the pre-flight does not run (e.g. `detail`, `stop`, `--clean`/static mode), the id is not recorded and a notice says so. |
 | `--clean` | `start`, `enter`, `up`, `instances create` | Start with no host `~/.claude` bind-mount, no `~/.config` overlay, and no plugin dir mounts (implies static mode). |
 | `--enter` | `instances create` | Open a shell after creating. |
 | `--json` | `detail` | Emit machine-readable JSON. |
@@ -477,23 +477,50 @@ load from your settings files, `.mcp.json`, and profile plugins. It classifies
 each item from its manifest:
 
 - **safe**: declarative only (skills, commands, agents); no hooks, MCP, LSP, or `bin/`.
-- **allowed**: on the built-in allowlist (verified against the marketplace).
+- **allowed**: on the built-in allowlist. `flow@sdlcforge` is allowlisted by key
+  alone. Entries from the official marketplace also need the marketplace to
+  verify and any recorded `installPath` to be well formed for that plugin
+  (`.../plugins/cache/<marketplace>/<plugin>/<version>`); otherwise the plugin is
+  classified by its capabilities.
 - **denied**: on the built-in denylist. V1 has exactly one entry,
   `claude-mem@thedotmack` (matched on plugin and marketplace), which keeps a
   SQLite database in `~/.claude-mem`.
 - **unknown**: anything else with runtime capabilities, including standalone
   MCP servers and hooks blocks.
 
+Capabilities are read from the plugin manifest: hooks, MCP, LSP, `bin/`, and
+`other` for a `plugin.json` key the classifier does not recognise (so an
+unfamiliar manifest field classifies as unknown rather than safe).
+
+Project-level items (`.claude/settings.json`, `.claude/settings.local.json`,
+`.mcp.json`, and per-project entries in `~/.claude.json`) are resolved as Claude
+Code does. From a subdirectory of a git repository, `.claude/settings.json` is
+read from the current directory only, while `.claude/settings.local.json` is
+read from the git root (plus a legacy file in the current directory). `.mcp.json`
+and `~/.claude.json` project entries are checked for both the current directory
+and the git root.
+
 What happens:
 
 - **Unknown items warn** (on stderr, not silenced by `-q`) with their
   capabilities and shared-state paths, then the start proceeds. Acknowledge an
-  item with `--allow-plugin <id>`; the id is saved to
+  item with `--allow-plugin <id>`; it is saved to
   `~/.config/ai-sandbox/allowed-plugins` (`$XDG_CONFIG_HOME/ai-sandbox/allowed-plugins`
-  when set), so the warning does not repeat. Acknowledging does not add the item to
-  the container's saved configuration.
+  when `XDG_CONFIG_HOME` is an absolute path; a relative value is ignored), so the
+  warning does not repeat. Acknowledging does not add the item to the container's
+  saved configuration.
+  - An acknowledgement is bound to the item's `name@marketplace` and its
+    capabilities. It matches only while both are unchanged, so the warning
+    returns after an upgrade adds capabilities. Older bare-id entries in the
+    store still match by id.
+  - An id that is not currently loaded is not recorded (a warning says so).
+- **An unparseable settings file** produces a scan-incomplete warning: plugins
+  enabled there, including denied ones, were not checked.
 - **Denied items with a live host writer are refused** (exit 3). A live writer is
-  a host `claude` process or a plugin worker matching the denied plugin. MCP
+  a host `claude` process or a worker of the denied plugin, including one running
+  from the plugin's install path, its marketplace checkout
+  (`~/.claude/plugins/marketplaces/<marketplace>/...`), or its data directory
+  (`~/.claude/plugins/data/<plugin>-<marketplace>`). MCP
   workers can outlive the `claude` that started them, so if you recently exited
   claude and the pre-flight still refuses, run `ai-sandbox kill-local-ai` or kill the
   worker PID it reports. With no live writer, a denied item only warns; do not
