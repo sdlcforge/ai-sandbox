@@ -218,3 +218,11 @@ items:
         - priority:medium
         - effort:unspecified
       text: '[plugin-safety-preflight phase-01 review, security-001 + security-003; complements 3D6r] src/plugin-safety.sh plugin_worker_matches narrows the hard-refusal live-writer check to processes under the denied plugin''s installPath or ~/.claude/plugins/cache/*/<name> (or a process whose basename is claude). A claude-mem worker running from elsewhere (e.g. ~/.claude/plugins/marketplaces/<mkt>/... or ~/.claude/plugins/data/<name>-<mkt>) after host claude has exited would not count, silently skipping the sole hard refusal. Verify empirically where claude-mem''s worker executes and widen matching if needed. Related fail-open gaps: a malformed/unreadable settings.json yields no loaded plugins so the denylist is not applied (the warning should say the scan was incomplete), and project/local settings are read only from $PWD/.claude so running from a project subdirectory misses enabledPlugins; consider resolving from the git/project root. Also the cache glob is not marketplace-scoped (confirm intended and comment).'
+    - title: Preflight runs before profile plugins are set
+      id: Z07k
+      date: "2026-09-29"
+      tags:
+        - type:bug
+        - priority:medium
+        - effort:unspecified
+      text: 'In src/index.sh, check_plugin_safety runs (around line 380) before AI_SANDBOX_PLUGINS is derived from PROFILE_JSON (around line 463) and exported, so _ps_enumerate_profile_plugins sees no profile-declared plugins in a normal invocation. The profile-plugin scan and the bare-denylisted-profile-name to denied rule in _ps_resolve_profile_key in src/plugin-safety.sh are therefore only effective in unit tests that set the variable directly. Fix by deriving AI_SANDBOX_PLUGINS (or computing the profile plugin list from PROFILE_JSON inside check_plugin_safety) before the preflight, and add an example that runs the preflight through index.sh with a profile declaring claude-mem. Decide first: once live, a bare profile name resolving to claude-mem@thedotmack classifies denied and refuses whenever any host claude runs (a warning-to-refusal conversion); either accept it, restrict the bare-name fallback to warn-as-denied without entering the refusal set, or resolve bare names against the profile''s own marketplaces first.'
