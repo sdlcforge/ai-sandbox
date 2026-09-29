@@ -51,7 +51,8 @@ phases:
           tier: sonnet-high
           git:
             branch: plan/plugin-safety-followups-01-004
-            commit: []
+            commit:
+                - 476024f
             merge: null
         - number: 5
           slug: notice-ignored-allow-plugin
