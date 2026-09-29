@@ -75,52 +75,198 @@ function _ps_in_list() {
     return 1
 }
 
-# Prints <file> when it exists and holds a JSON object; otherwise prints
-# nothing. A file that exists but does not parse as a JSON object produces one
-# warning line on stderr. A missing file is skipped silently. Call once per file
-# so each malformed file warns exactly once.
-function _ps_valid_json_file() {
-    local file="$1"
-    [ -f "${file}" ] || return 0
-    if jq -e 'type == "object"' "${file}" >/dev/null 2>&1; then
-        printf '%s\n' "${file}"
-    else
-        printf 'Warning: plugin-safety: could not parse %s; skipping\n' "${file}" >&2
+# Print the one-line warning for a file that exists but does not parse as a JSON
+# object. Every scan below warns through this, once per file, in scan order.
+function _ps_warn_unparsed() {
+    printf 'Warning: plugin-safety: could not parse %s; skipping\n' "$1" >&2
+}
+
+# --- Scan: one jq pass per file ---------------------------------------------
+# Each input file is read by exactly one jq process, which both validates it and
+# extracts what the enumerators need. The jq program prints tab-separated lines
+# whose first field is a tag: `V` (one per top-level document: whether it is an
+# object), plus the tag(s) for that file's data. A file is valid when jq exits 0
+# and the last `V` line says `true` (the same test as `jq -e 'type == "object"'`).
+# A missing file is skipped silently; an existing file that is not valid warns
+# once and contributes nothing. The data is kept in variables that
+# classify_loaded_ai_extensions declares `local`, so nothing leaks past one
+# classification. Every data-extraction step is wrapped in `try`, so a document
+# of the wrong shape yields no lines, as it did when each query ran separately.
+
+# Scan one settings file (user, project, local or local2 slot). Sets
+# _ps_sp_<slot> (plugin lines "<scope>\t<key>\t<true|false>", newline
+# terminated, keys sanitised to [A-Za-z0-9._@-]) and _ps_sh_<slot> (true when the
+# file holds a non-empty `hooks` object).
+#
+# Args: $1 slot, $2 file ("" skips), $3 scope label.
+function _ps_scan_settings() {
+    local slot="$1" file="$2" scope="$3" out line valid=false hooks=false plugins=""
+    printf -v "_ps_sp_${slot}" '%s' ""
+    printf -v "_ps_sh_${slot}" '%s' false
+    [ -n "${file}" ] && [ -f "${file}" ] || return 0
+    if out=$(jq -r --arg s "${scope}" '
+        ["V", (type == "object" | tostring)],
+        (try (.hooks | (type == "object" and length > 0) | ["H", tostring]) catch empty),
+        (try ((.enabledPlugins // {})
+            | if type == "object" then to_entries[] else empty end
+            | ["P", $s, (.key | gsub("[^A-Za-z0-9._@-]"; "_")), (.value == true | tostring)]) catch empty)
+        | @tsv' "${file}" 2>/dev/null); then
+        while IFS= read -r line; do
+            case "${line}" in
+                V$'\t'*) valid="${line#V$'\t'}" ;;
+                H$'\t'*) hooks="${line#H$'\t'}" ;;
+                P$'\t'*) plugins="${plugins}${line#P$'\t'}"$'\n' ;;
+            esac
+        done <<< "${out}"
     fi
+    if [ "${valid}" != true ]; then
+        _ps_warn_unparsed "${file}"
+        return 0
+    fi
+    printf -v "_ps_sp_${slot}" '%s' "${plugins}"
+    printf -v "_ps_sh_${slot}" '%s' "${hooks}"
+}
+
+# Scan a project .mcp.json. Sets the variable named by $1 to
+# "project\t<name>" lines, newline terminated, names sanitised to
+# [A-Za-z0-9._-].
+#
+# Args: $1 variable name, $2 file ("" skips).
+function _ps_scan_mcp_file() {
+    local var="$1" file="$2" out line valid=false servers=""
+    printf -v "${var}" '%s' ""
+    [ -n "${file}" ] && [ -f "${file}" ] || return 0
+    if out=$(jq -r '
+        ["V", (type == "object" | tostring)],
+        (try ((.mcpServers // {}) | if type == "object" then keys[] else empty end
+            | ["S", "project", gsub("[^A-Za-z0-9._-]"; "_")]) catch empty)
+        | @tsv' "${file}" 2>/dev/null); then
+        while IFS= read -r line; do
+            case "${line}" in
+                V$'\t'*) valid="${line#V$'\t'}" ;;
+                S$'\t'*) servers="${servers}${line#S$'\t'}"$'\n' ;;
+            esac
+        done <<< "${out}"
+    fi
+    if [ "${valid}" != true ]; then
+        _ps_warn_unparsed "${file}"
+        return 0
+    fi
+    printf -v "${var}" '%s' "${servers}"
+}
+
+# Scan ~/.claude.json: the top-level user MCP servers, plus the servers under
+# projects[<root>] (only when <root> is non-empty) and projects[<PWD>]. Sets
+# _ps_cj_root, _ps_cj_user and _ps_cj_pwd, each "<scope>\t<name>" lines, newline
+# terminated, names sanitised to [A-Za-z0-9._-].
+#
+# Args: $1 file ("" skips), $2 project git root ("" when none).
+function _ps_scan_claude_json() {
+    local file="$1" root="$2" out line valid=false r="" u="" w=""
+    _ps_cj_root="" _ps_cj_user="" _ps_cj_pwd=""
+    [ -n "${file}" ] && [ -f "${file}" ] || return 0
+    if out=$(jq -r --arg r "${root}" --arg p "${PWD}" '
+        def names($tag; $scope; $t): ($t // {}) | if type == "object" then keys[] else empty end
+            | [$tag, $scope, gsub("[^A-Za-z0-9._-]"; "_")];
+        ["V", (type == "object" | tostring)],
+        (if $r != "" then names("R"; "local"; (try .projects[$r].mcpServers catch null)) else empty end),
+        names("U"; "user"; (try .mcpServers catch null)),
+        names("W"; "local"; (try .projects[$p].mcpServers catch null))
+        | @tsv' "${file}" 2>/dev/null); then
+        while IFS= read -r line; do
+            case "${line}" in
+                V$'\t'*) valid="${line#V$'\t'}" ;;
+                R$'\t'*) r="${r}${line#R$'\t'}"$'\n' ;;
+                U$'\t'*) u="${u}${line#U$'\t'}"$'\n' ;;
+                W$'\t'*) w="${w}${line#W$'\t'}"$'\n' ;;
+            esac
+        done <<< "${out}"
+    fi
+    if [ "${valid}" != true ]; then
+        _ps_warn_unparsed "${file}"
+        return 0
+    fi
+    _ps_cj_root="${r}"
+    _ps_cj_user="${u}"
+    _ps_cj_pwd="${w}"
+}
+
+# Scan installed_plugins.json. Sets the caller's `installed` to <file> when it is
+# valid (else ""), and _ps_ipaths to "<key>\t<installPath>" lines (newline
+# terminated, in jq's @tsv escaping) with _ps_ipaths_for=<file>, so
+# _ps_install_path can answer every plugin from this one pass. An entry is the
+# first string installPath among the key's array of objects, exactly as the
+# per-key lookup in _ps_install_path computes it.
+#
+# Args: $1 file ("" skips).
+function _ps_scan_installed() {
+    local file="$1" out line valid=false paths=""
+    installed=""
+    _ps_ipaths="" _ps_ipaths_for=""
+    [ -n "${file}" ] && [ -f "${file}" ] || return 0
+    if out=$(jq -r '
+        ["V", (type == "object" | tostring)],
+        (try ((.plugins // {}) | if type == "object" then to_entries[] else empty end
+            | .key as $k | (.value // [])
+            | if type == "array" then (map(objects | .installPath | strings) | .[0] // empty) else empty end
+            | ["I", $k, .]) catch empty)
+        | @tsv' "${file}" 2>/dev/null); then
+        while IFS= read -r line; do
+            case "${line}" in
+                V$'\t'*) valid="${line#V$'\t'}" ;;
+                I$'\t'*) paths="${paths}${line#I$'\t'}"$'\n' ;;
+            esac
+        done <<< "${out}"
+    fi
+    if [ "${valid}" != true ]; then
+        _ps_warn_unparsed "${file}"
+        return 0
+    fi
+    installed="${file}"
+    _ps_ipaths="${paths}"
+    _ps_ipaths_for="${file}"
+}
+
+# Scan known_marketplaces.json. Sets _ps_known_verified to true when the file is
+# valid and records the official marketplace as the GitHub repo
+# PLUGIN_SAFETY_OFFICIAL_REPO (the last document's verdict, as `jq -e` decides
+# it), else false. Computed once here rather than per allowlisted plugin.
+#
+# Args: $1 file ("" skips).
+function _ps_scan_known_marketplaces() {
+    local file="$1" out line valid=false verdict=false
+    _ps_known_verified=false
+    [ -n "${file}" ] && [ -f "${file}" ] || return 0
+    if out=$(jq -r --arg m "${PLUGIN_SAFETY_OFFICIAL_MARKETPLACE}" --arg r "${PLUGIN_SAFETY_OFFICIAL_REPO}" '
+        ["V", (type == "object" | tostring)],
+        (try (.[$m].source | (.source == "github" and .repo == $r) | ["O", tostring]) catch empty)
+        | @tsv' "${file}" 2>/dev/null); then
+        while IFS= read -r line; do
+            case "${line}" in
+                V$'\t'*) valid="${line#V$'\t'}" ;;
+                O$'\t'*) verdict="${line#O$'\t'}" ;;
+            esac
+        done <<< "${out}"
+    fi
+    if [ "${valid}" != true ]; then
+        _ps_warn_unparsed "${file}"
+        return 0
+    fi
+    _ps_known_verified="${verdict}"
 }
 
 # --- Scan: plugins ----------------------------------------------------------
 
-# Enumerate loaded plugins from the three settings files (user, project, local;
-# an empty argument skips that scope). Precedence is local over project over
+# Enumerate loaded plugins from the four settings-file scans (user, project, the
+# git-root local file, local; see _ps_scan_settings, which classify_loaded_ai_extensions
+# has already run into _ps_sp_<slot>). Precedence is local over project over
 # user: the last scope that mentions a key decides, and only keys whose winning
 # value is exactly `true` are loaded. Prints "<name@marketplace>\t<scope>" where
 # scope is the winning (enabling) scope. Keys are sanitised to
-# [A-Za-z0-9._@-] so they cannot break the line format.
-#
-# Args: $1 user settings.json, $2 project settings.json, $3 local settings,
-# $4 optional second local settings file (the git-root one when Claude was
-# started in a subdirectory); it is read as `local` scope with lower precedence
-# than $3.
+# [A-Za-z0-9._@-] so they cannot break the line format. The git-root local file
+# ("local2") is read as `local` scope with lower precedence than the local file.
 function _ps_enumerate_loaded_plugins() {
-    local scope file slot
-    {
-        for slot in user project local2 local; do
-            scope="${slot%2}"
-            case "${slot}" in
-                user) file="${1:-}" ;;
-                project) file="${2:-}" ;;
-                local2) file="${4:-}" ;;
-                *) file="${3:-}" ;;
-            esac
-            [ -n "${file}" ] || continue
-            jq -r --arg s "${scope}" '
-                (.enabledPlugins // {})
-                | if type == "object" then to_entries[] else empty end
-                | [$s, (.key | gsub("[^A-Za-z0-9._@-]"; "_")), (.value == true | tostring)]
-                | @tsv' "${file}" 2>/dev/null || true
-        done
-    } | awk -F '\t' '
+    printf '%s%s%s%s' "${_ps_sp_user}" "${_ps_sp_project}" "${_ps_sp_local2}" "${_ps_sp_local}" | awk -F '\t' '
         NF == 3 { if (!($2 in val)) order[++n] = $2; val[$2] = $3; sc[$2] = $1 }
         END { for (i = 1; i <= n; i++) if (val[order[i]] == "true") print order[i] "\t" sc[order[i]] }'
 }
@@ -169,12 +315,29 @@ function _ps_enumerate_profile_plugins() {
     done < <(printf '%s\n' "${AI_SANDBOX_PLUGINS}" | tr '|,' '\n')
 }
 
-# Print the recorded installPath for <key> (first install), or nothing.
+# Print the recorded installPath for <key> (first install), or nothing. Inside
+# classify_loaded_ai_extensions the answer comes from the single installed_plugins.json
+# pass (_ps_scan_installed); a key outside the plain key alphabet, or a path that
+# @tsv escaped (it holds a backslash), goes to jq so the result stays exact.
 #
 # Args: $1 installed_plugins.json ("" if unavailable), $2 key.
 function _ps_install_path() {
-    local installed="$1" key="$2"
+    local installed="$1" key="$2" rest nl=$'\n' tab=$'\t'
     [ -n "${installed}" ] || return 0
+    if [ "${_ps_ipaths_for:-}" = "${installed}" ] && [[ "${key}" =~ ^[A-Za-z0-9._@-]+$ ]]; then
+        rest="${nl}${_ps_ipaths}"
+        case "${rest}" in
+            *"${nl}${key}${tab}"*)
+                rest="${rest#*"${nl}${key}${tab}"}"
+                rest="${rest%%"${nl}"*}"
+                case "${rest}" in
+                    *\\*) ;;
+                    *) printf '%s\n' "${rest}"; return 0 ;;
+                esac
+                ;;
+            *) return 0 ;;
+        esac
+    fi
     jq -r --arg k "${key}" '
         (.plugins[$k] // [])
         | if type == "array" then (map(objects | .installPath | strings) | .[0] // empty) else empty end' \
@@ -225,15 +388,10 @@ function _ps_detect_capabilities() {
 }
 
 # True when the official marketplace is recorded in known_marketplaces.json as
-# the GitHub repo anthropics/claude-plugins-official.
-#
-# Args: $1 known_marketplaces.json ("" if unavailable).
+# the GitHub repo anthropics/claude-plugins-official. The verdict is computed once
+# per classification by _ps_scan_known_marketplaces.
 function _ps_official_marketplace_verified() {
-    local known="${1:-}"
-    [ -n "${known}" ] || return 1
-    jq -e --arg m "${PLUGIN_SAFETY_OFFICIAL_MARKETPLACE}" --arg r "${PLUGIN_SAFETY_OFFICIAL_REPO}" '
-        .[$m].source | (.source == "github" and .repo == $r)' \
-        "${known}" >/dev/null 2>&1
+    [ "${_ps_known_verified:-false}" = true ]
 }
 
 # Denylist test on the full key (plugin and marketplace together).
@@ -276,16 +434,15 @@ function _ps_install_path_shape_ok() {
 # _ps_install_path_shape_ok) or there is no installPath at all; a mismatch drops
 # the entry to capability classification.
 #
-# Args: $1 key, $2 known_marketplaces.json ("" if unavailable), $3 installPath
-# ("" when not installed).
+# Args: $1 key, $2 installPath ("" when not installed).
 function _ps_is_allowed_plugin() {
-    local key="$1" known="${2:-}" ipath="${3:-}"
+    local key="$1" ipath="${2:-}"
     _ps_in_list "${key}" ${PLUGIN_SAFETY_ALLOWLIST[@]+"${PLUGIN_SAFETY_ALLOWLIST[@]}"} || return 1
     if [ -n "${ipath}" ]; then
         _ps_install_path_shape_ok "${key}" "${ipath}" || return 1
     fi
     if [ "${key##*@}" = "${PLUGIN_SAFETY_OFFICIAL_MARKETPLACE}" ]; then
-        _ps_official_marketplace_verified "${known}" || return 1
+        _ps_official_marketplace_verified || return 1
     fi
     return 0
 }
@@ -294,13 +451,12 @@ function _ps_is_allowed_plugin() {
 # capabilities string. First matching rule wins: denied, allowed, safe (no
 # runtime capabilities), unknown.
 #
-# Args: $1 key, $2 capabilities, $3 known_marketplaces.json ("" if unavailable),
-# $4 installPath ("" when not installed).
+# Args: $1 key, $2 capabilities, $3 installPath ("" when not installed).
 function _ps_apply_lists() {
-    local key="$1" caps="$2" known="${3:-}" ipath="${4:-}"
+    local key="$1" caps="$2" ipath="${3:-}"
     if _ps_is_denied_plugin "${key}"; then
         printf 'denied\n'
-    elif _ps_is_allowed_plugin "${key}" "${known}" "${ipath}"; then
+    elif _ps_is_allowed_plugin "${key}" "${ipath}"; then
         printf 'allowed\n'
     elif [ "${caps}" = "-" ]; then
         printf 'safe\n'
@@ -344,68 +500,32 @@ function _ps_shared_paths() {
 
 # Enumerate standalone MCP servers as "<name>\t<scope>" lines, deduplicated
 # with local over project over user precedence. Server names are sanitised to
-# [A-Za-z0-9._-].
-#
-# Args: $1 ~/.claude.json, $2 project .mcp.json ("" skips a source), $3 an
-# optional second project .mcp.json, $4 an optional second project path for the
-# ~/.claude.json `projects[<path>]` lookup (both used for the git root).
+# [A-Za-z0-9._-]. Reads the scans classify_loaded_ai_extensions ran: the
+# git-root .mcp.json (_ps_mcp_root), the ~/.claude.json projects[<root>] entry
+# (_ps_cj_root), the user servers (_ps_cj_user), the $PWD .mcp.json
+# (_ps_mcp_project) and the projects[<PWD>] entry (_ps_cj_pwd). Later sources
+# override earlier ones for the same name, in that order.
 function _ps_enumerate_mcp_servers() {
-    local claude_json="${1:-}" project_mcp="${2:-}" project_mcp2="${3:-}" root="${4:-}"
-    {
-        if [ -n "${project_mcp2}" ]; then
-            jq -r '(.mcpServers // {}) | if type == "object" then keys[] else empty end
-                | ["project", gsub("[^A-Za-z0-9._-]"; "_")] | @tsv' "${project_mcp2}" 2>/dev/null || true
-        fi
-        if [ -n "${claude_json}" ] && [ -n "${root}" ]; then
-            jq -r --arg p "${root}" '(.projects[$p].mcpServers // {})
-                | if type == "object" then keys[] else empty end
-                | ["local", gsub("[^A-Za-z0-9._-]"; "_")] | @tsv' "${claude_json}" 2>/dev/null || true
-        fi
-        if [ -n "${claude_json}" ]; then
-            jq -r '(.mcpServers // {}) | if type == "object" then keys[] else empty end
-                | ["user", gsub("[^A-Za-z0-9._-]"; "_")] | @tsv' "${claude_json}" 2>/dev/null || true
-        fi
-        if [ -n "${project_mcp}" ]; then
-            jq -r '(.mcpServers // {}) | if type == "object" then keys[] else empty end
-                | ["project", gsub("[^A-Za-z0-9._-]"; "_")] | @tsv' "${project_mcp}" 2>/dev/null || true
-        fi
-        if [ -n "${claude_json}" ]; then
-            jq -r --arg p "${PWD}" '(.projects[$p].mcpServers // {})
-                | if type == "object" then keys[] else empty end
-                | ["local", gsub("[^A-Za-z0-9._-]"; "_")] | @tsv' "${claude_json}" 2>/dev/null || true
-        fi
-    } | awk -F '\t' 'NF == 2 { s[$2] = $1 } END { for (k in s) print k "\t" s[k] }'
+    printf '%s%s%s%s%s' "${_ps_mcp_root}" "${_ps_cj_root}" "${_ps_cj_user}" "${_ps_mcp_project}" "${_ps_cj_pwd}" \
+        | awk -F '\t' 'NF == 2 { s[$2] = $1 } END { for (k in s) print k "\t" s[k] }'
 }
 
-# Enumerate non-empty `hooks` objects as "hooks:<scope>\t<scope>" lines.
-#
-# Args: $1 user settings.json, $2 project settings.json, $3 local settings.json,
-# $4 optional second local settings.json (git root); "" skips a file.
+# Enumerate non-empty `hooks` objects as "hooks:<scope>\t<scope>" lines, in the
+# order user, project, local, then the git-root local file (also scope `local`,
+# and printed once). Reads _ps_sh_<slot> from the settings scans.
 function _ps_enumerate_hooks_blocks() {
-    local slot scope file
-    for slot in user project local local2; do
-        scope="${slot%2}"
-        case "${slot}" in
-            user) file="${1:-}" ;;
-            project) file="${2:-}" ;;
-            local) file="${3:-}" ;;
-            *) file="${4:-}" ;;
-        esac
-        [ -n "${file}" ] || continue
-        if jq -e '(.hooks | type == "object" and length > 0)' "${file}" >/dev/null 2>&1; then
-            printf 'hooks:%s\t%s\n' "${scope}" "${scope}"
-        fi
-    done | awk '!seen[$0]++'
+    if [ "${_ps_sh_user}" = true ]; then printf 'hooks:user\tuser\n'; fi
+    if [ "${_ps_sh_project}" = true ]; then printf 'hooks:project\tproject\n'; fi
+    if [ "${_ps_sh_local}" = true ] || [ "${_ps_sh_local2}" = true ]; then printf 'hooks:local\tlocal\n'; fi
 }
 
 # --- Row builders -----------------------------------------------------------
 
 # Print one classifier line for a plugin.
 #
-# Args: $1 key, $2 source label, $3 installed_plugins.json, $4 known_marketplaces.json
-# (either may be "" when unavailable).
+# Args: $1 key, $2 source label, $3 installed_plugins.json ("" when unavailable).
 function _ps_plugin_row() {
-    local key="$1" scope="$2" installed="${3:-}" known="${4:-}"
+    local key="$1" scope="$2" installed="${3:-}"
     local name="${key%@*}" marketplace="" ipath="" caps class
     case "${key}" in
         *@*) marketplace="${key##*@}" ;;
@@ -421,7 +541,7 @@ function _ps_plugin_row() {
     else
         caps=$(_ps_detect_capabilities "${ipath}")
     fi
-    class=$(_ps_apply_lists "${key}" "${caps}" "${known}" "${ipath}")
+    class=$(_ps_apply_lists "${key}" "${caps}" "${ipath}")
     # A rule-decided class with no readable install reports no capabilities
     # rather than a misleading marker; only `unknown` keeps the marker.
     case "${class}:${caps}" in
@@ -502,30 +622,39 @@ function _ps_project_root() {
 function classify_loaded_ai_extensions() {
     local with_key=false
     [ "${1:-}" != "--with-key" ] || with_key=true
-    local u_settings p_settings l_settings claude_json project_mcp installed known
-    local root rl_settings="" root_mcp=""
+    # Scan results, filled by the _ps_scan_* functions and read by the enumerators
+    # and _ps_install_path / _ps_official_marketplace_verified. Declared local so
+    # they last for this one classification only.
+    local _ps_sp_user="" _ps_sp_project="" _ps_sp_local="" _ps_sp_local2=""
+    local _ps_sh_user=false _ps_sh_project=false _ps_sh_local=false _ps_sh_local2=false
+    local _ps_mcp_root="" _ps_mcp_project="" _ps_cj_root="" _ps_cj_user="" _ps_cj_pwd=""
+    local _ps_ipaths="" _ps_ipaths_for="" _ps_known_verified=false installed=""
+    local root rl_file="" root_mcp_file=""
     root=$(_ps_project_root)
+    # Each file is read once, in this order; a malformed file warns here, once.
     if [ -n "${root}" ]; then
-        rl_settings=$(_ps_valid_json_file "${root}/.claude/settings.local.json")
-        root_mcp=$(_ps_valid_json_file "${root}/.mcp.json")
+        rl_file="${root}/.claude/settings.local.json"
+        root_mcp_file="${root}/.mcp.json"
     fi
-    u_settings=$(_ps_valid_json_file "${HOME}/.claude/settings.json")
-    p_settings=$(_ps_valid_json_file "${PWD}/.claude/settings.json")
-    l_settings=$(_ps_valid_json_file "${PWD}/.claude/settings.local.json")
-    claude_json=$(_ps_valid_json_file "${HOME}/.claude.json")
-    project_mcp=$(_ps_valid_json_file "${PWD}/.mcp.json")
-    installed=$(_ps_valid_json_file "${HOME}/.claude/plugins/installed_plugins.json")
-    known=$(_ps_valid_json_file "${HOME}/.claude/plugins/known_marketplaces.json")
+    _ps_scan_settings local2 "${rl_file}" local
+    _ps_scan_mcp_file _ps_mcp_root "${root_mcp_file}"
+    _ps_scan_settings user "${HOME}/.claude/settings.json" user
+    _ps_scan_settings project "${PWD}/.claude/settings.json" project
+    _ps_scan_settings local "${PWD}/.claude/settings.local.json" local
+    _ps_scan_claude_json "${HOME}/.claude.json" "${root}"
+    _ps_scan_mcp_file _ps_mcp_project "${PWD}/.mcp.json"
+    _ps_scan_installed "${HOME}/.claude/plugins/installed_plugins.json"
+    _ps_scan_known_marketplaces "${HOME}/.claude/plugins/known_marketplaces.json"
 
     local plugins profile_plugins mcp hooks rows="" key scope name
-    plugins=$(_ps_enumerate_loaded_plugins "${u_settings}" "${p_settings}" "${l_settings}" "${rl_settings}")
+    plugins=$(_ps_enumerate_loaded_plugins)
     profile_plugins=$(_ps_enumerate_profile_plugins "${installed}")
-    mcp=$(_ps_enumerate_mcp_servers "${claude_json}" "${project_mcp}" "${root_mcp}" "${root}")
-    hooks=$(_ps_enumerate_hooks_blocks "${u_settings}" "${p_settings}" "${l_settings}" "${rl_settings}")
+    mcp=$(_ps_enumerate_mcp_servers)
+    hooks=$(_ps_enumerate_hooks_blocks)
 
     while IFS=$'\t' read -r key scope; do
         [ -n "${key}" ] || continue
-        rows="${rows}$(_ps_plugin_row "${key}" "${scope}" "${installed}" "${known}")"$'\n'
+        rows="${rows}$(_ps_plugin_row "${key}" "${scope}" "${installed}")"$'\n'
     done <<< "${plugins}"
 
     # Profile-declared plugins that settings already load are not scanned twice.
@@ -534,7 +663,7 @@ function classify_loaded_ai_extensions() {
         if printf '%s\n' "${plugins}" | cut -f1 | grep -qxF -- "${key}"; then
             continue
         fi
-        rows="${rows}$(_ps_plugin_row "${key}" "${scope}" "${installed}" "${known}")"$'\n'
+        rows="${rows}$(_ps_plugin_row "${key}" "${scope}" "${installed}")"$'\n'
     done <<< "${profile_plugins}"
 
     while IFS=$'\t' read -r name scope; do
