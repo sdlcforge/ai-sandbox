@@ -57,7 +57,8 @@ phases:
           tier: haiku-med
           git:
             branch: plan/plugin-safety-followups-01-005
-            commit: []
+            commit:
+                - 879ceee
             merge: null
         - number: 6
           slug: reject-removed-force-token
