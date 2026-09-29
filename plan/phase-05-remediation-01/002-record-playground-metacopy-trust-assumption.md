@@ -19,3 +19,9 @@ Fixes finding OGlj from this plan's `plan/findings.yaml`. The work targets the p
 
 - OGlj: finding in this plan's `plan/findings.yaml` (metacopy xattr trust assumption).
 - `docs/architecture.md`, `docker/docker-compose.overlay-privileges.yaml`
+
+## Status
+
+- Outcome: succeeded (2026-09-29).
+- Added "Metacopy xattr trust assumption" paragraph to the static-playground section of `docs/architecture.md`; links the `~/.config` cap-set paragraph, states CAP_SYS_ADMIN and sudo are held (no claim otherwise), and warns against seeding or sharing the upper volume.
+- Validation: paragraph consistent with cap-set paragraphs; `make lint` exit recorded at run time (no code changed).
