@@ -86,7 +86,7 @@ phases:
           done: false
           tier: sonnet-med
           git:
-            branch: null
+            branch: plan/plugin-safety-followups-01-007
             commit: []
             merge: null
         - number: 8
