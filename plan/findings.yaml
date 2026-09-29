@@ -32,9 +32,9 @@ items:
       date: "2026-09-29"
       tags:
         - type:bug
-        - priority:low
+        - priority:medium
+        - effort:small
         - plan/phase:playground-metacopy-mount
-        - effort:unspecified
       text: '[phase-review correctness-001 + security-002, docker/rootfs/etc/cont-init.d/06-overlay-playground ~lines 60-69] The .metacopy-used marker is written with `: > "${MARKER}" 2>/dev/null || true`. If the write fails (read-only/full volume) the script still mounts metacopy=on, so stubs can appear with no marker; a later boot on a kernel without metacopy then sees no marker and mounts the stub-bearing upper plain, producing EPERM on every stub, the state the guard exists to prevent. Recommendation: fail closed: if `[ -e "${MARKER}" ]` is still false after the write, warn and skip the metacopy attempt (plain-only or leave the :ro view). Add a unit test for the marker-write-failure path. A crash between marker creation and mount leaves a conservative stale marker (safe but sticky); the operator warning already names the recovery path.'
     - title: Confirm no CAP_SYS_ADMIN with metacopy=on
       id: OGlj
