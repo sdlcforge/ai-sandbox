@@ -129,7 +129,8 @@ phases:
           tier: sonnet-med
           git:
             branch: plan/plugin-safety-followups-03-001
-            commit: []
+            commit:
+                - e3a830c
             merge: null
         - number: 2
           slug: real-allow-plugin-notice-tests
