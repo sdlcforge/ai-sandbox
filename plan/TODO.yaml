@@ -106,16 +106,19 @@ phases:
     - number: 2
       slug: doc-updates
       title: Documentation Updates
+      diff_base: f1cac4ab4959ab897cafa2aeac72416c8a100a84
       tasks:
         - number: 1
           slug: update-architecture-docs
           title: Update Architecture Docs
           path: phase-02-doc-updates/001-update-architecture-docs.md
-          done: false
+          done: true
           tier: sonnet-high
+          digest: Updated docs/architecture.md and the profiles spec to match merged plugin-safety hardening (10 review-checklist items plus mktemp-fallback and profile-plugin ordering known-limitation notes); next-steps.md needed no change.
           git:
-            branch: null
-            commit: []
+            branch: plan/plugin-safety-followups-02-001
+            commit:
+                - 7dfa5b0
             merge: null
     - number: 3
       slug: remediation-01
