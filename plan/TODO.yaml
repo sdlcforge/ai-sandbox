@@ -46,3 +46,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 5
+          slug: notice-ignored-allow-plugin
+          title: Notice When Allow-Plugin Is Not Recorded For The Verb Or Mode
+          path: phase-01-plugin-safety-hardening/005-notice-ignored-allow-plugin.md
+          done: false
+          tier: haiku-med
+          git:
+            branch: null
+            commit: []
+            merge: null
