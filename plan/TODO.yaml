@@ -139,6 +139,7 @@ phases:
           path: phase-03-remediation-01/002-real-allow-plugin-notice-tests.md
           done: false
           tier: sonnet-med
+          digest: Replaced inline-copy notice tests with end-to-end runs of the built script (stop, detail, static fix-ssh --clean, none, -q, mirror negative); a break check (commenting out the notice call) made the positive examples fail, then reverted. src/index.sh unchanged. make test.unit 1116/0.
           git:
             branch: plan/plugin-safety-followups-03-002
             commit:
