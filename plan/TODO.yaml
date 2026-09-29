@@ -97,6 +97,7 @@ phases:
           path: phase-01-plugin-safety-hardening/008-update-user-docs.md
           done: false
           tier: sonnet-low
+          digest: Updated README (Flags row, Concurrency invariant) and CLAUDE.md (Conventions) to match behaviour merged in tasks 001-007; src/help.sh unchanged; help_parity and lint pass.
           git:
             branch: plan/plugin-safety-followups-01-008
             commit:
