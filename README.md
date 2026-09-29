@@ -478,10 +478,11 @@ each item from its manifest:
 
 - **safe**: declarative only (skills, commands, agents); no hooks, MCP, LSP, or `bin/`.
 - **allowed**: on the built-in allowlist. `flow@sdlcforge` is allowlisted by key
-  alone. Entries from the official marketplace also need the marketplace to
-  verify and any recorded `installPath` to be well formed for that plugin
-  (`.../plugins/cache/<marketplace>/<plugin>/<version>`); otherwise the plugin is
-  classified by its capabilities.
+  alone, with no marketplace source verification. Any recorded `installPath` for
+  an allowlisted entry must be well formed for that plugin
+  (`.../plugins/cache/<marketplace>/<plugin>/<version>`). Entries from the
+  official marketplace also need the marketplace to verify; otherwise the plugin
+  is classified by its capabilities.
 - **denied**: on the built-in denylist. V1 has exactly one entry,
   `claude-mem@thedotmack` (matched on plugin and marketplace), which keeps a
   SQLite database in `~/.claude-mem`.
