@@ -1,0 +1,24 @@
+# flow/policy.yaml — ai-sandbox project-tier Flow configuration.
+#
+# Specifies exclusions from the README-rooted link-chain check for directories
+# that contain non-documentation artifacts: Claude Code auto-generated memory
+# digests, saved plan artifacts, and test fixtures that mimic third-party
+# plugins but are not intended to be discoverable documentation.
+
+link_check:
+  # Directory prefixes excluded from the README-reachability (BFS) phase's
+  # discovery set: every .md file under one of these is never required to be
+  # reachable from README.md and is never opened for outbound-link extraction.
+  excluded_dirs:
+    # .claude/CLAUDE.md is an auto-populated claude-mem/Claude-Code memory
+    # digest, not authored documentation. .claude/plans/*.md are saved
+    # Claude Code plan-mode artifacts, not documentation meant for discovery.
+    - .claude
+    # test/fixtures/ contains test fixtures and example plugin structures
+    # that mimic third-party plugins (e.g., SKILL.md files), not actual
+    # project documentation.
+    - test/fixtures
+
+  # Individual documents excused one at a time (generated, external,
+  # intentionally orphaned). Not used for these bulk directory exclusions.
+  excluded_docs: []
