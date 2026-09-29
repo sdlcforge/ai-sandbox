@@ -102,7 +102,7 @@ phases:
             branch: plan/plugin-safety-followups-01-008
             commit:
                 - c821b4b
-            merge: null
+            merge: 4d2b077135a62e8ffd62c19175e02a4aeff9b0a8
     - number: 2
       slug: doc-updates
       title: Documentation Updates
