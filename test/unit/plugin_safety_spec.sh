@@ -409,6 +409,60 @@ Describe 'plugin safety classifier (src/plugin-safety.sh)'
       When call run_matches '' ''
       The output should equal ''
     End
+
+    Describe 'with a marketplace argument'
+      MK="$HOME/.claude/plugins/marketplaces/mkt"
+      mk_lines() {
+        printf '%s\n' \
+          "20 bun $HOME/.claude/plugins/marketplaces/mkt/plugin/scripts/worker-service.cjs" \
+          "21 bun $HOME/.claude/plugins/marketplaces/mkt/other/scripts/worker-service.cjs" \
+          "22 bun $HOME/.claude/plugins/data/w-mkt/run.js"
+      }
+      run_mk() { mk_lines | plugin_worker_matches "$@"; }
+      write_manifest() {
+        mkdir -p "$HOME/.claude/plugins/marketplaces/mkt/.claude-plugin" "$HOME/.claude/plugins/marketplaces/mkt/plugin"
+        printf '%s' "$1" > "$HOME/.claude/plugins/marketplaces/mkt/.claude-plugin/marketplace.json"
+      }
+
+      It 'matches a worker in the declared source dir and not in a different plugin source dir'
+        write_manifest '{"plugins":[{"name":"w","source":"./plugin"},{"name":"x","source":"./other"}]}'
+        When call run_mk w '' mkt
+        The output should equal "20 bun $HOME/.claude/plugins/marketplaces/mkt/plugin/scripts/worker-service.cjs"
+      End
+
+      It 'falls back to the marketplace root when marketplace.json is absent'
+        mkdir -p "$HOME/.claude/plugins/marketplaces/mkt"
+        When call run_mk w '' mkt
+        The line 1 of output should start with '20 '
+        The line 2 of output should start with '21 '
+        The lines of output should equal 2
+      End
+
+      It 'falls back to the marketplace root when marketplace.json is unparseable'
+        write_manifest 'not json'
+        When call run_mk w '' mkt
+        The lines of output should equal 2
+      End
+
+      It 'rejects a source containing ..'
+        write_manifest '{"plugins":[{"name":"w","source":"../../etc"}]}'
+        When call run_mk w '' mkt
+        The lines of output should equal 2
+      End
+
+      It 'matches a worker under the plugin data dir'
+        mkdir -p "$HOME/.claude/plugins/data/w-mkt"
+        When call run_mk w '' mkt
+        The output should equal "22 bun $HOME/.claude/plugins/data/w-mkt/run.js"
+      End
+
+      It 'does not match the marketplace path in a two-argument call'
+        write_manifest '{"plugins":[{"name":"w","source":"./plugin"}]}'
+        mkdir -p "$HOME/.claude/plugins/data/w-mkt"
+        When call run_mk w ''
+        The output should equal ''
+      End
+    End
   End
 
   Describe 'acknowledgement store'

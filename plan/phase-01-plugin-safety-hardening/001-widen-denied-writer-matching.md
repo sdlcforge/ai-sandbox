@@ -58,3 +58,9 @@ architectural_impact: true
 
 - After the `plugin_worker_matches()` change and its `plugin_safety_spec.sh` examples.
 - After the `_ps_collect_denied_workers()` wiring and the `plugin_preflight_spec.sh` examples.
+
+## Status
+
+- Outcome: succeeded (2026-09-29).
+- Validation: `make build`, `make lint`, `make test.unit` (1061 examples, 0 failures), targeted shellspec runs (8 and 63 examples) all pass; diff touches only `src/plugin-safety.sh`, `test/unit/plugin_safety_spec.sh`, `test/unit/plugin_preflight_spec.sh`; `src/plugin-conflicts.sh` unchanged.
+- Files: `src/plugin-safety.sh` (new `_ps_marketplace_checkout()`, `plugin_worker_matches()` third argument, `_ps_collect_denied_workers()` wiring, comments), `test/unit/plugin_safety_spec.sh`, `test/unit/plugin_preflight_spec.sh`.

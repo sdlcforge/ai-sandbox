@@ -415,6 +415,37 @@ function classify_loaded_ai_extensions() {
 
 # --- Public: worker-process matcher ----------------------------------------
 
+# Print the marketplace-checkout directory of plugin <name> in <marketplace>
+# (~/.claude/plugins/marketplaces/<marketplace>/<source>), when it exists.
+# <source> is the plugin's `source` in the marketplace's
+# .claude-plugin/marketplace.json, and counts only when it is a relative string
+# path on the entry whose `name` equals <name>; a leading `./` is normalised and
+# any source containing `..` is rejected. When the file is missing or
+# unparseable, or has no such source, falls back to the marketplace root. Prints
+# nothing when the chosen directory does not exist.
+#
+# Args: $1 plugin name, $2 marketplace name (both pre-validated by the caller).
+function _ps_marketplace_checkout() {
+    local name="$1" mkt="$2" root src="" dir
+    root="${HOME}/.claude/plugins/marketplaces/${mkt}"
+    if [ -f "${root}/.claude-plugin/marketplace.json" ]; then
+        src=$(jq -r --arg n "${name}" '
+            (.plugins // []) | if type == "array" then .[] else empty end
+            | select(type == "object" and .name == $n)
+            | .source | select(type == "string")' \
+            "${root}/.claude-plugin/marketplace.json" 2>/dev/null | head -n 1 || true)
+    fi
+    while [ "${src#./}" != "${src}" ]; do src="${src#./}"; done
+    case "${src}" in
+        /*|*..*) src="" ;;
+    esac
+    src="${src%/}"
+    [ "${src}" != "." ] || src=""
+    dir="${root}${src:+/${src}}"
+    [ -d "${dir}" ] && printf '%s\n' "${dir}"
+    return 0
+}
+
 # Filter host "PID COMMAND" lines (stdin) down to the plugin worker processes
 # that belong to one plugin, printing each surviving "PID COMMAND" line. Task
 # 003 uses it to decide whether a live `worker` belongs to a denied plugin.
@@ -422,18 +453,35 @@ function classify_loaded_ai_extensions() {
 # Reuses _classify_host_ai_processes' strict program-identity rules unchanged:
 # a worker matches when its identity lies under <installPath> or under the
 # plugin cache directory (~/.claude/plugins/cache/<marketplace>/<name>), or its
-# identity basename equals <name>. No substring or any-token matching. No PIDs
-# are excluded (the caller owns that).
+# identity basename equals <name>. When <marketplace> is given, the plugin's
+# marketplace checkout (see _ps_marketplace_checkout) and data directory
+# (~/.claude/plugins/data/<name>-<marketplace>) are roots too. No substring or
+# any-token matching. No PIDs are excluded (the caller owns that).
 #
-# Args: $1 plugin name, $2 installPath ("" when unknown).
+# Residual gap (accepted): an orphaned child process with an unrelated identity
+# (e.g. claude-mem's uvx/python chroma-mcp child) cannot be attributed to its
+# plugin without any-token matching, so it is not matched.
+#
+# Args: $1 plugin name, $2 installPath ("" when unknown), $3 marketplace
+# (optional; omitted = the two-argument behaviour).
 function plugin_worker_matches() {
-    local name="${1:-}" ipath="${2:-}" paths="" d
+    local name="${1:-}" ipath="${2:-}" mkt="${3:-}" paths="" d
     [ -n "${name}" ] || return 0
     paths="${ipath}"
+    # Deliberately not scoped to a marketplace: a denied plugin's hazardous state
+    # includes the name-derived ~/.<name> directory, so a same-named plugin's
+    # worker from any marketplace is also a live writer.
     for d in "${HOME}/.claude/plugins/cache/"*"/${name}"; do
         [ -d "${d}" ] || continue
         paths="${paths:+${paths}$'\n'}${d}"
     done
+    if [[ -n "${mkt}" && "${mkt}" =~ ^[A-Za-z0-9._-]+$ && "${mkt}" != *..* \
+        && "${name}" =~ ^[A-Za-z0-9._-]+$ && "${name}" != *..* ]]; then
+        d=$(_ps_marketplace_checkout "${name}" "${mkt}")
+        [ -z "${d}" ] || paths="${paths:+${paths}$'\n'}${d}"
+        d="${HOME}/.claude/plugins/data/${name}-${mkt}"
+        [ ! -d "${d}" ] || paths="${paths:+${paths}$'\n'}${d}"
+    fi
     _classify_host_ai_processes "" "${name}" "${paths}" "" "" \
         | sed -n 's/^worker //p'
 }
@@ -525,7 +573,7 @@ function _ps_collect_denied_workers() {
         fi
     done
     [ -n "${name}" ] || return 0
-    matched=$(printf '%s\n' "${_PLUGIN_CONFLICTS_WORKERS:-}" | plugin_worker_matches "${name}" "${ipath}" \
+    matched=$(printf '%s\n' "${_PLUGIN_CONFLICTS_WORKERS:-}" | plugin_worker_matches "${name}" "${ipath}" "${key##*@}" \
         | awk -v self="$$" -v par="${PPID}" 'NF && $1 != self && $1 != par')
     if [ -n "${matched}" ]; then
         _PS_LIVE_WRITERS="${_PS_LIVE_WRITERS:+${_PS_LIVE_WRITERS}$'\n'}${matched}"
@@ -551,6 +599,10 @@ function _ps_refusal_condition() {
     [ -n "${_PS_DENIED_IDS}" ] || return 1
 
     gather_plugin_conflicts
+    # Any host `claude` other than $$/$PPID is a live writer. That includes a
+    # `claude` ancestor that invoked ai-sandbox (e.g. Flow sandbox mode): such a
+    # session drives writes to the denied plugin's shared state through its hooks
+    # and worker.
     local claude
     claude=$(printf '%s\n' "${_PLUGIN_CONFLICTS_CLAUDE:-}" \
         | awk -v self="$$" -v par="${PPID}" 'NF && $1 != self && $1 != par')
