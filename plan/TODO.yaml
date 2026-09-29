@@ -132,7 +132,7 @@ phases:
             branch: plan/plugin-safety-followups-03-001
             commit:
                 - e3a830c
-            merge: null
+            merge: 115318c9e6073a1573f591e0870cb9f72c2b9dec
         - number: 2
           slug: real-allow-plugin-notice-tests
           title: Replace Inline Allow-Plugin Notice Tests
