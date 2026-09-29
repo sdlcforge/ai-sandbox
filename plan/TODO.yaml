@@ -107,7 +107,8 @@ phases:
             - nGNO
           git:
             branch: plan/static-playground-uid-fix-05-001
-            commit: []
+            commit:
+                - 1f82830
             merge: null
         - number: 2
           slug: record-playground-metacopy-trust-assumption
