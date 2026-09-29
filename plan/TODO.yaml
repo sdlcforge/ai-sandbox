@@ -23,11 +23,13 @@ phases:
           slug: close-scan-fail-open-gaps
           title: Close Plugin Scan Fail-Open Gaps
           path: phase-01-plugin-safety-hardening/002-close-scan-fail-open-gaps.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: Added warning-only scan-incomplete notice when a settings file fails to parse; project settings resolution now mirrors Claude Code (settings.json from launch dir only; settings.local.json also at git root; .mcp.json and projects[path] scanned at both PWD and git root as a conservative superset) via new _ps_project_root(). Per docs, root settings.json is intentionally not scanned. make test.unit 1067/0.
           git:
-            branch: null
-            commit: []
+            branch: plan/plugin-safety-followups-01-002
+            commit:
+                - bd1e671
             merge: null
         - number: 3
           slug: harden-classifier-lists
@@ -53,22 +55,26 @@ phases:
           slug: notice-ignored-allow-plugin
           title: Notice When Allow-Plugin Is Not Recorded For The Verb Or Mode
           path: phase-01-plugin-safety-hardening/005-notice-ignored-allow-plugin.md
-          done: false
+          done: true
           tier: haiku-med
+          digest: 'Emit a notice when --allow-plugin is given on verbs/modes where the plugin preflight does not run (detail, stop, static mode) so the ack is not silently dropped; 5 unit examples. Note: examples use an inline test helper reproducing the logic rather than exercising src/index.sh directly.'
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/plugin-safety-followups-01-005
+            commit:
+                - 879ceee
+            merge: 03e55cb57631709a6ae53ebc606bef801938b486
         - number: 6
           slug: reject-removed-force-token
           title: Reject The Removed Force Flag In Option Space
           path: phase-01-plugin-safety-hardening/006-reject-removed-force-token.md
-          done: false
+          done: true
           tier: haiku-med
+          digest: Added --force rejection in option parsing with a removal message pointing to --allow-plugin / AI_SANDBOX_SKIP_PLUGIN_CHECK. Updated two --force opaque examples to expect usage errors; added four passthrough examples (logs -f, logs --force, user-exec, after --) confirming opacity past the boundary; help_parity exclusion updated.
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/plugin-safety-followups-01-006
+            commit:
+                - 9dbad6a
+            merge: f596ca249dcf2017a4f8ca8eec73112b4484ed15
         - number: 7
           slug: reduce-preflight-jq-spawns
           title: Reduce Preflight jq Spawns
