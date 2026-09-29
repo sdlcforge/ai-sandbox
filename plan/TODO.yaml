@@ -37,6 +37,7 @@ phases:
           path: phase-01-plugin-safety-hardening/003-harden-classifier-lists.md
           done: false
           tier: sonnet-med
+          digest: Allowlist entries honoured only with a plugins/cache/<mkt>/<name>/<ver> installPath or none (helper _ps_install_path_shape_ok); unknown plugin.json keys add the other capability; bare denylisted profile names classify denied; flow@sdlcforge key-only rationale documented; four allowlist fixtures updated to well-shaped installPaths; extra examples added. make test.unit 1084/0.
           git:
             branch: plan/plugin-safety-followups-01-003
             commit:
