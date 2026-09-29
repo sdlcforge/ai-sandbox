@@ -54,3 +54,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 2
+          slug: document-playground-reown
+          title: Document Playground Reown In The README
+          path: phase-03-coverage-and-docs/002-document-playground-reown.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
