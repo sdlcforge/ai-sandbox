@@ -49,6 +49,7 @@ phases:
           path: phase-01-plugin-safety-hardening/004-bind-acknowledgements.md
           done: false
           tier: sonnet-high
+          digest: Acks bound to name@marketplace key + capabilities (classify_loaded_ai_extensions --with-key; record_bound_plugin_acknowledgements; legacy bare lines still match); guarded store writes with success printed only after write succeeds (jVMS); absolute-only XDG_CONFIG_HOME; early-return notice when --allow-plugin is not recorded; documented store formats. Legacy lines are not upgraded to bound ones and stale bound lines are not pruned. make test.unit 1115/0.
           git:
             branch: plan/plugin-safety-followups-01-004
             commit:
