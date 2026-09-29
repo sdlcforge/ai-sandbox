@@ -60,6 +60,33 @@ Describe 'plugin safety classifier (src/plugin-safety.sh)'
     End
   End
 
+  Describe 'key column'
+    cls_key() { classify_loaded_ai_extensions --with-key | tr '\t' '|'; }
+
+    It 'appends the full name@marketplace for a plugin and the id for a standalone item'
+      mkplugin "$HOME/p/decl"
+      install_enabled 'decl@mk' "$HOME/p/decl"
+      echo '{"mcpServers":{"srv":{"command":"x"}}}' > "$HOME/.claude.json"
+      When call cls_key
+      The line 1 of output should equal 'decl|safe|-|-|user|decl@mk'
+      The line 2 of output should equal 'mcp:srv|unknown|mcp|-|user|mcp:srv'
+    End
+
+    It 'keeps the default output at five columns'
+      mkplugin "$HOME/p/decl"
+      install_enabled 'decl@mk' "$HOME/p/decl"
+      When call cls
+      The output should equal 'decl|safe|-|-|user'
+    End
+
+    It 'restricts the key to the key alphabet'
+      mkplugin "$HOME/p/decl"
+      install_enabled 'de cl@m k' "$HOME/p/decl"
+      When call cls_key
+      The output should end with '|de_cl@m_k'
+    End
+  End
+
   Describe 'plugin capabilities'
     It 'classifies a declarative-only plugin as safe'
       mkplugin "$HOME/p/decl"
@@ -580,6 +607,18 @@ Describe 'plugin safety classifier (src/plugin-safety.sh)'
         When call plugin_ack_store_path
         The output should equal "$HOME/.config/ai-sandbox/allowed-plugins"
       End
+
+      It 'ignores a relative XDG_CONFIG_HOME'
+        export XDG_CONFIG_HOME="relative/xdg"
+        When call plugin_ack_store_path
+        The output should equal "$HOME/.config/ai-sandbox/allowed-plugins"
+      End
+
+      It 'ignores an empty XDG_CONFIG_HOME'
+        export XDG_CONFIG_HOME=""
+        When call plugin_ack_store_path
+        The output should equal "$HOME/.config/ai-sandbox/allowed-plugins"
+      End
     End
 
     Describe 'list_acknowledged_plugins()'
@@ -599,6 +638,106 @@ Describe 'plugin safety classifier (src/plugin-safety.sh)'
         The line 2 of output should equal 'bar'
         The line 3 of output should equal 'mcp:srv'
         The lines of output should equal 3
+      End
+    End
+
+    Describe 'bound store lines'
+      Before 'unset XDG_CONFIG_HOME'
+      STORE_REL='.config/ai-sandbox/allowed-plugins'
+      ROWS=$'p\tunknown\thooks\t/h/.p\tuser\tp@mk\nmcp:srv\tunknown\tmcp\t-\tuser\tmcp:srv'
+
+      It 'lists legacy and bound lines, normalising whitespace and ignoring other field counts'
+        mkdir -p "$HOME/.config/ai-sandbox"
+        printf 'foo\n  p   p@mk   hooks  \ntoo many fields here now\ntwo fields\n' > "$HOME/$STORE_REL"
+        When call list_acknowledged_plugins
+        The line 1 of output should equal 'foo'
+        The line 2 of output should equal 'p p@mk hooks'
+        The lines of output should equal 2
+      End
+
+      It 'records a bound line from the current row'
+        When call record_bound_plugin_acknowledgements "$ROWS" p
+        The status should be success
+        The stderr should equal "Recorded acknowledgement for 'p' in $HOME/$STORE_REL."
+        The contents of file "$HOME/$STORE_REL" should equal 'p p@mk hooks'
+      End
+
+      It 'takes key = id for a row without the key column'
+        When call record_bound_plugin_acknowledgements $'p\tunknown\thooks\t/h/.p\tuser' p
+        The stderr should include "Recorded acknowledgement for 'p'"
+        The contents of file "$HOME/$STORE_REL" should equal 'p p hooks'
+      End
+
+      It 'does not append a bound line identical to an existing one'
+        mkdir -p "$HOME/.config/ai-sandbox"
+        printf 'p p@mk hooks\n' > "$HOME/$STORE_REL"
+        When call record_bound_plugin_acknowledgements "$ROWS" p p
+        The stderr should equal ''
+        The contents of file "$HOME/$STORE_REL" should equal 'p p@mk hooks'
+      End
+
+      It 'appends a new bound line when the capabilities changed'
+        mkdir -p "$HOME/.config/ai-sandbox"
+        printf 'p p@mk hooks,bin\n' > "$HOME/$STORE_REL"
+        When call record_bound_plugin_acknowledgements "$ROWS" p
+        The stderr should include "Recorded acknowledgement for 'p'"
+        The contents of file "$HOME/$STORE_REL" should equal 'p p@mk hooks,bin
+p p@mk hooks'
+      End
+
+      It 'records one line per row for an id loaded from two marketplaces'
+        When call record_bound_plugin_acknowledgements $'p\tunknown\thooks\t-\tuser\tp@a\np\tunknown\thooks\t-\tuser\tp@b' p
+        The stderr should include "Recorded acknowledgement for 'p'"
+        The contents of file "$HOME/$STORE_REL" should equal 'p p@a hooks
+p p@b hooks'
+      End
+
+      It 'records nothing and warns for an id with no current row'
+        When call record_bound_plugin_acknowledgements "$ROWS" ghost
+        The status should be success
+        The stderr should equal "Warning: plugin-safety: 'ghost' is not currently loaded; acknowledgement not recorded"
+        The path "$HOME/$STORE_REL" should not be exist
+      End
+
+      It 'does not fuse a new line onto a store whose last line lacks a newline'
+        mkdir -p "$HOME/.config/ai-sandbox"
+        printf 'foo' > "$HOME/$STORE_REL"
+        When call record_bound_plugin_acknowledgements "$ROWS" p
+        The stderr should include "Recorded acknowledgement"
+        The contents of file "$HOME/$STORE_REL" should equal 'foo
+p p@mk hooks'
+      End
+
+      It 'refuses a row whose key is not in the expected form'
+        When call record_bound_plugin_acknowledgements $'p\tunknown\thooks\t-\tuser\tp@m k' p
+        The stderr should include "not in the expected form"
+        The path "$HOME/$STORE_REL" should not be exist
+      End
+
+      It 'warns, prints no success line and returns 0 when the store directory cannot be created'
+        : > "$HOME/blocker"
+        export XDG_CONFIG_HOME="$HOME/blocker"
+        When call record_bound_plugin_acknowledgements "$ROWS" p
+        The status should be success
+        The stderr should include "could not write the acknowledgement store $HOME/blocker/ai-sandbox/allowed-plugins"
+        The stderr should not include 'Recorded acknowledgement'
+      End
+
+      It 'warns, prints no success line and returns 0 when the append fails'
+        mkdir -p "$HOME/.config/ai-sandbox/allowed-plugins"
+        When call record_bound_plugin_acknowledgements "$ROWS" p
+        The status should be success
+        The stderr should include "could not write the acknowledgement store $HOME/$STORE_REL"
+        The stderr should not include 'Recorded acknowledgement'
+      End
+
+      It 'warns and returns 0 for the legacy recorder when the store cannot be written'
+        : > "$HOME/blocker"
+        export XDG_CONFIG_HOME="$HOME/blocker"
+        When call record_plugin_acknowledgements foo
+        The status should be success
+        The stderr should include "could not write the acknowledgement store"
+        The stderr should not include 'Recorded acknowledgement'
       End
     End
 

@@ -428,8 +428,11 @@ function _ps_plugin_row() {
         denied:unreadable | denied:not-installed | allowed:unreadable | allowed:not-installed)
             caps="-" ;;
     esac
-    printf '%s\t%s\t%s\t%s\t%s\n' "${id}" "${class}" "${caps}" \
-        "$(_ps_shared_paths "${id}" "${marketplace}")" "${scope}"
+    # The sixth column is the full key, restricted to the key alphabet so it can
+    # never carry whitespace or a control character into the acknowledgement
+    # store. classify_loaded_ai_extensions drops it unless asked for it.
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "${id}" "${class}" "${caps}" \
+        "$(_ps_shared_paths "${id}" "${marketplace}")" "${scope}" "${key//[^A-Za-z0-9._@-]/_}"
 }
 
 # Print one classifier line for a standalone MCP server or hooks block. Never
@@ -443,7 +446,7 @@ function _ps_standalone_row() {
     elif _ps_in_list "${id}" ${PLUGIN_SAFETY_ALLOWLIST_ITEMS[@]+"${PLUGIN_SAFETY_ALLOWLIST_ITEMS[@]}"}; then
         class=allowed
     fi
-    printf '%s\t%s\t%s\t-\t%s\n' "${id}" "${class}" "${cap}" "${scope}"
+    printf '%s\t%s\t%s\t-\t%s\t%s\n' "${id}" "${class}" "${cap}" "${scope}" "${id}"
 }
 
 # --- Project directory resolution -------------------------------------------
@@ -475,12 +478,18 @@ function _ps_project_root() {
 
 # --- Public: classifier -----------------------------------------------------
 
-# Classify every loaded AI extension. Takes no arguments; reads HOME, PWD,
-# XDG_CONFIG_HOME (not used: shared config is the fixed ~/.config bind),
-# NO_ISOLATE_CONFIG and AI_SANDBOX_PLUGINS.
+# Classify every loaded AI extension. Reads HOME, PWD, XDG_CONFIG_HOME (not
+# used: shared config is the fixed ~/.config bind), NO_ISOLATE_CONFIG and
+# AI_SANDBOX_PLUGINS.
+#
+# Args: $1 optional `--with-key` to append a sixth <key> column.
 #
 # Writes one line per item to stdout, sorted by id:
 #   <id>\t<class>\t<capabilities or ->\t<shared paths or ->\t<source label>
+# With `--with-key` each line gains a sixth column, <key>: the full
+# name@marketplace of a plugin (the bare key when it has no marketplace), or the
+# id of a standalone mcp:/hooks: item. Without it the output has exactly the
+# five columns above.
 # capabilities is a comma list of hooks,mcp,lsp,bin,other (other: a plugin.json
 # top-level key outside the known manifest keys), or - / unreadable /
 # not-installed.
@@ -491,6 +500,8 @@ function _ps_project_root() {
 # .mcp.json and projects[<root>] entry are scanned as well (see
 # _ps_project_root).
 function classify_loaded_ai_extensions() {
+    local with_key=false
+    [ "${1:-}" != "--with-key" ] || with_key=true
     local u_settings p_settings l_settings claude_json project_mcp installed known
     local root rl_settings="" root_mcp=""
     root=$(_ps_project_root)
@@ -537,7 +548,11 @@ function classify_loaded_ai_extensions() {
     done <<< "${hooks}"
 
     [ -n "${rows}" ] || return 0
-    printf '%s' "${rows}" | sed '/^$/d' | LC_ALL=C sort -t "$(printf '\t')" -k1,1 -k5,5
+    if [ "${with_key}" = true ]; then
+        printf '%s' "${rows}" | sed '/^$/d' | LC_ALL=C sort -t "$(printf '\t')" -k1,1 -k5,5
+    else
+        printf '%s' "${rows}" | sed '/^$/d' | LC_ALL=C sort -t "$(printf '\t')" -k1,1 -k5,5 | cut -f1-5
+    fi
 }
 
 # --- Public: worker-process matcher ----------------------------------------
@@ -614,8 +629,24 @@ function plugin_worker_matches() {
 }
 
 # --- Acknowledgement store --------------------------------------------------
-# Persisted per-item acknowledgements for `--allow-plugin <id>`. One id per
-# line; `#` comments and blank lines are ignored. Lives next to `volume-maps`.
+# Persisted per-item acknowledgements for `--allow-plugin <id>`; the file lives
+# next to `volume-maps`. `#` comments and blank lines are ignored. Two line
+# formats exist:
+#   legacy  a single id token: `<id>`. Matches an item by id alone. Older
+#           versions wrote only these, and they keep matching.
+#   bound   `<id> <key> <caps>`: three whitespace-separated fields. <key> is the
+#           full name@marketplace (or the id of a standalone item) and <caps> is
+#           the classifier capability field. Matches an item only when id, key
+#           and caps all equal the item's current values, so the warning returns
+#           after a capability or marketplace change. Written by
+#           `--allow-plugin` for an item that is currently loaded.
+# Lines with any other field count are ignored. An acknowledgement only
+# suppresses the warning for an `unknown` item; it never lifts a denial or a
+# refusal.
+#
+# No lock guards the store. Each record is one short line appended with `>>`
+# (O_APPEND) and far below PIPE_BUF, so concurrent appenders cannot interleave
+# their lines, and a duplicate line is harmless (matching is by membership).
 
 # Returns 0 when <id> is a valid acknowledgement id: `<name>`, `mcp:<name>` or
 # `hooks:<scope>` with scope one of user, project, local.
@@ -628,32 +659,63 @@ function is_valid_plugin_ack_id() {
     [[ "${id}" =~ ^(mcp:)?[A-Za-z0-9._-]+$ ]]
 }
 
-# Echo the acknowledgement store path.
+# Echo the acknowledgement store path. XDG_CONFIG_HOME counts only when it is an
+# absolute path; a relative or empty value falls back to $HOME/.config, per the
+# XDG base-directory spec.
 function plugin_ack_store_path() {
-    printf '%s\n' "${XDG_CONFIG_HOME:-${HOME}/.config}/ai-sandbox/allowed-plugins"
+    local base="${HOME}/.config"
+    case "${XDG_CONFIG_HOME:-}" in
+        /*) base="${XDG_CONFIG_HOME}" ;;
+    esac
+    printf '%s\n' "${base}/ai-sandbox/allowed-plugins"
 }
 
-# Print acknowledged ids, one per line, skipping `#` comments and blank lines.
-# Succeeds with no output when the store file is missing.
+# Print the store's entries, one per line, skipping `#` comments, blank lines and
+# lines with a field count other than 1 or 3. Whitespace is normalised: a legacy
+# entry prints as `<id>`, a bound entry as `<id> <key> <caps>`. Succeeds with no
+# output when the store file is missing.
 function list_acknowledged_plugins() {
-    local file line
+    local file line f1 f2 f3 extra
     file="$(plugin_ack_store_path)"
     [ -f "${file}" ] || return 0
     while IFS= read -r line || [ -n "${line}" ]; do
         line="${line%$'\r'}"
-        line="${line#"${line%%[![:space:]]*}"}"
-        line="${line%"${line##*[![:space:]]}"}"
-        case "${line}" in
+        # shellcheck disable=SC2034 # extra only absorbs surplus fields
+        read -r f1 f2 f3 extra <<< "${line}"
+        case "${f1}" in
             ''|'#'*) continue ;;
         esac
-        printf '%s\n' "${line}"
+        if [ -z "${f2}" ]; then
+            printf '%s\n' "${f1}"
+        elif [ -n "${f3}" ] && [ -z "${extra}" ]; then
+            printf '%s %s %s\n' "${f1}" "${f2}" "${f3}"
+        fi
     done < "${file}"
 }
 
-# Append each <id> not already in the store, creating the directory if needed.
-# Prints "Recorded acknowledgement for '<id>' in <file>." to stderr for each new
-# id. Ids are validated (invalid ones are skipped with a warning) so the store
-# never receives text that could break its one-id-per-line format.
+# Append <line> to the store, creating the directory if needed. Every command's
+# status is checked explicitly because the caller may run under `|| exit`, where
+# `set -e` is inactive. A store whose last line lacks a trailing newline gets one
+# first, so the new line cannot fuse with it. Returns 1 when the directory or the
+# append fails.
+#
+# Args: $1 store file, $2 line.
+function _ps_append_ack_line() {
+    local file="$1" line="$2" lead=""
+    mkdir -p "$(dirname "${file}")" 2>/dev/null || return 1
+    if [ -s "${file}" ] && [ -n "$(tail -c1 "${file}" 2>/dev/null)" ]; then
+        lead=$'\n'
+    fi
+    { printf '%s%s\n' "${lead}" "${line}" >> "${file}"; } 2>/dev/null || return 1
+}
+
+# Append each <id> not already in the store as a legacy (bare id) line, creating
+# the directory if needed. Prints "Recorded acknowledgement for '<id>' in
+# <file>." to stderr only after the write succeeded; on a write failure prints one
+# warning naming the store path instead. Ids are validated (invalid ones are
+# skipped with a warning) so the store never receives text that could break its
+# line format. Always returns 0. check_plugin_safety uses
+# record_bound_plugin_acknowledgements instead.
 #
 # Args: $@ ids.
 function record_plugin_acknowledgements() {
@@ -668,10 +730,60 @@ function record_plugin_acknowledgements() {
         if printf '%s\n' "${known}" | grep -qxF -- "${id}"; then
             continue
         fi
-        mkdir -p "$(dirname "${file}")"
-        printf '%s\n' "${id}" >> "${file}"
+        if ! _ps_append_ack_line "${file}" "${id}"; then
+            printf "Warning: plugin-safety: could not write the acknowledgement store %s; acknowledgement for '%s' not recorded\n" "${file}" "${id}" >&2
+            continue
+        fi
         known="${known:+${known}$'\n'}${id}"
         printf "Recorded acknowledgement for '%s' in %s.\n" "${id}" "${file}" >&2
+    done
+    return 0
+}
+
+# Record a bound line (`<id> <key> <caps>`) for each <id>, built from the
+# matching row(s) in <rows> (classifier output with the key column; a row without
+# it takes key = id). An id with several rows (the same name from two
+# marketplaces, or two scopes) records one line per distinct row. A line already
+# in the store is not appended again. An id with no current row records nothing
+# and prints a warning. Output and failure handling match
+# record_plugin_acknowledgements. Always returns 0.
+#
+# Args: $1 classifier rows, $2.. ids.
+function record_bound_plugin_acknowledgements() {
+    local rows="$1" file id known rid rclass rcaps rpaths rscope rkey line found
+    shift
+    file="$(plugin_ack_store_path)"
+    known="$(list_acknowledged_plugins)"
+    for id in "$@"; do
+        if ! is_valid_plugin_ack_id "${id}"; then
+            printf "Warning: plugin-safety: not recording invalid acknowledgement id '%s'\n" "${id}" >&2
+            continue
+        fi
+        found=false
+        # shellcheck disable=SC2034 # rclass, rpaths, rscope only position the fields
+        while IFS=$'\t' read -r rid rclass rcaps rpaths rscope rkey; do
+            [ "${rid}" = "${id}" ] || continue
+            found=true
+            rkey="${rkey:-${rid}}"
+            # Boundary check: refuse a value that could break the line format.
+            if [[ ! "${rkey}" =~ ^[A-Za-z0-9._@:-]+$ || ! "${rcaps}" =~ ^[A-Za-z0-9._,-]+$ ]]; then
+                printf "Warning: plugin-safety: not recording acknowledgement for '%s': its key or capabilities are not in the expected form\n" "${id}" >&2
+                continue
+            fi
+            line="${id} ${rkey} ${rcaps}"
+            if printf '%s\n' "${known}" | grep -qxF -- "${line}"; then
+                continue
+            fi
+            if ! _ps_append_ack_line "${file}" "${line}"; then
+                printf "Warning: plugin-safety: could not write the acknowledgement store %s; acknowledgement for '%s' not recorded\n" "${file}" "${id}" >&2
+                continue
+            fi
+            known="${known:+${known}$'\n'}${line}"
+            printf "Recorded acknowledgement for '%s' in %s.\n" "${id}" "${file}" >&2
+        done <<< "${rows}"
+        if [ "${found}" = false ]; then
+            printf "Warning: plugin-safety: '%s' is not currently loaded; acknowledgement not recorded\n" "${id}" >&2
+        fi
     done
     return 0
 }
@@ -764,8 +876,12 @@ function _ps_print_item() {
 # returns 0. Warning and refusal text goes to stderr (not suppressed by -q);
 # nothing goes to stdout.
 function check_plugin_safety() {
+    # ${arr[@]+...} keeps an unset CLI_ALLOW_PLUGIN safe under `set -u`.
+    local -a cli_ack=(${CLI_ALLOW_PLUGIN[@]+"${CLI_ALLOW_PLUGIN[@]}"})
+
     if [ "${AI_SANDBOX_SKIP_PLUGIN_CHECK:-0}" = "1" ]; then
         qecho "Skipping host plugin-conflict check (AI_SANDBOX_SKIP_PLUGIN_CHECK=1)."
+        [ "${#cli_ack[@]}" -eq 0 ] || notice "Note: --allow-plugin acknowledgement not recorded: the plugin safety check was skipped (AI_SANDBOX_SKIP_PLUGIN_CHECK=1)."
         return 0
     fi
 
@@ -774,12 +890,13 @@ function check_plugin_safety() {
     # host's real one.
     if [ "${EFFECTIVE_MODE:-mirror}" = "mirror" ] && home_differs_from_canonical_system_home plugin-preflight; then
         qecho "Skipping host plugin-conflict check (\$HOME differs from the canonical system home; staged home cannot collide)."
+        [ "${#cli_ack[@]}" -eq 0 ] || notice "Note: --allow-plugin acknowledgement not recorded: the plugin safety check was skipped (\$HOME differs from the canonical system home)."
         return 0
     fi
 
     local rows id class caps paths scan_err scan_incomplete=false
     scan_err=$(mktemp) || return 0
-    rows=$(classify_loaded_ai_extensions 2>"${scan_err}" || true)
+    rows=$(classify_loaded_ai_extensions --with-key 2>"${scan_err}" || true)
     # Re-emit the classifier's warnings unchanged; a settings-scope parse warning
     # means plugins enabled there were not scanned (warning only, never a refusal).
     if [ -s "${scan_err}" ]; then
@@ -793,18 +910,20 @@ function check_plugin_safety() {
         printf 'Warning: plugin-safety: the plugin scan was incomplete: a settings file could not be parsed or read, so plugins enabled there (including denylisted ones) were not checked.\n' >&2
     fi
 
-    # ${arr[@]+...} keeps an unset CLI_ALLOW_PLUGIN safe under `set -u`.
-    local -a cli_ack=(${CLI_ALLOW_PLUGIN[@]+"${CLI_ALLOW_PLUGIN[@]}"})
+    # Ids passed on this command line suppress their warning for this run even
+    # if the store write fails; the store then binds them to the current row.
     local acked=""
     if [ "${#cli_ack[@]}" -gt 0 ]; then
-        record_plugin_acknowledgements "${cli_ack[@]}"
+        record_bound_plugin_acknowledgements "${rows}" "${cli_ack[@]}"
         acked="$(printf '%s\n' "${cli_ack[@]}")"
     fi
     acked="$(list_acknowledged_plugins)${acked:+$'\n'}${acked}"
 
     local safe_list="" flagged="" has_denied=false refuse=false
-    while IFS=$'\t' read -r id class caps paths _; do
+    local key
+    while IFS=$'\t' read -r id class caps paths _ key; do
         [ -n "${id}" ] || continue
+        key="${key:-${id}}"
         case "${class}" in
             safe | allowed) safe_list="${safe_list:+${safe_list}, }${id}" ;;
             denied)
@@ -812,7 +931,9 @@ function check_plugin_safety() {
                 flagged="${flagged}${id}"$'\t'"${class}"$'\t'"${caps}"$'\t'"${paths}"$'\n'
                 ;;
             unknown)
-                if ! printf '%s\n' "${acked}" | grep -qxF -- "${id}"; then
+                # Suppressed by a legacy line (id alone) or a bound line that
+                # equals this row's id, key and capabilities exactly.
+                if ! printf '%s\n' "${acked}" | grep -qxF -e "${id}" -e "${id} ${key} ${caps}"; then
                     flagged="${flagged}${id}"$'\t'"${class}"$'\t'"${caps}"$'\t'"${paths}"$'\n'
                 fi
                 ;;

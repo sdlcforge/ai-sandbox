@@ -165,7 +165,7 @@ JSON
     }
 
     ps_setup() {
-      unset AI_SANDBOX_SKIP_PLUGIN_CHECK XDG_CONFIG_HOME
+      unset AI_SANDBOX_SKIP_PLUGIN_CHECK XDG_CONFIG_HOME QUIET_REQUESTED
       EFFECTIVE_MODE=mirror
       QUIET=1
       CLI_ALLOW_PLUGIN=()
@@ -262,6 +262,142 @@ JSON
       The error should include "Recorded acknowledgement for 'stateful'"
       The error should not include 'Warning'
       The contents of file "${HOME}/.config/ai-sandbox/allowed-plugins" should include 'stateful'
+    End
+
+    Describe 'bound acknowledgements'
+      BOUND_ROW=$'stateful\tunknown\thooks\t/h/.stateful\tuser\tstateful@mk'
+      store_file() { printf '%s' "${HOME}/.config/ai-sandbox/allowed-plugins"; }
+      write_store() { mkdir -p "${HOME}/.config/ai-sandbox"; printf '%s\n' "$1" > "$(store_file)"; }
+
+      It 'suppresses the warning for a bound line with identical id, key and capabilities'
+        write_store 'stateful stateful@mk hooks'
+        FIXTURE_ROWS="${BOUND_ROW}"
+        When call check_plugin_safety
+        The status should be success
+        The error should eq ''
+      End
+
+      It 'warns again when the capabilities changed'
+        write_store 'stateful stateful@mk hooks'
+        FIXTURE_ROWS=$'stateful\tunknown\thooks,bin\t/h/.stateful\tuser\tstateful@mk'
+        When call check_plugin_safety
+        The status should be success
+        The error should include 'stateful'
+        The error should include "${RISK}"
+      End
+
+      It 'warns again when the marketplace changed'
+        write_store 'stateful stateful@mk hooks'
+        FIXTURE_ROWS=$'stateful\tunknown\thooks\t/h/.stateful\tuser\tstateful@other'
+        When call check_plugin_safety
+        The status should be success
+        The error should include "${RISK}"
+      End
+
+      It 'still suppresses through a legacy bare line'
+        write_store 'stateful'
+        FIXTURE_ROWS="${BOUND_ROW}"
+        When call check_plugin_safety
+        The status should be success
+        The error should eq ''
+      End
+
+      It 'matches a bound line against a five-column row with key = id'
+        write_store 'stateful stateful hooks'
+        FIXTURE_ROWS="${ROW_UNKNOWN}"
+        When call check_plugin_safety
+        The status should be success
+        The error should eq ''
+      End
+
+      It 'records a bound line for --allow-plugin, and a second run does not re-append it'
+        CLI_ALLOW_PLUGIN=(stateful)
+        FIXTURE_ROWS="${BOUND_ROW}"
+        check_plugin_safety 2>/dev/null
+        check_plugin_safety 2>/dev/null
+        When call cat "$(store_file)"
+        The output should eq 'stateful stateful@mk hooks'
+      End
+
+      It 'warns and continues for --allow-plugin of an id that is not loaded'
+        CLI_ALLOW_PLUGIN=(ghost)
+        FIXTURE_ROWS="${ROW_SAFE}"
+        When call check_plugin_safety
+        The status should be success
+        The error should include "'ghost' is not currently loaded; acknowledgement not recorded"
+        The path "$(store_file)" should not be exist
+      End
+
+      It 'continues and returns 0 when the store cannot be written'
+        : > "${HOME}/blocker"
+        export XDG_CONFIG_HOME="${HOME}/blocker"
+        CLI_ALLOW_PLUGIN=(stateful)
+        FIXTURE_ROWS="${BOUND_ROW}"
+        When call check_plugin_safety
+        The status should be success
+        The error should include 'could not write the acknowledgement store'
+        The error should not include 'Recorded acknowledgement'
+      End
+
+      It 'returns 0 under an || guard when the store cannot be written'
+        : > "${HOME}/blocker"
+        export XDG_CONFIG_HOME="${HOME}/blocker"
+        CLI_ALLOW_PLUGIN=(stateful)
+        FIXTURE_ROWS="${BOUND_ROW}"
+        guarded() { check_plugin_safety || exit 9; echo reached; }
+        When call guarded
+        The output should eq 'reached'
+        The error should include 'could not write the acknowledgement store'
+      End
+
+      It 'does not lift a refusal for an acknowledged denied item'
+        write_store 'claude-mem claude-mem@thedotmack -'
+        FIXTURE_ROWS=$'claude-mem\tdenied\t-\t/h/.claude-mem\tuser\tclaude-mem@thedotmack'
+        FIXTURE_CLAUDE="4242 claude"
+        When call check_plugin_safety
+        The status should be failure
+        The error should include 'ERROR'
+      End
+    End
+
+    Describe 'notice when --allow-plugin cannot be recorded'
+      It 'prints the notice when AI_SANDBOX_SKIP_PLUGIN_CHECK=1 skips the check'
+        export AI_SANDBOX_SKIP_PLUGIN_CHECK=1
+        CLI_ALLOW_PLUGIN=(stateful)
+        When call check_plugin_safety
+        The status should be success
+        The error should include 'acknowledgement not recorded'
+        The error should include 'AI_SANDBOX_SKIP_PLUGIN_CHECK=1'
+      End
+
+      It 'prints the notice on the staged-HOME skip'
+        home_differs_from_canonical_system_home() { return 0; }
+        CLI_ALLOW_PLUGIN=(stateful)
+        When call check_plugin_safety
+        The status should be success
+        The error should include 'acknowledgement not recorded'
+        The error should include 'canonical system home'
+      End
+
+      It 'is silent under QUIET_REQUESTED=1 on both early returns'
+        QUIET_REQUESTED=1
+        CLI_ALLOW_PLUGIN=(stateful)
+        early() {
+          AI_SANDBOX_SKIP_PLUGIN_CHECK=1 check_plugin_safety
+          home_differs_from_canonical_system_home() { return 0; }
+          check_plugin_safety
+        }
+        When call early
+        The status should be success
+        The error should eq ''
+      End
+
+      It 'is silent on an early return when no --allow-plugin was given'
+        export AI_SANDBOX_SKIP_PLUGIN_CHECK=1
+        When call check_plugin_safety
+        The status should be success
+        The error should eq ''
+      End
     End
 
     It 'refuses a denied item with a host claude, naming the item and the PID'

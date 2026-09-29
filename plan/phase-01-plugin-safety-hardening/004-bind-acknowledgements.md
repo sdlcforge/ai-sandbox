@@ -91,3 +91,10 @@ architectural_impact: true
 - After the opt-in key column, with existing specs still green.
 - After the store format, matching, and recording changes.
 - After the jVMS, XDG, and early-return notice changes and their examples.
+
+## Status
+
+- Outcome: succeeded (2026-09-29).
+- Validation: `make build`, `make lint`, `make test.unit` (1115 examples), the three targeted shellspec runs all pass.
+- Changed: `src/plugin-safety.sh`, `test/unit/plugin_safety_spec.sh`, `test/unit/plugin_preflight_spec.sh`.
+- Decisions: the key column is switched by a `--with-key` argument. Row builders always emit six columns and the classifier drops the sixth unless asked. `record_plugin_acknowledgements` keeps its bare-id behavior (legacy lines, existing examples unchanged); `check_plugin_safety` uses the new `record_bound_plugin_acknowledgements`. A legacy line for an id does not prevent a bound line being recorded, and it keeps suppressing by id. The store append adds a leading newline when the file's last line has none.
