@@ -90,7 +90,7 @@ phases:
             branch: plan/plugin-safety-followups-01-007
             commit:
                 - f9cb288
-            merge: null
+            merge: 85a622e0d65b99136d49369d98e2c08f52c60d9b
         - number: 8
           slug: update-user-docs
           title: Update README And CLAUDE.md For Preflight Hardening
