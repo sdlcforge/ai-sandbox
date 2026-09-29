@@ -432,7 +432,9 @@ function do_status() {
     mounts_state_json="$(_status_gather_mounts_state)"
 
     # Populate _PLUGIN_CONFLICTS_* unless explicitly skipped.
-    if [ "${AI_SANDBOX_SKIP_PLUGIN_CHECK:-0}" = "1" ]; then
+    # --test-check evaluates the preflight refusal condition itself (which
+    # gathers on demand), so it skips this display-oriented gather.
+    if [ "${AI_SANDBOX_SKIP_PLUGIN_CHECK:-0}" = "1" ] || [ "${STATUS_TEST_CHECK}" = "true" ]; then
         _PLUGIN_CONFLICTS_CLAUDE=""
         _PLUGIN_CONFLICTS_WORKERS=""
     else
@@ -442,6 +444,10 @@ function do_status() {
     local c_workers="${_PLUGIN_CONFLICTS_WORKERS:-}"
 
     if [ "${STATUS_TEST_CHECK}" = "true" ]; then
+        # Whole-preflight bypass, same as check_plugin_safety.
+        if [ "${AI_SANDBOX_SKIP_PLUGIN_CHECK:-0}" = "1" ]; then
+            return 0
+        fi
         # Mount-aware skip (phase-01/003): when this invocation's effective
         # $HOME is demonstrably not the live session's real home (see
         # home_differs_from_canonical_system_home() in src/utils.sh) *and*
@@ -449,7 +455,7 @@ function do_status() {
         # host identity state -- there is no possible collision with the
         # live session's real ~/.claude/~/.claude-mem, so the host-process
         # check is skipped and this returns success unconditionally. Gated
-        # on mirror for symmetry with check_host_plugin_conflicts()'s own
+        # on mirror for symmetry with check_plugin_safety()'s own
         # call site (src/index.sh), which only ever gates start/enter/up in
         # mirror mode -- static mode mounts nothing host-identity-related
         # regardless of $HOME, but that's a separate non-hazard, not a
@@ -461,7 +467,8 @@ function do_status() {
         if [ "${EFFECTIVE_MODE:-mirror}" = "mirror" ] && home_differs_from_canonical_system_home; then
             return 0
         fi
-        has_plugin_conflicts && return 1 || return 0
+        # Same refusal condition as the preflight (denied item + live writer).
+        plugin_safety_would_refuse && return 1 || return 0
     fi
 
     if [ "${STATUS_JSON}" = "true" ]; then

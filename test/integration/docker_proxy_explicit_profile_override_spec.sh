@@ -71,7 +71,7 @@ Describe 'Explicit capability-removing --profile on start actually takes effect 
 
   start_with_explicit_non_docker_profile() {
     # AI_SANDBOX_SKIP_PLUGIN_CHECK=1: `start` in mirror mode runs
-    # check_host_plugin_conflicts() (src/plugin-conflicts.sh), which would
+    # check_plugin_safety() (src/plugin-safety.sh), which would
     # otherwise fail this test on any host with a live claude/plugin-worker
     # process -- an environmental precondition unrelated to what this test
     # verifies. --yes auto-confirms the recreate prompt running_config_matches()

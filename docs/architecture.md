@@ -71,12 +71,12 @@ a clearly commented block in `src/index.sh` and only runs when it applies:
 
    Internally, `parse_options()` scans left to right in phases. **Phase 1** is
    a bounded prescan that stops at the first token that is not one of its own
-   recognized flags (`--force`, `--yes`/`-y`, `--quiet`/`-q`,
+   recognized flags (`--yes`/`-y`, `--quiet`/`-q`,
    `--verbose`/`-v`, `--help`/`-h`, `--version`, or `--`) — for a per-instance invocation, that is `<name>`. Phase 2 (verb
    resolution and `cmd_defaulted` promotion) is unaffected by this boundary.
-   **Phase 3** is the post-command flat scan; it accepts the same four
+   **Phase 3** is the post-command flat scan; it accepts the same
    relocated flags so every *non-forwarding* verb keeps its full flag surface
-   (`mybox stop --profile x`, `mybox delete --force`, ...), but the very
+   (`mybox stop --profile x`, `mybox delete -y`, ...), but the very
    first thing it checks, ahead of any flag match, is whether `CMD` has
    resolved to a **forwarding verb** — `user-exec`, `root-exec`, or an
    unrecognized verb falling through to `docker compose <word>`. Once it has,
@@ -93,7 +93,7 @@ a clearly commented block in `src/index.sh` and only runs when it applies:
    period; the README's
    [passthrough boundary and the end-of-options marker](../README.md#passthrough-boundary-and-the-end-of-options-marker)
    section carries the full contract, the before/after example, and the one
-   deliberate narrowing (the four relocated flags no longer work inside the
+   deliberate narrowing (the relocated flags no longer work inside the
    two-word `instances`/`profiles` grammar).
 2. **Short-circuits** — a name that resolves to a profile short-circuits
    immediately to `detail`/`delete` (the only profile-appropriate verbs, gated
@@ -124,12 +124,16 @@ a clearly commented block in `src/index.sh` and only runs when it applies:
    short-circuits in step 2 above, before this phase ever runs, rather than
    merely tolerating a down daemon like `detail` does.
 4. **Resolve PROJECT_ROOT** — follow symlinks out to the real script location.
-5. **Plugin-conflict preflight** (`plugin-conflicts.sh`) — runs for `start`,
-   `enter`, `up`, `create`, and `fix-ssh`, and only in mirror mode
-   (`plugin_preflight_applies()`); it is also skipped under a staged `$HOME`
-   (see *Mount-aware `--test-check`* below) or `AI_SANDBOX_SKIP_PLUGIN_CHECK=1`.
-   A conflict prints a stderr banner naming the offending processes and exits
-   3. See *Concurrency invariant* below.
+5. **Plugin safety preflight** (`plugin-safety.sh:check_plugin_safety`) — runs
+   for `start`, `enter`, `up`, `create`, and `fix-ssh`, and only in mirror mode
+   (`plugin_preflight_applies()` in `plugin-conflicts.sh`). It is skipped under
+   a staged `$HOME` (see *Mount-aware `--test-check`* below), and
+   `AI_SANDBOX_SKIP_PLUGIN_CHECK=1` is the single bypass of the whole
+   preflight. It classifies the loaded AI extensions by
+   capability, then warns on stderr for unknown items and for denied items
+   with no live host writer, and refuses (exit 3) only for a denylisted plugin
+   with a live host writer. `--allow-plugin <id>` acknowledges an unknown item.
+   See *Concurrency invariant* below.
 6. **Compose file assembly** — always `docker/docker-compose.yaml` plus a
    dynamically-generated volume-override file (`volume-override.sh`) plus
    optional chromium and proxy overlays.
@@ -249,12 +253,104 @@ baked-in plugin list.
 
 ### Concurrency invariant (why plugin detection is strict about matching)
 
-Plugins with persistent workers — most visibly `claude-mem`, which keeps a
-SQLite database in `~/.claude-mem` — corrupt their own state if both the host
-and the container have live writers. The preflight in
-`plugin-conflicts.sh:check_host_plugin_conflicts` refuses to start the
-container when it detects host-side `claude` or plugin-worker processes.
+**A shared path is the hazard, not a running process.** In mirror mode the
+container bind-mounts the host's `~/.claude` read-write (and auto-mounts
+`~/.<plugin-name>` for each installed plugin whose directory exists; under
+`--no-isolate-config` it also binds `~/.config` read-write). Any state a
+plugin keeps under `~/.claude/plugins/data/<name>-<marketplace>/`,
+`~/.<name>/`, or (with `--no-isolate-config`) `~/.config/<name>/` is therefore
+shared with the host whether or not a host `claude` is running when the
+container starts; a later host session writes to the same files. Docker
+Desktop shares these binds into its Linux VM through a file-sharing layer
+(virtiofs or gRPC FUSE), and POSIX advisory locks (`fcntl`/`flock`) taken on
+one side are not reliably seen by the other. SQLite and similar stores depend
+on those locks, so two writers across the VM boundary can corrupt the
+database. `claude-mem`, which keeps a SQLite database in `~/.claude-mem`, is
+the canonical example. `~/.config` (default, isolated) is a read-only lower
+plus a tmpfs upper, and `~/.claude.json` reaches the container only as a
+build-time snapshot, so neither is live-shared. Static mode (`--clean` or
+`mode: static`) mounts none of this state, which is why the preflight is
+scoped to mirror mode.
 
+**What the preflight does.** `plugin-safety.sh` scans what would be loaded and
+classifies each item by capability rather than by whether a process is
+running:
+
+- *Sources.* `enabledPlugins` and `hooks` from `~/.claude/settings.json`,
+  `$PWD/.claude/settings.json` and `$PWD/.claude/settings.local.json` (local
+  over project over user); `mcpServers` from `~/.claude.json` (user and
+  per-project) and `$PWD/.mcp.json`; `installed_plugins.json` for each
+  plugin's `installPath`; `known_marketplaces.json` to verify official-plugin
+  allowlist entries; and profile-declared plugins (`AI_SANDBOX_PLUGINS`), so a
+  plugin a profile installs takes part in the scan even when it is not yet
+  installed on the host (it is then classified by the lists only, otherwise
+  `unknown`). A missing file is skipped silently; malformed JSON warns once
+  and is skipped.
+- *Items.* A plugin (`<name>`), a standalone MCP server (`mcp:<name>`), or a
+  standalone hooks block (`hooks:user|project|local`).
+- *Classes.* A plugin's runtime capabilities are `hooks`, `mcp`, `lsp`, and
+  `bin` (declarative skills, commands, agents, and output styles add none).
+  The first matching rule decides: `denied` (the full `name@marketplace` key
+  is on the denylist), `allowed` (on the allowlist, and for
+  `claude-plugins-official` entries the marketplace is verified as the GitHub
+  repo `anthropics/claude-plugins-official`), `safe` (no runtime
+  capabilities), otherwise `unknown` (including an unreadable `installPath`).
+  A standalone MCP server or hooks block is never `safe`; in V1 it is always
+  `unknown`.
+- *Lists (V1).* The denylist is exactly `claude-mem@thedotmack`, matched on
+  plugin and marketplace together; a `claude-mem` from another marketplace is
+  classified by its capabilities like any other plugin (its `~/.claude-mem`
+  path is still listed in the warning). The allowlist is `flow@sdlcforge`,
+  `github@claude-plugins-official`, and `security-guidance@claude-plugins-official`.
+  Each entry carries a rationale comment in the source.
+
+The decision matrix, evaluated in order:
+
+| Condition | Result |
+|---|---|
+| `AI_SANDBOX_SKIP_PLUGIN_CHECK=1`, or a staged `$HOME` | skip |
+| A `denied` item **and** a live host writer | **refuse**, exit 3 |
+| A `denied` item, no live host writer | warn, then proceed |
+| An `unknown` item not yet acknowledged | warn, then proceed |
+| Otherwise | proceed silently (safe and allowed items are listed under `-v`) |
+
+A *live host writer* is a host process that `gather_plugin_conflicts()`
+classifies as `claude`, or a `worker` whose identity matches a denied plugin
+(`plugin_worker_matches()`). The refusal names the denied items and the writer
+PIDs and points at `ai-sandbox kill-local-ai`. Warnings go to stderr and are
+not suppressed by `-q`; they list the safe and allowed items, each flagged
+item with its capabilities and shared-state paths (an MCP server or hooks
+block has no derivable path, so the warning says any state it writes under
+`~/.claude` or `~/.<name>` is shared), the database-corruption risk, and the
+remedy: `--allow-plugin <id>`, or `--clean`/static mode.
+
+**Acknowledgements.** `--allow-plugin <id>` (repeatable; accepted for `start`,
+`enter`, `up`, `create`, and `fix-ssh`) records an item in
+`${XDG_CONFIG_HOME:-$HOME/.config}/ai-sandbox/allowed-plugins`, one id per line
+with `#` comments allowed, next to `volume-maps`. It is syntax-checked at
+parse time (a bad id exits 2), appended only when the preflight runs, and
+suppresses the warning for that `unknown` item on later runs. It is a
+preflight acknowledgement only: it is deliberately kept out of
+`AI_SANDBOX_CONFIG_JSON`, container labels, `running_config_matches()`, and
+`restore_saved_config()`. Acknowledging a `denied` item does **not** lift the
+refusal. `AI_SANDBOX_SKIP_PLUGIN_CHECK=1` is the only bypass, and it skips the
+whole preflight.
+
+**Accepted risk: Claude's own state and shared text files.** In mirror mode
+the host and the sandbox both write Claude Code's own state under the shared
+`~/.claude` bind: session transcripts (`projects/`, `sessions/`),
+`history.jsonl`, `file-history/`, `todos`/`tasks`, `settings.json`, and other
+`~/.claude`-style shared text files. This is an *accepted*, documented risk,
+by explicit decision. The worst case is lost or interleaved writes: these are
+plain text (append-only JSONL or small whole-file rewrites) and are not
+lock-dependent databases, so they cannot be corrupted into an unusable state
+the way a SQLite-like store can. The preflight has no check for it and does
+not warn about it. Databases and SQLite-like state (denylisted plugins, and
+unknown stateful plugins) are the corruption risk the preflight addresses.
+
+**Why process matching is still strict.** The live-writer test and
+`kill-local-ai` both act on real processes, so a false positive either
+refuses a start it should not or offers to kill an unrelated process.
 Matching precision matters. Earlier versions used loose substring matching and
 flagged unrelated processes — most memorably `CURSOR_WORKSPACE_LABEL=
 github-toolkit` being flagged as a `github` plugin worker — and a later
@@ -270,17 +366,18 @@ identity lies under `~/.claude/plugins/` or a recorded plugin `installPath`, or
 its basename equals an installed plugin name.
 
 This is the one shared host-AI-process matcher: `gather_plugin_conflicts()`
-feeds the preflight, `detail`, and `kill-local-ai` alike, so all three agree on
-what counts as a conflict. `kill-local-ai` lists the matched processes and
+feeds the preflight's live-writer test, `detail`, and `kill-local-ai` alike, so
+all three agree on what counts as a host writer. `kill-local-ai` lists the matched processes and
 asks for confirmation before signalling anything (`--dry-run` only lists;
 without a TTY it refuses with exit 3 unless `-y` is given). It fixes the
 confirmed PID set up front and, on each of its retry attempts, re-derives the
 current matches and signals only the confirmed PIDs still matched, so a PID
 that exited (and may have been reused) is never signalled.
 
-Only one direction is currently enforced: host claude already running blocks
-the container from starting. The reverse (launching host `claude` while the
-container is live) is on the user. The lockfile-based symmetric enforcement
+Only one direction is currently enforced, and only for denylisted plugins:
+a live host writer blocks the container from starting. The reverse (launching
+host `claude` while the container is live) is on the user, and the warning for
+a denied item says so. The lockfile-based symmetric enforcement
 is planned — see `next-steps.md`.
 
 ### Docker access: proxy, not socket or DinD
@@ -2126,18 +2223,23 @@ single gather pass (`src/status.sh`):
 
 - default → human-readable text
 - `--json` → `jq`-constructed JSON
-- `--test-check` → silent, exits 0 if the preflight would pass, 1 otherwise
+- `--test-check` → silent, exits 0 if the preflight would pass, 1 only when it
+  would refuse (a denylisted plugin with a live host writer); warnings for
+  unknown items do not fail it
 
 The `--test-check` mode is specifically designed as a gate for test harnesses
 (`make test.integration` calls it before running ShellSpec), so it stays
-silent and honors `AI_SANDBOX_SKIP_PLUGIN_CHECK` / `--force`.
+silent and honors `AI_SANDBOX_SKIP_PLUGIN_CHECK`, the sole whole-preflight bypass.
 
-**Mount-aware `--test-check` (phase-01/003).** `--test-check`'s host-process
-conflict check (`gather_plugin_conflicts()`/`has_plugin_conflicts()`,
-`src/plugin-conflicts.sh`) exists to prevent a test run from mounting the
-live session's real, mutable `~/.claude`/`~/.claude-mem` state into a
-container while a host-side `claude`/plugin-worker process is also writing
-to it (see *Concurrency invariant* above). That hazard only exists when the
+**Mount-aware `--test-check` (phase-01/003).** `--test-check` evaluates the
+same refusal condition as the preflight (`plugin_safety_would_refuse()`,
+`src/plugin-safety.sh`: a denied item plus a live host writer found via
+`gather_plugin_conflicts()`); it shares that condition with
+`check_plugin_safety()`, so the two cannot drift apart. It exists to prevent a
+test run from mounting the live session's real, mutable
+`~/.claude`/`~/.claude-mem` state into a container while a host-side
+`claude`/plugin-worker process is also writing to it (see *Concurrency
+invariant* above). That hazard only exists when the
 invocation would actually mount the real home, so `do_status()` first asks
 `home_differs_from_canonical_system_home()` (`src/utils.sh`) whether this
 invocation's effective `$HOME` is demonstrably not the live session's real
@@ -2147,20 +2249,21 @@ so the check can't be defeated by simply exporting a different `$HOME`
 while still mirroring the real profile through some other path. When the
 home is demonstrably different *and* `EFFECTIVE_MODE` resolves to `mirror`
 (the only mode that ever mounts host identity state — mirrors
-`check_host_plugin_conflicts()`'s own gate — `plugin_preflight_applies()`,
+`check_plugin_safety()`'s own gate — `plugin_preflight_applies()`,
 `src/plugin-conflicts.sh`, itself scoped to mirror mode only; the preflight
 applies the same staged-home skip, with a note under `-v`), there is no
 possible collision with the live session's real state, so `--test-check`
-skips the host-process check and returns success unconditionally. A bare
+skips the refusal check and returns success unconditionally. A bare
 `detail --test-check` with no `$HOME` override, or genuine real-mirror-mode
 usage, still resolves to the live session's real home, so the existing,
-unconditional host-process check applies exactly as before — this is what
+unconditional refusal check applies — this is what
 lets `make test.integration` run against a staged, isolated `$HOME` (see
 `test/integration/support/stage-home.sh`) without a live host `claude`
 session blocking the test run, while a bare invocation against the real
-`$HOME` is still blocked exactly as before. On a non-macOS host (`dscl`
+`$HOME` is still refused whenever a denylisted plugin is loaded and a host
+writer is live. On a non-macOS host (`dscl`
 unavailable), the comparison can't be made at all, so it fails soft to
-"not demonstrably different" and the existing unconditional check applies
+"not demonstrably different" and the unconditional refusal check applies
 — same fail-soft precedent as `compute_lan_cidr()` (`src/utils.sh`).
 
 Since the full-config-restore work, both the default and `--json` modes also

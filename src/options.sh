@@ -40,27 +40,27 @@
 # forwarding verb never needs it.
 #
 # The Phase 1 prescan is bounded: it consumes only its own pre-command
-# flags (`--force`, `--yes`/`-y`, `--quiet`/`-q`, `--verbose`/`-v`, `--help`/`-h`, `--version`) plus
+# flags (`--yes`/`-y`, `--quiet`/`-q`, `--verbose`/`-v`, `--help`/`-h`, `--version`) plus
 # `--`, and stops at the first token that is none of those -- for a per-instance
 # invocation, `<name>`. Those same flags are therefore also accepted by
 # the Phase 3 post-command scan, so every non-forwarding verb keeps the flag
-# surface it has always had (`<name> delete --force`, `<name> stop -q`,
+# surface it has always had (`<name> delete -y`, `<name> stop -q`,
 # `<name> --help`, ...). Between a sandbox name and its verb they keep working
 # too, via Phase 3's pre-existing command-word promotion
-# (`<name> --force stop`).
+# (`<name> -y stop`).
 #
 # One narrowing falls out of bounding the prescan, and it is deliberate: those
 # pre-command flags are no longer accepted *inside* the two-word noun grammar, i.e.
 # between `instances`/`profiles` and its sub-verb or name
-# (`ai-sandbox instances --force ls`, `ai-sandbox instances create -y foo`).
+# (`ai-sandbox instances -y ls`, `ai-sandbox instances create -y foo`).
 # The prescan now stops at `instances`, and the noun grammar has no promotion
 # step to recover a displaced sub-verb the way the per-instance shape does, so
 # those shapes now fail loudly ("not a recognized command" / "sandbox name
-# '--force' is invalid") instead of silently working. Every other flag already
+# '-y' is invalid") instead of silently working. Every other flag already
 # behaved this way there (`ai-sandbox instances --mode static ls` has always
 # failed); the prescan flags were the only exception. Write them before
-# the noun word (`ai-sandbox --force instances ls`) or after the name
-# (`ai-sandbox instances create foo --force`), both of which still work.
+# the noun word (`ai-sandbox -y instances ls`) or after the name
+# (`ai-sandbox instances create foo -y`), both of which still work.
 #
 # Sets globals consumed by index.sh:
 #   SANDBOX_NAME  — empty for global/noun commands; instance name for per-instance commands
@@ -125,7 +125,13 @@
 #                   bash array serialized across the sourced-options boundary
 #                   the same way CLI_ALLOW_EGRESS is (see the comment near the
 #                   final export statement below).
-# Also exports AI_SANDBOX_SKIP_PLUGIN_CHECK when --force is passed.
+#   CLI_ALLOW_PLUGIN — array of --allow-plugin ids (a plugin name, `mcp:<name>` or
+#                   `hooks:<scope>`), syntax-checked at parse time by
+#                   src/plugin-safety.sh's is_valid_plugin_ack_id(). A
+#                   preflight acknowledgement only: it is deliberately NOT part
+#                   of CONFIG_FLAGS_PROVIDED, AI_SANDBOX_CONFIG_JSON, any
+#                   container label, running_config_matches() or
+#                   restore_saved_config(). CLI-only, like CLI_ALLOW_EGRESS.
 
 # Validate a sandbox name against Docker Compose's project-name constraint.
 # Compose derives the container/network/volume namespace from -p <name>,
@@ -306,6 +312,7 @@ function parse_options() {
     CLEAN_SLATE=false
     CLI_ALLOW_EGRESS=()
     CLI_ADD_HOST=()
+    CLI_ALLOW_PLUGIN=()
 
     # Global command words — first non-flag arg matching one of these is a global command.
     # "create" and "list" are no longer free-standing global words: they are
@@ -359,9 +366,6 @@ function parse_options() {
     local argv_passthrough=false
     while [ $# -gt 0 ]; do
         case "$1" in
-            --force)
-                export AI_SANDBOX_SKIP_PLUGIN_CHECK=1
-                ;;
             --yes|-y)
                 AUTO_YES=true
                 ;;
@@ -407,7 +411,7 @@ function parse_options() {
         export SANDBOX_NAME SANDBOX_NAME_KIND SANDBOX_PROFILES CMD ARGS PROFILES MODE_OVERRIDE \
                NO_ISOLATE_CONFIG STATIC_PLAYGROUND CONFIG_FLAGS_PROVIDED AUTO_YES ENTER_AFTER_CREATE \
                STATUS_JSON STATUS_TEST_CHECK CLEAN_ALL QUIET QUIET_REQUESTED \
-               CLI_MARKETPLACES CLI_PLUGINS CLI_ENABLE_ALL CLEAN_SLATE CLI_ALLOW_EGRESS CLI_ADD_HOST
+               CLI_MARKETPLACES CLI_PLUGINS CLI_ENABLE_ALL CLEAN_SLATE CLI_ALLOW_EGRESS CLI_ADD_HOST CLI_ALLOW_PLUGIN
         if [ -z "${QUIET:-}" ]; then
             QUIET=1
         fi
@@ -460,7 +464,7 @@ function parse_options() {
         # (still invalid) operand rather than a mis-placed ai-sandbox flag, so
         # the plain invalid-name error stays the accurate diagnosis there.
         if [ "${opts_terminated}" != "true" ] && [[ "${first_arg}" == -* ]]; then
-            echo "Error: '${first_arg}' is not one of ai-sandbox's pre-command options (--force, --yes/-y, --quiet/-q, --verbose/-v, --help/-h, --version, --) — ai-sandbox's own pre-command option scanning ends at the first non-option token, and '${first_arg}' was read there as a sandbox name or command word. Put ai-sandbox's own flags after the command word (e.g. 'ai-sandbox <name> <verb> ${first_arg}')." 1>&2
+            echo "Error: '${first_arg}' is not one of ai-sandbox's pre-command options (--yes/-y, --quiet/-q, --verbose/-v, --help/-h, --version, --) — ai-sandbox's own pre-command option scanning ends at the first non-option token, and '${first_arg}' was read there as a sandbox name or command word. Put ai-sandbox's own flags after the command word (e.g. 'ai-sandbox <name> <verb> ${first_arg}')." 1>&2
             exit "${AI_SANDBOX_EXIT_USAGE}"
         fi
 
@@ -665,12 +669,6 @@ function parse_options() {
                 # the time this loop starts.)
                 argv_passthrough=true
                 ;;
-            --force)
-                # Relocated from the (now bounded) Phase 1 prescan so every
-                # non-forwarding verb keeps this flag in the position it works
-                # in today, e.g. `ai-sandbox <name> delete --force`.
-                export AI_SANDBOX_SKIP_PLUGIN_CHECK=1
-                ;;
             --yes|-y)
                 AUTO_YES=true
                 ;;
@@ -857,6 +855,22 @@ function parse_options() {
                 CLI_ADD_HOST+=("${_spec}")
                 CONFIG_FLAGS_PROVIDED=true
                 ;;
+            --allow-plugin)
+                i=$(( i + 1 ))
+                if [ "${i}" -ge "${#all_remaining[@]}" ]; then
+                    echo "Error: --allow-plugin requires an id (<plugin>, mcp:<server> or hooks:<user|project|local>)" 1>&2
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
+                fi
+                _spec="${all_remaining[${i}]}"
+                if ! is_valid_plugin_ack_id "${_spec}"; then
+                    echo "Error: --allow-plugin id must be a plugin name, mcp:<server>, or hooks:<user|project|local> (got '${_spec}')" 1>&2
+                    exit "${AI_SANDBOX_EXIT_USAGE}"
+                fi
+                CLI_ALLOW_PLUGIN+=("${_spec}")
+                # Deliberately does NOT set CONFIG_FLAGS_PROVIDED: this is a
+                # preflight acknowledgement, not container config, and must
+                # not influence saved-config restore or config matching.
+                ;;
             --clean)
                 CLEAN_SLATE=true
                 CONFIG_FLAGS_PROVIDED=true
@@ -995,12 +1009,12 @@ function parse_options() {
         fi
     fi
 
-    # Note: CLI_MARKETPLACES, CLI_PLUGINS, CLI_ALLOW_EGRESS, and CLI_ADD_HOST
-    # are bash arrays; bash cannot export arrays across process boundaries.
+    # Note: CLI_MARKETPLACES, CLI_PLUGINS, CLI_ALLOW_EGRESS, CLI_ADD_HOST, and
+    # CLI_ALLOW_PLUGIN are bash arrays; bash cannot export arrays across process boundaries.
     # They are consumed within the same shell session by index.sh before any
     # subprocess boundary is crossed — same pattern as PROFILES.
     export SANDBOX_NAME SANDBOX_NAME_KIND SANDBOX_PROFILES CMD ARGS PROFILES MODE_OVERRIDE \
            NO_ISOLATE_CONFIG STATIC_PLAYGROUND CONFIG_FLAGS_PROVIDED AUTO_YES ENTER_AFTER_CREATE \
            STATUS_JSON STATUS_TEST_CHECK CLEAN_ALL QUIET QUIET_REQUESTED \
-           CLI_MARKETPLACES CLI_PLUGINS CLI_ENABLE_ALL CLEAN_SLATE CLI_ALLOW_EGRESS CLI_ADD_HOST
+           CLI_MARKETPLACES CLI_PLUGINS CLI_ENABLE_ALL CLEAN_SLATE CLI_ALLOW_EGRESS CLI_ADD_HOST CLI_ALLOW_PLUGIN
 }
