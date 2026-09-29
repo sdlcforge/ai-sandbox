@@ -210,14 +210,6 @@ items:
         - priority:low
         - effort:unspecified
       text: '[plugin-safety-preflight phase-01 review, efficiency-001/002/003 + correctness note] src/plugin-safety.sh runs roughly 16 fixed jq spawns plus 3-5 per loaded plugin per start-like verb (per-file validity pass duplicates enumeration parses; ~/.claude.json is parsed three times; per-plugin installPath and official-marketplace lookups). Only matters if latency is measurable: resolve installPaths in one jq pass, merge the two claude.json queries, hoist loop-invariant key lists. Separately, _ps_refusal_condition counts any host claude as a live writer, including the ancestor claude that invoked ai-sandbox (Flow sandbox mode) since only $$ and $PPID are excluded; confirm that is intended for the denied-plugin case.'
-    - title: Denied-plugin writer match may miss workers
-      id: eOJk
-      date: "2026-09-28"
-      tags:
-        - type:security
-        - priority:medium
-        - effort:unspecified
-      text: '[plugin-safety-preflight phase-01 review, security-001 + security-003; complements 3D6r] src/plugin-safety.sh plugin_worker_matches narrows the hard-refusal live-writer check to processes under the denied plugin''s installPath or ~/.claude/plugins/cache/*/<name> (or a process whose basename is claude). A claude-mem worker running from elsewhere (e.g. ~/.claude/plugins/marketplaces/<mkt>/... or ~/.claude/plugins/data/<name>-<mkt>) after host claude has exited would not count, silently skipping the sole hard refusal. Verify empirically where claude-mem''s worker executes and widen matching if needed. Related fail-open gaps: a malformed/unreadable settings.json yields no loaded plugins so the denylist is not applied (the warning should say the scan was incomplete), and project/local settings are read only from $PWD/.claude so running from a project subdirectory misses enabledPlugins; consider resolving from the git/project root. Also the cache glob is not marketplace-scoped (confirm intended and comment).'
     - title: Preflight runs before profile plugins are set
       id: Z07k
       date: "2026-09-29"
