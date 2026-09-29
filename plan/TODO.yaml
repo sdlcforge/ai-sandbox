@@ -125,29 +125,35 @@ phases:
           slug: fix-mktemp-preflight-bypass
           title: Fix mktemp Preflight Bypass
           path: phase-03-remediation-01/001-fix-mktemp-preflight-bypass.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: 'Removed the mktemp-failure early return in check_plugin_safety: on failure the classifier runs with uncaptured stderr (only the scan-incomplete notice is lost; refusal unchanged). Two regression examples stub mktemp to fail. No signal trap added (would clobber caller traps). make test.unit 1117/0.'
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/plugin-safety-followups-03-001
+            commit:
+                - e3a830c
+            merge: 115318c9e6073a1573f591e0870cb9f72c2b9dec
         - number: 2
           slug: real-allow-plugin-notice-tests
           title: Replace Inline Allow-Plugin Notice Tests
           path: phase-03-remediation-01/002-real-allow-plugin-notice-tests.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: Replaced inline-copy notice tests with end-to-end runs of the built script (stop, detail, static fix-ssh --clean, none, -q, mirror negative); a break check (commenting out the notice call) made the positive examples fail, then reverted. src/index.sh unchanged. make test.unit 1116/0.
           git:
-            branch: null
-            commit: []
+            branch: plan/plugin-safety-followups-03-002
+            commit:
+                - 0fc050c
             merge: null
         - number: 3
           slug: fix-readme-installpath-wording
           title: Fix README InstallPath Wording
           path: phase-03-remediation-01/003-fix-readme-installpath-wording.md
-          done: false
+          done: true
           tier: haiku-med
+          digest: README lines 480-484 now state the installPath shape check applies to all allowlist entries including flow@sdlcforge when an installPath is present. help_parity and lint pass.
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/plugin-safety-followups-03-003
+            commit:
+                - b75f7f4
+            merge: 28c4e4693601c08c75818e884132cf5bada3456f

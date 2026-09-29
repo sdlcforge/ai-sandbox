@@ -19,3 +19,10 @@ Scope: `src/plugin-safety.sh` and `test/unit/plugin_preflight_spec.sh`.
 - `shellspec test/unit/plugin_preflight_spec.sh` and `shellspec test/unit/plugin_safety_spec.sh` pass. Use `--example '*pattern*'` for targeted runs, not `-e`.
 - `make test.unit` passes.
 - `git diff --stat -- . ':!plan'` touches only `src/plugin-safety.sh` and `test/unit/plugin_preflight_spec.sh`.
+
+## Status
+
+- Outcome: succeeded (2026-09-29).
+- `check_plugin_safety` (`src/plugin-safety.sh`) now falls back to running the classifier with stderr uncaptured when `mktemp` fails (option a); the temp file is removed on every normal path. No signal trap added (a function-level trap would clobber the caller's traps).
+- Two examples added to `test/unit/plugin_preflight_spec.sh` (refusal and unknown-item warning with `mktemp` stubbed to fail).
+- Validation: `make build`, `make lint`, both shellspec files (189 examples, 0 failures) and `make test.unit` pass.
