@@ -10,3 +10,7 @@ phases:
       slug: tolerant-scoped-reown
       title: Tolerant Scoped Reown
       tasks: []
+    - number: 3
+      slug: coverage-and-docs
+      title: Coverage And Documentation
+      tasks: []
