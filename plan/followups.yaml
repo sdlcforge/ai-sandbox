@@ -178,11 +178,3 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Phase-1 review minor notes not fixed in the review-fix batch: (a) confirm_clean_all_images uses inline `[ ! -t 0 ]` while kill-local-ai uses stubbable _kill_local_stdin_is_tty (src/utils.sh); (b) do_clean_images re-queries images at deletion time, so an image built between the `clean --all` listing and deletion is deleted unlisted; (c) get_version''s sed matches any `"version":` line at any indentation (breaks if package.json gains a nested version key); (d) -y asymmetry: confirm_stop_running auto-confirms without a TTY while kill-local-ai and clean --all refuse without -y — consider documenting in README; (e) after the review-fix batch, run test/destructive/clean_spec.sh manually.'
-    - title: --allow-plugin on denied item says Recorded
-      id: lxmT
-      date: "2026-09-29"
-      tags:
-        - type:bug
-        - priority:low
-        - effort:unspecified
-      text: 'In src/plugin-safety.sh, passing --allow-plugin for a denied plugin still prints a ''Recorded acknowledgement'' message although a denied item can never be acknowledged and the refusal is unchanged. The message should say the acknowledgement does not apply to denied items. Related: record_plugin_acknowledgements (bare-id form) has no production caller, since check_plugin_safety uses record_bound_plugin_acknowledgements; it is exercised only by tests and could be removed or folded in.'
