@@ -95,7 +95,7 @@ phases:
           slug: update-user-docs
           title: Update README And CLAUDE.md For Preflight Hardening
           path: phase-01-plugin-safety-hardening/008-update-user-docs.md
-          done: false
+          done: true
           tier: sonnet-low
           digest: Updated README (Flags row, Concurrency invariant) and CLAUDE.md (Conventions) to match behaviour merged in tasks 001-007; src/help.sh unchanged; help_parity and lint pass.
           git:
