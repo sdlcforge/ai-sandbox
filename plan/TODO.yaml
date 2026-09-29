@@ -127,6 +127,7 @@ phases:
           path: phase-03-remediation-01/001-fix-mktemp-preflight-bypass.md
           done: false
           tier: sonnet-med
+          digest: 'Removed the mktemp-failure early return in check_plugin_safety: on failure the classifier runs with uncaptured stderr (only the scan-incomplete notice is lost; refusal unchanged). Two regression examples stub mktemp to fail. No signal trap added (would clobber caller traps). make test.unit 1117/0.'
           git:
             branch: plan/plugin-safety-followups-03-001
             commit:
