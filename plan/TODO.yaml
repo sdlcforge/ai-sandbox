@@ -30,7 +30,7 @@ phases:
             branch: plan/static-playground-uid-fix-01-002
             commit:
                 - 06d4d6f
-            merge: null
+            merge: a796e6a03b1dd592ebbd7f8c781c3b884de9f8b3
     - number: 2
       slug: tolerant-scoped-reown
       title: Tolerant Scoped Reown
