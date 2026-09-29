@@ -24,8 +24,8 @@ items:
       tags:
         - type:bug
         - priority:low
+        - effort:small
         - plan/phase:playground-metacopy-mount
-        - effort:unspecified
       text: '[phase-review correctness-003, test/unit/overlay_playground_metacopy_spec.sh ~line 76] The "never chowns" example asserts only `CHOWN_CALL_LOG should not include ''-Rh''`. The script legitimately chowns UPPER and TARGET non-recursively, so a regression adding `chown -R` or `find ... -exec chown` would still pass; `find` is not stubbed either. Recommendation: assert no logged chown call matches a recursive flag (e.g. `(^| )-[a-zA-Z]*R`), or that the log holds only the two expected non-recursive calls, and stub `find` and assert it is never called.'
     - title: Marker write failure is silent
       id: fztX
