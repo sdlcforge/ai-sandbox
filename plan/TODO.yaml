@@ -141,3 +141,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 3
+          slug: fix-readme-installpath-wording
+          title: Fix README InstallPath Wording
+          path: phase-03-remediation-01/003-fix-readme-installpath-wording.md
+          done: false
+          tier: haiku-med
+          git:
+            branch: null
+            commit: []
+            merge: null
