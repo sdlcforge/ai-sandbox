@@ -99,7 +99,8 @@ phases:
           tier: sonnet-low
           git:
             branch: plan/plugin-safety-followups-01-008
-            commit: []
+            commit:
+                - c821b4b
             merge: null
     - number: 2
       slug: doc-updates
