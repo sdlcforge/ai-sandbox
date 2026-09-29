@@ -144,7 +144,7 @@ phases:
             branch: plan/plugin-safety-followups-03-002
             commit:
                 - 0fc050c
-            merge: null
+            merge: 46390c5fa9a5fb45b4ad12042d02a0928e1662e8
         - number: 3
           slug: fix-readme-installpath-wording
           title: Fix README InstallPath Wording
