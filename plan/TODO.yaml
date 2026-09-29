@@ -5,6 +5,7 @@ phases:
     - number: 1
       slug: plugin-safety-hardening
       title: Plugin Safety Followup Hardening
+      diff_base: f9f4638c1f5290c97894203d9ec5965ebed1f498
       tasks:
         - number: 1
           slug: widen-denied-writer-matching
