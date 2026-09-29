@@ -5,7 +5,17 @@ phases:
     - number: 1
       slug: playground-metacopy-mount
       title: Playground Overlay Metacopy Mount
-      tasks: []
+      tasks:
+        - number: 1
+          slug: verify-persisted-upper-metacopy
+          title: Verify Metacopy Behavior On A Persisted Playground Upper
+          path: phase-01-playground-metacopy-mount/001-verify-persisted-upper-metacopy.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
     - number: 2
       slug: tolerant-scoped-reown
       title: Tolerant Scoped Reown
