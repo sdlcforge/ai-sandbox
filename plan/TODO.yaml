@@ -76,3 +76,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 8
+          slug: update-user-docs
+          title: Update README And CLAUDE.md For Preflight Hardening
+          path: phase-01-plugin-safety-hardening/008-update-user-docs.md
+          done: false
+          tier: sonnet-low
+          git:
+            branch: null
+            commit: []
+            merge: null
