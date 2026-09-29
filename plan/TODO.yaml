@@ -47,11 +47,13 @@ phases:
           slug: bind-acknowledgements
           title: Bind Acknowledgements And Harden The Ack Store
           path: phase-01-plugin-safety-hardening/004-bind-acknowledgements.md
-          done: false
+          done: true
           tier: sonnet-high
+          digest: Acks bound to name@marketplace key + capabilities (classify_loaded_ai_extensions --with-key; record_bound_plugin_acknowledgements; legacy bare lines still match); guarded store writes with success printed only after write succeeds (jVMS); absolute-only XDG_CONFIG_HOME; early-return notice when --allow-plugin is not recorded; documented store formats. Legacy lines are not upgraded to bound ones and stale bound lines are not pruned. make test.unit 1115/0.
           git:
-            branch: null
-            commit: []
+            branch: plan/plugin-safety-followups-01-004
+            commit:
+                - 476024f
             merge: null
         - number: 5
           slug: notice-ignored-allow-plugin
