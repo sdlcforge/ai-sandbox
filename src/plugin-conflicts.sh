@@ -14,7 +14,9 @@ function _enumerate_host_processes() {
 #
 # A process's *program identity* is argv[0], or -- when argv[0] is a script
 # interpreter (node, bun, deno, python*, sh, bash, zsh) -- the first non-option
-# argument. A shell run with -c has no script, so its identity stays the shell.
+# argument, skipping the values of known value-taking options (node -r/--require/
+# --import/--loader, python -X/-W, shell -o/-O) and a leading `run` for bun/deno
+# (so `bun run <script>` identifies <script>). A shell run with -c has no script, so its identity stays the shell.
 # Only the identity is matched; later argv tokens, cwd-like paths and env-like
 # tokens are never considered (that is what caused H7's false positives).
 #
@@ -47,12 +49,21 @@ function _classify_host_ai_processes() {
             if (b ~ /^(node|bun|deno|sh|bash|zsh|python[0-9.]*)$/) {
                 shell = (b ~ /^(sh|bash|zsh)$/)
                 found = 0; dashc = 0
+                if (b ~ /^node$/) vopt = "^(-r|--require|--import|--loader|--experimental-loader)$"
+                else if (b ~ /^python[0-9.]*$/) vopt = "^(-X|-W)$"
+                else if (shell) vopt = "^([-+]o|-O|\\+O|--rcfile|--init-file)$"
+                else vopt = ""
+                rundone = 0
                 for (i = 2; i <= nt; i++) {
                     if (t[i] == "") continue
                     if (t[i] ~ /^-/) {
                         if (shell && t[i] ~ /^-[a-zA-Z]*c[a-zA-Z]*$/) { dashc = 1; break }
+                        # Skip the separate value of a known value-taking option.
+                        if (vopt != "" && t[i] ~ vopt) i++
                         continue
                     }
+                    # bun/deno: a leading `run` subcommand is transparent.
+                    if (!rundone && t[i] == "run" && b ~ /^(bun|deno)$/) { rundone = 1; continue }
                     id = t[i]; found = 1; break
                 }
                 if (dashc || !found) id = t[1]
