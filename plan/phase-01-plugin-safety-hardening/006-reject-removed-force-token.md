@@ -46,3 +46,48 @@ Scope: `src/options.sh` (the Phase 3 `case` in `parse_options()`) and `test/unit
 - `plan/notes/planner-decisions.md`: the lsji decision (user-approved).
 - `README.md`, "Passthrough boundary and the end-of-options marker".
 - `plan/plan-summary-plugin-safety-preflight.md`: the original `--force` removal.
+
+## Status
+
+**Implementation succeeded.** Date: 2026-09-29
+
+### Validation results
+
+All validation checks passed:
+- `make build` succeeded
+- `make lint` passed (no shellcheck issues)
+- `shellspec test/unit/ai_sandbox_spec.sh --example '*--force*'` passed (18 examples, 0 failures)
+- `shellspec test/unit/help_parity_spec.sh` passed (3 examples, 0 failures)
+- `git diff --stat -- . ':!plan'` confirms only expected files modified:
+  - `src/options.sh` (4 lines added for the --force case arm)
+  - `test/unit/ai_sandbox_spec.sh` (62 lines changed: updated existing tests + added 4 new passthrough tests)
+  - `test/unit/help_parity_spec.sh` (1 line changed: added --force to removed-flags exclusion list)
+
+### Changes made
+
+1. **src/options.sh** (Phase 3 case statement, lines 737-740):
+   - Added `--force)` case arm that prints the removal message to stderr and exits with `AI_SANDBOX_EXIT_USAGE`
+   - Positioned immediately after `--docker` case arm alongside other removed-flag handlers
+
+2. **test/unit/ai_sandbox_spec.sh**:
+   - Updated parameterized test (line 4373-4380): Changed from expecting --force to be treated as opaque token to expecting a usage error with the removal message
+   - Updated test title: from "does not treat --force as a flag..." to "rejects --force after the non-forwarding verb $1 with a usage error (removed flag)"
+   - Updated create-name test (line 4645-4650): Changed from expecting --force to land in ARGS to expecting a usage error
+   - Updated explanatory comment (lines 4632-4637): Clarified that --force is now rejected in ai-sandbox's own option space, but stays opaque post-passthrough-boundary
+   - Added four new passthrough tests (lines 4651-4682):
+     * `parse_options mybox logs -f` (short form after forwarding verb)
+     * `parse_options mybox logs --force` (--force after forwarding verb)
+     * `parse_options mybox user-exec cmd --force` (--force after user-exec forwarding verb)
+     * `parse_options mybox start -- --force` (--force after `--` boundary marker)
+   - All new tests verify success status and presence of tokens in ARGS, confirming passthrough behavior
+
+3. **test/unit/help_parity_spec.sh** (line 30):
+   - Added `--force` to the removed-flags exclusion list alongside `--docker`, `--no-docker`, `--no-chromium`
+   - Ensures removed flags are not required to appear in help text
+
+### Design notes
+
+- The implementation correctly respects the passthrough boundary check at the top of Phase 3's loop, which runs before the case statement and prevents any post-boundary tokens from reaching the --force case arm
+- Only the exact token `--force` is matched; `--force-recreate` and other similar tokens are unaffected (handled by the catch-all `*)` arm for unknown flags)
+- Pre-command `--force` (before the name) continues to fail as an unknown pre-command option, unchanged from current behavior
+- The solution is narrow and focused: exactly as specified in Requirements, with no scope creep

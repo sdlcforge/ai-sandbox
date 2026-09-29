@@ -734,6 +734,10 @@ function parse_options() {
                 echo "Error: --docker has been removed. Use '--profile docker' instead." 1>&2
                 exit "${AI_SANDBOX_EXIT_USAGE}"
                 ;;
+            --force)
+                echo "Error: --force has been removed. Use --allow-plugin <id> to acknowledge a flagged item, or AI_SANDBOX_SKIP_PLUGIN_CHECK=1 to bypass the whole plugin check." 1>&2
+                exit "${AI_SANDBOX_EXIT_USAGE}"
+                ;;
             --no-isolate-config)
                 NO_ISOLATE_CONFIG=true
                 CONFIG_FLAGS_PROVIDED=true

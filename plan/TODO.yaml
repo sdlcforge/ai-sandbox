@@ -53,22 +53,26 @@ phases:
           slug: notice-ignored-allow-plugin
           title: Notice When Allow-Plugin Is Not Recorded For The Verb Or Mode
           path: phase-01-plugin-safety-hardening/005-notice-ignored-allow-plugin.md
-          done: false
+          done: true
           tier: haiku-med
+          digest: 'Emit a notice when --allow-plugin is given on verbs/modes where the plugin preflight does not run (detail, stop, static mode) so the ack is not silently dropped; 5 unit examples. Note: examples use an inline test helper reproducing the logic rather than exercising src/index.sh directly.'
           git:
-            branch: null
-            commit: []
+            branch: plan/plugin-safety-followups-01-005
+            commit:
+                - 879ceee
             merge: null
         - number: 6
           slug: reject-removed-force-token
           title: Reject The Removed Force Flag In Option Space
           path: phase-01-plugin-safety-hardening/006-reject-removed-force-token.md
-          done: false
+          done: true
           tier: haiku-med
+          digest: Added --force rejection in option parsing with a removal message pointing to --allow-plugin / AI_SANDBOX_SKIP_PLUGIN_CHECK. Updated two --force opaque examples to expect usage errors; added four passthrough examples (logs -f, logs --force, user-exec, after --) confirming opacity past the boundary; help_parity exclusion updated.
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/plugin-safety-followups-01-006
+            commit:
+                - 9dbad6a
+            merge: f596ca249dcf2017a4f8ca8eec73112b4484ed15
         - number: 7
           slug: reduce-preflight-jq-spawns
           title: Reduce Preflight jq Spawns
