@@ -252,6 +252,25 @@ JSON
       The error should include '5555'
     End
 
+    It 'refuses a denied item when only a marketplace-checkout worker is live'
+      FIXTURE_ROWS="${ROW_DENIED}"
+      mkdir -p "${HOME}/.claude/plugins/marketplaces/thedotmack/plugin/scripts"
+      FIXTURE_WORKERS="5555 bun ${HOME}/.claude/plugins/marketplaces/thedotmack/plugin/scripts/worker-service.cjs"
+      When call check_plugin_safety
+      The status should be failure
+      The output should eq ''
+      The error should include '5555'
+    End
+
+    It 'counts a host claude that is neither this shell nor its parent as a live writer'
+      FIXTURE_ROWS="${ROW_DENIED}"
+      FIXTURE_CLAUDE="$$ /usr/local/bin/claude"$'\n'"${PPID} /usr/local/bin/claude"$'\n'"7777 /usr/local/bin/claude"
+      When call check_plugin_safety
+      The status should be failure
+      The output should eq ''
+      The error should include '7777'
+    End
+
     It 'warns but proceeds for a denied item with only an unrelated worker'
       FIXTURE_ROWS="${ROW_DENIED}"
       FIXTURE_WORKERS="6666 /opt/other/other"
