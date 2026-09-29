@@ -149,5 +149,6 @@ phases:
           tier: haiku-med
           git:
             branch: plan/plugin-safety-followups-03-003
-            commit: []
+            commit:
+                - b75f7f4
             merge: null
