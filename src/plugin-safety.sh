@@ -1024,17 +1024,22 @@ function check_plugin_safety() {
     fi
 
     local rows id class caps paths scan_err scan_incomplete=false
-    scan_err=$(mktemp) || return 0
-    rows=$(classify_loaded_ai_extensions --with-key 2>"${scan_err}" || true)
-    # Re-emit the classifier's warnings unchanged; a settings-scope parse warning
-    # means plugins enabled there were not scanned (warning only, never a refusal).
-    if [ -s "${scan_err}" ]; then
-        cat "${scan_err}" >&2
-        if grep -Eq '^Warning: plugin-safety: could not parse .*/settings(\.local)?\.json; skipping$' "${scan_err}"; then
-            scan_incomplete=true
+    # If mktemp fails the classifier still runs, with its stderr uncaptured: only
+    # the scan-incomplete notice is lost, never a warning or the refusal.
+    if scan_err=$(mktemp 2>/dev/null) && [ -n "${scan_err}" ]; then
+        rows=$(classify_loaded_ai_extensions --with-key 2>"${scan_err}" || true)
+        # Re-emit the classifier's warnings unchanged; a settings-scope parse warning
+        # means plugins enabled there were not scanned (warning only, never a refusal).
+        if [ -s "${scan_err}" ]; then
+            cat "${scan_err}" >&2
+            if grep -Eq '^Warning: plugin-safety: could not parse .*/settings(\.local)?\.json; skipping$' "${scan_err}"; then
+                scan_incomplete=true
+            fi
         fi
+        rm -f "${scan_err}"
+    else
+        rows=$(classify_loaded_ai_extensions --with-key || true)
     fi
-    rm -f "${scan_err}"
     if [ "${scan_incomplete}" = true ]; then
         printf 'Warning: plugin-safety: the plugin scan was incomplete: a settings file could not be parsed or read, so plugins enabled there (including denylisted ones) were not checked.\n' >&2
     fi

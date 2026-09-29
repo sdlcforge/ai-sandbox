@@ -491,6 +491,27 @@ JSON
       The contents of file "${GATHER_LOG}" should eq ''
     End
 
+    It 'still refuses a denied item with a live writer when mktemp fails'
+      mktemp() { return 1; }
+      FIXTURE_ROWS="${ROW_DENIED}"
+      FIXTURE_CLAUDE="4242 claude"
+      When call check_plugin_safety
+      The status should be failure
+      The output should eq ''
+      The error should include 'ERROR'
+      The error should include '4242'
+    End
+
+    It 'still prints unknown-item warnings when mktemp fails'
+      mktemp() { return 1; }
+      FIXTURE_ROWS="${ROW_UNKNOWN}"
+      When call check_plugin_safety
+      The status should be success
+      The output should eq ''
+      The error should include "${RISK}"
+      The error should include 'stateful'
+    End
+
     It 'skips with only the qecho line under AI_SANDBOX_SKIP_PLUGIN_CHECK=1, even with a denied item and a live writer'
       export AI_SANDBOX_SKIP_PLUGIN_CHECK=1
       QUIET=0
