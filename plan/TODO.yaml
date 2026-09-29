@@ -39,7 +39,8 @@ phases:
           tier: sonnet-med
           git:
             branch: plan/plugin-safety-followups-01-003
-            commit: []
+            commit:
+                - da4cc16
             merge: null
         - number: 4
           slug: bind-acknowledgements
