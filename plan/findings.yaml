@@ -1,0 +1,12 @@
+version: 2
+items:
+    - title: 'Live --static-playground checks were not run:'
+      id: nGNO
+      date: "2026-09-29"
+      tags:
+        - type:ambiguity
+        - plan/phase:playground-metacopy-mount
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Live --static-playground checks were not run: on a dedicated instance confirm findmnt reports metacopy=on for ~/playground, test/integration/static_playground_spec.sh passes, and a restart remounts metacopy=on.'
+closed: []
