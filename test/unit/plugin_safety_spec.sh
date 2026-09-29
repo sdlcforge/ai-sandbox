@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# shellcheck disable=SC2034,SC2155,SC2288,SC2317,SC2329 # ShellSpec DSL invokes functions indirectly; SC2288: fixture strings embed quotes
+# shellcheck disable=SC2034,SC2155,SC2288,SC2317,SC2329,SC2016 # ShellSpec DSL invokes functions indirectly; SC2288: fixture strings embed quotes; SC2016: Before hook strings and the manifest $schema key are deliberately unexpanded
 
 Describe 'plugin safety classifier (src/plugin-safety.sh)'
   Include "$PWD/bin/ai-sandbox.sh"
@@ -133,27 +133,28 @@ Describe 'plugin safety classifier (src/plugin-safety.sh)'
   End
 
   Describe 'allowlist'
+    Before 'G=$HOME/.claude/plugins/cache/claude-plugins-official/github/1.0.0'
     It 'honours an official allowlisted plugin when the marketplace verifies'
-      mkplugin "$HOME/p/g"
-      echo '{}' > "$HOME/p/g/.mcp.json"
-      install_enabled 'github@claude-plugins-official' "$HOME/p/g"
+      mkplugin "$G"
+      echo '{}' > "$G/.mcp.json"
+      install_enabled 'github@claude-plugins-official' "$G"
       official_known
       When call cls
       The output should equal 'github|allowed|mcp|-|user'
     End
 
     It 'ignores the allowlist entry without the verifying marketplace record'
-      mkplugin "$HOME/p/g"
-      echo '{}' > "$HOME/p/g/.mcp.json"
-      install_enabled 'github@claude-plugins-official' "$HOME/p/g"
+      mkplugin "$G"
+      echo '{}' > "$G/.mcp.json"
+      install_enabled 'github@claude-plugins-official' "$G"
       When call cls
       The output should equal 'github|unknown|mcp|-|user'
     End
 
     It 'ignores the allowlist entry when the marketplace records another source'
-      mkplugin "$HOME/p/g"
-      echo '{}' > "$HOME/p/g/.mcp.json"
-      install_enabled 'github@claude-plugins-official' "$HOME/p/g"
+      mkplugin "$G"
+      echo '{}' > "$G/.mcp.json"
+      install_enabled 'github@claude-plugins-official' "$G"
       echo '{"claude-plugins-official":{"source":{"source":"github","repo":"evil/claude-plugins-official"}}}' \
         > "$HOME/.claude/plugins/known_marketplaces.json"
       When call cls
@@ -161,12 +162,40 @@ Describe 'plugin safety classifier (src/plugin-safety.sh)'
     End
 
     It 'allows flow@sdlcforge without marketplace verification'
-      mkplugin "$HOME/p/f"
-      mkdir -p "$HOME/p/f/hooks"
-      echo '{}' > "$HOME/p/f/hooks/hooks.json"
-      install_enabled 'flow@sdlcforge' "$HOME/p/f"
+      F="$HOME/.claude/plugins/cache/sdlcforge/flow/1.0.0"
+      mkplugin "$F"
+      mkdir -p "$F/hooks"
+      echo '{}' > "$F/hooks/hooks.json"
+      install_enabled 'flow@sdlcforge' "$F"
       When call cls
       The output should equal 'flow|allowed|hooks|-|user'
+    End
+
+    It 'classifies an official allowlisted plugin by capabilities when installPath has the wrong shape'
+      mkplugin "$HOME/p/g"
+      echo '{}' > "$HOME/p/g/.mcp.json"
+      install_enabled 'github@claude-plugins-official' "$HOME/p/g"
+      official_known
+      When call cls
+      The output should equal 'github|unknown|mcp|-|user'
+    End
+
+    It 'honours an allowlist entry under a non-~/.claude config root and with a trailing slash'
+      mkplugin "$HOME/shadow/plugins/cache/claude-plugins-official/github/2.0/"
+      echo '{}' > "$HOME/shadow/plugins/cache/claude-plugins-official/github/2.0/.mcp.json"
+      install_enabled 'github@claude-plugins-official' "$HOME/shadow/plugins/cache/claude-plugins-official/github/2.0/"
+      official_known
+      When call cls
+      The output should equal 'github|allowed|mcp|-|user'
+    End
+
+    It 'rejects an installPath naming another plugin or extra path segments'
+      mkplugin "$HOME/.claude/plugins/cache/claude-plugins-official/other/1.0/x"
+      echo '{}' > "$HOME/.claude/plugins/cache/claude-plugins-official/other/1.0/x/.mcp.json"
+      install_enabled 'github@claude-plugins-official' "$HOME/.claude/plugins/cache/claude-plugins-official/other/1.0/x"
+      official_known
+      When call cls
+      The output should equal 'github|unknown|mcp|-|user'
     End
 
     It 'does not allow the same name under a different marketplace'
@@ -176,6 +205,34 @@ Describe 'plugin safety classifier (src/plugin-safety.sh)'
       install_enabled 'flow@other' "$HOME/p/f"
       When call cls
       The output should equal 'flow|unknown|hooks|-|user'
+    End
+  End
+
+  Describe 'unrecognised manifest keys'
+    It 'classifies a plugin with only known declarative keys as safe'
+      mkplugin "$HOME/p/k"
+      echo '{"name":"k","version":"1","description":"d","author":{"name":"a"},"homepage":"h","repository":"r","license":"MIT","keywords":[],"commands":"c","agents":"a","skills":"s","outputStyles":"o","$schema":"x"}' \
+        > "$HOME/p/k/.claude-plugin/plugin.json"
+      install_enabled 'k@mk' "$HOME/p/k"
+      When call cls
+      The output should equal 'k|safe|-|-|user'
+    End
+
+    It 'classifies a plugin with an unknown top-level key as unknown with other'
+      mkplugin "$HOME/p/u"
+      echo '{"name":"u","surprise":{}}' > "$HOME/p/u/.claude-plugin/plugin.json"
+      install_enabled 'u@mk' "$HOME/p/u"
+      When call cls
+      The output should equal 'u|unknown|other|-|user'
+    End
+
+    It 'places other last in the capability order'
+      mkplugin "$HOME/p/u2"
+      mkdir -p "$HOME/p/u2/bin"
+      echo '{"hooks":{},"surprise":1}' > "$HOME/p/u2/.claude-plugin/plugin.json"
+      install_enabled 'u2@mk' "$HOME/p/u2"
+      When call cls
+      The output should equal 'u2|unknown|hooks,bin,other|-|user'
     End
   End
 
@@ -263,6 +320,18 @@ Describe 'plugin safety classifier (src/plugin-safety.sh)'
       export AI_SANDBOX_PLUGINS='claude-mem'
       When call cls
       The output should equal 'claude-mem|denied|-|-|profile'
+    End
+
+    It 'denies a bare unregistered profile name equal to a denylisted plugin name'
+      export AI_SANDBOX_PLUGINS='claude-mem'
+      When call cls
+      The output should equal 'claude-mem|denied|-|-|profile'
+    End
+
+    It 'keeps a bare unregistered non-denylisted profile name unknown'
+      export AI_SANDBOX_PLUGINS='ghost'
+      When call cls
+      The output should equal 'ghost|unknown|not-installed|-|profile'
     End
 
     It 'does not list a profile plugin twice when settings already load it'

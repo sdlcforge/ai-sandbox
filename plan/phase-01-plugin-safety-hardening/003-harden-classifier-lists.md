@@ -56,3 +56,10 @@ architectural_impact: true
 - `plan/notes/planner-decisions.md`: rmXZ(1b), (2), and (4), and the user-answer section.
 - `plan/notes/allowlist-verification-decision.md`: the answered question.
 - `CLAUDE.md`, "Conventions": every list entry needs a rationale comment.
+
+## Status
+
+- Outcome: succeeded (2026-09-29).
+- Validation: `make build` ok; `make lint` ok; `shellspec test/unit/plugin_safety_spec.sh` 90 examples, 0 failures; `make test.unit` 1084 examples, 0 failures; diff touches only `src/plugin-safety.sh` and `test/unit/plugin_safety_spec.sh`.
+- Files: `src/plugin-safety.sh`, `test/unit/plugin_safety_spec.sh`.
+- Fixture edit (requirement 6): the official-allowlist and `flow@sdlcforge` examples now use `plugins/cache/<mkt>/<name>/<ver>` installPaths. The shape check is not weakened. `SC2016` added to the spec's shellcheck disable header with a reason.

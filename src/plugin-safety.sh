@@ -18,7 +18,11 @@
 PLUGIN_SAFETY_ALLOWLIST=(
     # Allowlisted by explicit user decision. Its hooks and the flow-mcp server
     # work on git-tracked plan files. Whether it keeps a cross-host database is
-    # out of scope here (Flow followup beAJ covers the audit).
+    # out of scope here (Flow followup beAJ covers the audit). It is allowlisted
+    # on its key alone, with no marketplace source verification: the `sdlcforge`
+    # marketplace is commonly recorded as a local `directory` source, which has
+    # no fixed identity to verify. The entry only suppresses warnings; it never
+    # adds a refusal path.
     'flow@sdlcforge'
     # A remote HTTP MCP server with no local state. Honoured only when the
     # official marketplace verifies (see _ps_official_marketplace_verified).
@@ -44,6 +48,18 @@ PLUGIN_SAFETY_DENYLIST_ITEMS=()
 # GitHub repo it must be recorded as in known_marketplaces.json.
 PLUGIN_SAFETY_OFFICIAL_MARKETPLACE='claude-plugins-official'
 PLUGIN_SAFETY_OFFICIAL_REPO='anthropics/claude-plugins-official'
+
+# Top-level plugin.json keys known to be declarative or already tracked by a
+# capability marker (hooks, mcpServers, lspServers). Taken from the Claude Code
+# plugin-manifest reference. Any other top-level key adds the `other` capability
+# marker, so a manifest field this list does not know classifies `unknown`
+# rather than `safe`. A key whose runtime nature is unclear stays OUT of this
+# list on purpose, so it fails toward `unknown`.
+PLUGIN_SAFETY_MANIFEST_KNOWN_KEYS=(
+    name version description author homepage repository license keywords
+    commands agents skills outputStyles \$schema
+    hooks mcpServers lspServers
+)
 
 # --- Small helpers ----------------------------------------------------------
 
@@ -111,8 +127,10 @@ function _ps_enumerate_loaded_plugins() {
 
 # Resolve one profile-declared plugin entry to a key. An entry that already
 # has an @marketplace suffix is used as is. A bare name resolves to the first
-# installed key with that name; when none is installed it stays bare (and so
-# can never match an allow/deny entry, which need the marketplace).
+# installed key with that name. When none is installed, a bare name equal to
+# the name part of a PLUGIN_SAFETY_DENYLIST entry resolves to that denylist key
+# (so it classifies `denied`); any other bare name stays bare (and so can never
+# match an allow entry, which needs the marketplace).
 #
 # Args: $1 installed_plugins.json ("" if unavailable), $2 entry.
 function _ps_resolve_profile_key() {
@@ -124,6 +142,15 @@ function _ps_resolve_profile_key() {
         found=$(jq -r --arg n "${entry}" '
             (.plugins // {}) | keys[] | select(sub("@[^@]+$"; "") == $n)' \
             "${installed}" 2>/dev/null | sed -n '1p' || true)
+    fi
+    if [ -z "${found}" ]; then
+        local denied
+        for denied in ${PLUGIN_SAFETY_DENYLIST[@]+"${PLUGIN_SAFETY_DENYLIST[@]}"}; do
+            if [ "${denied%@*}" = "${entry}" ]; then
+                found="${denied}"
+                break
+            fi
+        done
     fi
     printf '%s\n' "${found:-${entry}}"
 }
@@ -155,23 +182,26 @@ function _ps_install_path() {
 }
 
 # Print the runtime capabilities of the plugin rooted at <dir> as a comma list
-# in the order hooks,mcp,lsp,bin, or "-" when the plugin is declarative-only,
-# or "unreadable" when <dir> is not an accessible directory. Declarative parts
-# (skills/, commands/, agents/, output-styles/) never add a capability. A
-# malformed plugin.json warns once and contributes no markers.
+# in the order hooks,mcp,lsp,bin,other, or "-" when the plugin is
+# declarative-only, or "unreadable" when <dir> is not an accessible directory.
+# `other` marks a plugin.json with a top-level key outside
+# PLUGIN_SAFETY_MANIFEST_KNOWN_KEYS. Declarative parts (skills/, commands/,
+# agents/, output-styles/) never add a capability. A malformed plugin.json warns
+# once and contributes no markers.
 function _ps_detect_capabilities() {
     local dir="$1" manifest flags caps=""
-    local m_hooks=false m_mcp=false m_lsp=false
+    local m_hooks=false m_mcp=false m_lsp=false m_other=false
     if [ ! -d "${dir}" ] || [ ! -r "${dir}" ] || [ ! -x "${dir}" ]; then
         printf 'unreadable\n'
         return 0
     fi
     manifest="${dir}/.claude-plugin/plugin.json"
     if [ -f "${manifest}" ]; then
-        if flags=$(jq -r 'if type == "object"
-                then [has("hooks"), has("mcpServers"), has("lspServers")] | map(tostring) | join(" ")
+        if flags=$(jq -r --arg known "${PLUGIN_SAFETY_MANIFEST_KNOWN_KEYS[*]}" 'if type == "object"
+                then [has("hooks"), has("mcpServers"), has("lspServers"),
+                      ((keys - ($known | split(" "))) | length > 0)] | map(tostring) | join(" ")
                 else error("not an object") end' "${manifest}" 2>/dev/null); then
-            read -r m_hooks m_mcp m_lsp <<< "${flags}"
+            read -r m_hooks m_mcp m_lsp m_other <<< "${flags}"
         else
             printf 'Warning: plugin-safety: could not parse %s; skipping\n' "${manifest}" >&2
         fi
@@ -187,6 +217,9 @@ function _ps_detect_capabilities() {
     fi
     if [ -d "${dir}/bin" ]; then
         caps="${caps:+${caps},}bin"
+    fi
+    if [ "${m_other}" = true ]; then
+        caps="${caps:+${caps},}other"
     fi
     printf '%s\n' "${caps:--}"
 }
@@ -208,13 +241,49 @@ function _ps_is_denied_plugin() {
     _ps_in_list "$1" ${PLUGIN_SAFETY_DENYLIST[@]+"${PLUGIN_SAFETY_DENYLIST[@]}"}
 }
 
-# Allowlist test on the full key. Entries under the official marketplace apply
-# only when that marketplace verifies.
+# True when <ipath> has the shape Claude Code gives an install of <key>:
+# */plugins/cache/<marketplace>/<name>/<one-segment> (a trailing slash is
+# tolerated). The shape is checked rather than a prefix under $HOME/.claude,
+# because real installs can live under other config roots (e.g. a Flow
+# shadow-config directory).
 #
-# Args: $1 key, $2 known_marketplaces.json ("" if unavailable).
+# The followup's literal "installPath under the marketplace installLocation"
+# check cannot work: installLocation is .../plugins/marketplaces/<mkt>, while
+# installPath is under .../plugins/cache/, so the two never nest.
+#
+# Args: $1 key, $2 installPath.
+function _ps_install_path_shape_ok() {
+    local key="$1" ipath="$2" name mkt seg
+    name="${key%@*}"
+    mkt="${key##*@}"
+    while [ "${ipath}" != "${ipath%/}" ]; do
+        ipath="${ipath%/}"
+    done
+    case "${ipath}" in
+        */plugins/cache/"${mkt}"/"${name}"/*) ;;
+        *) return 1 ;;
+    esac
+    seg="${ipath##*/plugins/cache/"${mkt}"/"${name}"/}"
+    case "${seg}" in
+        '' | . | .. | */*) return 1 ;;
+    esac
+    return 0
+}
+
+# Allowlist test on the full key. Entries under the official marketplace apply
+# only when that marketplace verifies. An entry is honoured only when the
+# plugin's recorded installPath has the plugin's own cache shape (see
+# _ps_install_path_shape_ok) or there is no installPath at all; a mismatch drops
+# the entry to capability classification.
+#
+# Args: $1 key, $2 known_marketplaces.json ("" if unavailable), $3 installPath
+# ("" when not installed).
 function _ps_is_allowed_plugin() {
-    local key="$1" known="${2:-}"
+    local key="$1" known="${2:-}" ipath="${3:-}"
     _ps_in_list "${key}" ${PLUGIN_SAFETY_ALLOWLIST[@]+"${PLUGIN_SAFETY_ALLOWLIST[@]}"} || return 1
+    if [ -n "${ipath}" ]; then
+        _ps_install_path_shape_ok "${key}" "${ipath}" || return 1
+    fi
     if [ "${key##*@}" = "${PLUGIN_SAFETY_OFFICIAL_MARKETPLACE}" ]; then
         _ps_official_marketplace_verified "${known}" || return 1
     fi
@@ -225,12 +294,13 @@ function _ps_is_allowed_plugin() {
 # capabilities string. First matching rule wins: denied, allowed, safe (no
 # runtime capabilities), unknown.
 #
-# Args: $1 key, $2 capabilities, $3 known_marketplaces.json ("" if unavailable).
+# Args: $1 key, $2 capabilities, $3 known_marketplaces.json ("" if unavailable),
+# $4 installPath ("" when not installed).
 function _ps_apply_lists() {
-    local key="$1" caps="$2" known="${3:-}"
+    local key="$1" caps="$2" known="${3:-}" ipath="${4:-}"
     if _ps_is_denied_plugin "${key}"; then
         printf 'denied\n'
-    elif _ps_is_allowed_plugin "${key}" "${known}"; then
+    elif _ps_is_allowed_plugin "${key}" "${known}" "${ipath}"; then
         printf 'allowed\n'
     elif [ "${caps}" = "-" ]; then
         printf 'safe\n'
@@ -351,7 +421,7 @@ function _ps_plugin_row() {
     else
         caps=$(_ps_detect_capabilities "${ipath}")
     fi
-    class=$(_ps_apply_lists "${key}" "${caps}" "${known}")
+    class=$(_ps_apply_lists "${key}" "${caps}" "${known}" "${ipath}")
     # A rule-decided class with no readable install reports no capabilities
     # rather than a misleading marker; only `unknown` keeps the marker.
     case "${class}:${caps}" in
@@ -411,6 +481,9 @@ function _ps_project_root() {
 #
 # Writes one line per item to stdout, sorted by id:
 #   <id>\t<class>\t<capabilities or ->\t<shared paths or ->\t<source label>
+# capabilities is a comma list of hooks,mcp,lsp,bin,other (other: a plugin.json
+# top-level key outside the known manifest keys), or - / unreadable /
+# not-installed.
 # class is safe|allowed|denied|unknown; source label is user|project|local|profile.
 # Returns 0 even when nothing is loaded. Malformed JSON files warn once on
 # stderr and are skipped. Project files come from $PWD; when $PWD is a
