@@ -186,14 +186,6 @@ items:
         - priority:low
         - effort:unspecified
       text: After --force was removed, `ai-sandbox <name> start --force` and `ai-sandbox instances create x --force` are accepted and the token is ignored (passed through as an opaque ARGS token) rather than raising a usage error, so a script still passing --force gets no bypass and no error. Nothing unsafe follows since the preflight runs normally. Tightening would need a parser change in src/options.sh that must not break docker compose passthrough such as `mybox logs -f`. Decide whether to reject specifically the removed --force token in those positions.
-    - title: Ack store reports success on write failure
-      id: jVMS
-      date: "2026-09-28"
-      tags:
-        - type:bug
-        - priority:low
-        - effort:unspecified
-      text: record_plugin_acknowledgements in src/plugin-safety.sh runs under `check_plugin_safety || exit`, which disables set -e. If the mkdir -p or the append to the allowed-plugins store fails (unwritable config directory), the function still prints "Recorded acknowledgement for ..." so the user is told the acknowledgement persisted when it did not, and the warning reappears on next start. Guard the mkdir and append and print the success line only after both succeed; otherwise warn and continue.
     - title: Preflight runs before profile plugins are set
       id: Z07k
       date: "2026-09-29"
