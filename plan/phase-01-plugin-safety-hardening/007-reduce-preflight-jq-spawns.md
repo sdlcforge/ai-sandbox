@@ -36,3 +36,19 @@ Scope: `src/plugin-safety.sh` only. Specs change only if a test double depends o
 
 - `plan/notes/planner-decisions.md`: the mp7a jq reduction decision.
 - Followup mp7a text: roughly 16 fixed spawns plus 3 to 5 per plugin.
+
+## Status
+
+- Outcome: succeeded (2026-09-29).
+- Files: `src/plugin-safety.sh` only (no spec changes; no spec references the removed internal helper `_ps_valid_json_file`).
+- Measurement (scratch harness, PATH-shimmed `jq` logging each call; fixture `HOME` with 10 enabled plugins: safe, unknown, allowed, official-marketplace allowed, one denied; `~/.claude.json` with user and per-project MCP servers; project `.mcp.json`; `installed_plugins.json`; `known_marketplaces.json`):
+
+  | | before | after |
+  |---|---|---|
+  | `jq` spawns, `classify_loaded_ai_extensions --with-key` | 33 | 15 |
+  | `jq` spawns, `check_plugin_safety` (includes one classify) | 34 | 16 |
+  | wall time per (classify + check), mean of 10 runs, real `jq` | ~366 ms | ~250 ms |
+
+  Wall times are noisy; the spawn counts are exact.
+- Reductions: every input file is now read by exactly one `jq` (validity plus data): `_ps_scan_settings`, `_ps_scan_mcp_file`, `_ps_scan_claude_json` (user, `projects[root]` and `projects[$PWD]` MCP servers in one pass), `_ps_scan_installed` (all `installPath`s in one pass, served by `_ps_install_path`), `_ps_scan_known_marketplaces` (official-marketplace verdict computed once). The remaining per-plugin spawn is the `plugin.json` capability read.
+- Behaviour check: output and stderr of `classify_loaded_ai_extensions` (five- and six-column), `check_plugin_safety` and `plugin_safety_would_refuse` were diffed against the pre-change code over 29 scenarios (malformed, empty, multi-document and non-object files, git-root subdirectory, profile plugins, odd `installPath` shapes, official-marketplace verification cases): identical.
