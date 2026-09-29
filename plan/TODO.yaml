@@ -98,7 +98,7 @@ phases:
           done: false
           tier: sonnet-low
           git:
-            branch: null
+            branch: plan/plugin-safety-followups-01-008
             commit: []
             merge: null
     - number: 2
