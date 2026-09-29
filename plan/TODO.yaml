@@ -23,11 +23,13 @@ phases:
           slug: playground-metacopy-mount-ladder
           title: Mount The Playground Overlay With A Metacopy Ladder
           path: phase-01-playground-metacopy-mount/002-playground-metacopy-mount-ladder.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: 06-overlay-playground now mounts the playground overlay metacopy=on, verified via findmnt, with a .metacopy-used marker guarding against a plain mount over a stub-bearing upper (refuses plain, warns, exits 0 leaving the :ro base view). No chown/find at boot. New unit spec added; lint and unit suite pass. Marker is removed only when created this run and metacopy never took effect. Live static-playground checks not run.
           git:
-            branch: null
-            commit: []
+            branch: plan/static-playground-uid-fix-01-002
+            commit:
+                - 06d4d6f
             merge: null
     - number: 2
       slug: tolerant-scoped-reown
