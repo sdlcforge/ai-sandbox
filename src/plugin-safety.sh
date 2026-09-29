@@ -82,14 +82,19 @@ function _ps_valid_json_file() {
 # scope is the winning (enabling) scope. Keys are sanitised to
 # [A-Za-z0-9._@-] so they cannot break the line format.
 #
-# Args: $1 user settings.json, $2 project settings.json, $3 local settings.
+# Args: $1 user settings.json, $2 project settings.json, $3 local settings,
+# $4 optional second local settings file (the git-root one when Claude was
+# started in a subdirectory); it is read as `local` scope with lower precedence
+# than $3.
 function _ps_enumerate_loaded_plugins() {
-    local scope file
+    local scope file slot
     {
-        for scope in user project local; do
-            case "${scope}" in
+        for slot in user project local2 local; do
+            scope="${slot%2}"
+            case "${slot}" in
                 user) file="${1:-}" ;;
                 project) file="${2:-}" ;;
+                local2) file="${4:-}" ;;
                 *) file="${3:-}" ;;
             esac
             [ -n "${file}" ] || continue
@@ -271,10 +276,21 @@ function _ps_shared_paths() {
 # with local over project over user precedence. Server names are sanitised to
 # [A-Za-z0-9._-].
 #
-# Args: $1 ~/.claude.json, $2 project .mcp.json ("" skips a source).
+# Args: $1 ~/.claude.json, $2 project .mcp.json ("" skips a source), $3 an
+# optional second project .mcp.json, $4 an optional second project path for the
+# ~/.claude.json `projects[<path>]` lookup (both used for the git root).
 function _ps_enumerate_mcp_servers() {
-    local claude_json="${1:-}" project_mcp="${2:-}"
+    local claude_json="${1:-}" project_mcp="${2:-}" project_mcp2="${3:-}" root="${4:-}"
     {
+        if [ -n "${project_mcp2}" ]; then
+            jq -r '(.mcpServers // {}) | if type == "object" then keys[] else empty end
+                | ["project", gsub("[^A-Za-z0-9._-]"; "_")] | @tsv' "${project_mcp2}" 2>/dev/null || true
+        fi
+        if [ -n "${claude_json}" ] && [ -n "${root}" ]; then
+            jq -r --arg p "${root}" '(.projects[$p].mcpServers // {})
+                | if type == "object" then keys[] else empty end
+                | ["local", gsub("[^A-Za-z0-9._-]"; "_")] | @tsv' "${claude_json}" 2>/dev/null || true
+        fi
         if [ -n "${claude_json}" ]; then
             jq -r '(.mcpServers // {}) | if type == "object" then keys[] else empty end
                 | ["user", gsub("[^A-Za-z0-9._-]"; "_")] | @tsv' "${claude_json}" 2>/dev/null || true
@@ -293,21 +309,23 @@ function _ps_enumerate_mcp_servers() {
 
 # Enumerate non-empty `hooks` objects as "hooks:<scope>\t<scope>" lines.
 #
-# Args: $1 user settings.json, $2 project settings.json, $3 local settings.json
-# ("" skips a scope).
+# Args: $1 user settings.json, $2 project settings.json, $3 local settings.json,
+# $4 optional second local settings.json (git root); "" skips a file.
 function _ps_enumerate_hooks_blocks() {
-    local scope file
-    for scope in user project local; do
-        case "${scope}" in
+    local slot scope file
+    for slot in user project local local2; do
+        scope="${slot%2}"
+        case "${slot}" in
             user) file="${1:-}" ;;
             project) file="${2:-}" ;;
-            *) file="${3:-}" ;;
+            local) file="${3:-}" ;;
+            *) file="${4:-}" ;;
         esac
         [ -n "${file}" ] || continue
         if jq -e '(.hooks | type == "object" and length > 0)' "${file}" >/dev/null 2>&1; then
             printf 'hooks:%s\t%s\n' "${scope}" "${scope}"
         fi
-    done
+    done | awk '!seen[$0]++'
 }
 
 # --- Row builders -----------------------------------------------------------
@@ -358,6 +376,33 @@ function _ps_standalone_row() {
     printf '%s\t%s\t%s\t-\t%s\n' "${id}" "${class}" "${cap}" "${scope}"
 }
 
+# --- Project directory resolution -------------------------------------------
+
+# Print the git repository root of $PWD when Claude Code was (or would be)
+# started in a subdirectory of it, i.e. when it differs from $PWD; otherwise
+# print nothing (outside a repository, at the root, or git unavailable).
+#
+# Finding (Claude Code docs, settings "Where Claude Code keeps the local file in
+# a git repository", https://code.claude.com/docs/en/settings, and the
+# permissions "Project allow rules and workspace trust" section): launched from
+# a subdirectory, Claude Code reads .claude/settings.json from the launch
+# directory ($PWD) only, but reads .claude/settings.local.json from the
+# repository root (v2.1.211+; a file an earlier version left in the launch
+# directory is still read too) and keys workspace trust on the repository root.
+# The docs do not say where .mcp.json or the ~/.claude.json projects[<path>] key
+# resolve from when launched in a subdirectory, so the scan reads both $PWD and
+# the root for those (a superset: fail toward scanning more, not less).
+function _ps_project_root() {
+    local root physical
+    root=$(git -C "${PWD}" rev-parse --show-toplevel 2>/dev/null) || return 0
+    [ -n "${root}" ] || return 0
+    physical=$(pwd -P 2>/dev/null || true)
+    if [ "${root}" = "${PWD}" ] || [ "${root}" = "${physical}" ]; then
+        return 0
+    fi
+    printf '%s\n' "${root}"
+}
+
 # --- Public: classifier -----------------------------------------------------
 
 # Classify every loaded AI extension. Takes no arguments; reads HOME, PWD,
@@ -368,9 +413,18 @@ function _ps_standalone_row() {
 #   <id>\t<class>\t<capabilities or ->\t<shared paths or ->\t<source label>
 # class is safe|allowed|denied|unknown; source label is user|project|local|profile.
 # Returns 0 even when nothing is loaded. Malformed JSON files warn once on
-# stderr and are skipped.
+# stderr and are skipped. Project files come from $PWD; when $PWD is a
+# subdirectory of a git repository the repository root's settings.local.json,
+# .mcp.json and projects[<root>] entry are scanned as well (see
+# _ps_project_root).
 function classify_loaded_ai_extensions() {
     local u_settings p_settings l_settings claude_json project_mcp installed known
+    local root rl_settings="" root_mcp=""
+    root=$(_ps_project_root)
+    if [ -n "${root}" ]; then
+        rl_settings=$(_ps_valid_json_file "${root}/.claude/settings.local.json")
+        root_mcp=$(_ps_valid_json_file "${root}/.mcp.json")
+    fi
     u_settings=$(_ps_valid_json_file "${HOME}/.claude/settings.json")
     p_settings=$(_ps_valid_json_file "${PWD}/.claude/settings.json")
     l_settings=$(_ps_valid_json_file "${PWD}/.claude/settings.local.json")
@@ -380,10 +434,10 @@ function classify_loaded_ai_extensions() {
     known=$(_ps_valid_json_file "${HOME}/.claude/plugins/known_marketplaces.json")
 
     local plugins profile_plugins mcp hooks rows="" key scope name
-    plugins=$(_ps_enumerate_loaded_plugins "${u_settings}" "${p_settings}" "${l_settings}")
+    plugins=$(_ps_enumerate_loaded_plugins "${u_settings}" "${p_settings}" "${l_settings}" "${rl_settings}")
     profile_plugins=$(_ps_enumerate_profile_plugins "${installed}")
-    mcp=$(_ps_enumerate_mcp_servers "${claude_json}" "${project_mcp}")
-    hooks=$(_ps_enumerate_hooks_blocks "${u_settings}" "${p_settings}" "${l_settings}")
+    mcp=$(_ps_enumerate_mcp_servers "${claude_json}" "${project_mcp}" "${root_mcp}" "${root}")
+    hooks=$(_ps_enumerate_hooks_blocks "${u_settings}" "${p_settings}" "${l_settings}" "${rl_settings}")
 
     while IFS=$'\t' read -r key scope; do
         [ -n "${key}" ] || continue
@@ -650,8 +704,21 @@ function check_plugin_safety() {
         return 0
     fi
 
-    local rows id class caps paths
-    rows=$(classify_loaded_ai_extensions || true)
+    local rows id class caps paths scan_err scan_incomplete=false
+    scan_err=$(mktemp) || return 0
+    rows=$(classify_loaded_ai_extensions 2>"${scan_err}" || true)
+    # Re-emit the classifier's warnings unchanged; a settings-scope parse warning
+    # means plugins enabled there were not scanned (warning only, never a refusal).
+    if [ -s "${scan_err}" ]; then
+        cat "${scan_err}" >&2
+        if grep -Eq '^Warning: plugin-safety: could not parse .*/settings(\.local)?\.json; skipping$' "${scan_err}"; then
+            scan_incomplete=true
+        fi
+    fi
+    rm -f "${scan_err}"
+    if [ "${scan_incomplete}" = true ]; then
+        printf 'Warning: plugin-safety: the plugin scan was incomplete: a settings file could not be parsed or read, so plugins enabled there (including denylisted ones) were not checked.\n' >&2
+    fi
 
     # ${arr[@]+...} keeps an unset CLI_ALLOW_PLUGIN safe under `set -u`.
     local -a cli_ack=(${CLI_ALLOW_PLUGIN[@]+"${CLI_ALLOW_PLUGIN[@]}"})

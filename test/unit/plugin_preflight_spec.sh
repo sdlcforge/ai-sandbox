@@ -154,7 +154,10 @@ JSON
     ROW_OTHER_MKT=$'claude-mem\tunknown\tmcp\t/h/.claude-mem\tuser'
 
     home_differs_from_canonical_system_home() { return 1; }
-    classify_loaded_ai_extensions() { printf '%s\n' "${FIXTURE_ROWS}"; }
+    classify_loaded_ai_extensions() {
+      [ -z "${FIXTURE_WARN:-}" ] || printf '%s\n' "${FIXTURE_WARN}" >&2
+      printf '%s\n' "${FIXTURE_ROWS}"
+    }
     gather_plugin_conflicts() {
       echo "gatherer called" >> "${GATHER_LOG}"
       _PLUGIN_CONFLICTS_CLAUDE="${FIXTURE_CLAUDE:-}"
@@ -167,6 +170,7 @@ JSON
       QUIET=1
       CLI_ALLOW_PLUGIN=()
       FIXTURE_ROWS=""
+      FIXTURE_WARN=""
       FIXTURE_CLAUDE=""
       FIXTURE_WORKERS=""
       GATHER_LOG="${HOME}/gather.log"
@@ -184,6 +188,35 @@ JSON
       The output should eq ''
       The error should eq ''
       The contents of file "${GATHER_LOG}" should eq ''
+    End
+
+    It 'warns that the scan was incomplete for a malformed settings file, and still succeeds'
+      FIXTURE_WARN="Warning: plugin-safety: could not parse ${HOME}/.claude/settings.json; skipping"
+      FIXTURE_ROWS=""
+      When call check_plugin_safety
+      The status should be success
+      The output should eq ''
+      The error should include "could not parse ${HOME}/.claude/settings.json; skipping"
+      The error should include 'plugin scan was incomplete'
+      The error should include 'including denylisted ones'
+    End
+
+    It 'prints the scan-incomplete line alongside other flagged items without refusing'
+      FIXTURE_WARN="Warning: plugin-safety: could not parse ${HOME}/proj/.claude/settings.local.json; skipping"
+      FIXTURE_ROWS="${ROW_UNKNOWN}"
+      When call check_plugin_safety
+      The status should be success
+      The error should include 'plugin scan was incomplete'
+      The error should include 'stateful'
+    End
+
+    It 'does not add the scan-incomplete line for a non-settings parse warning'
+      FIXTURE_WARN="Warning: plugin-safety: could not parse ${HOME}/p/d/.claude-plugin/plugin.json; skipping"
+      FIXTURE_ROWS="${ROW_SAFE}"
+      When call check_plugin_safety
+      The status should be success
+      The error should include 'plugin.json; skipping'
+      The error should not include 'plugin scan was incomplete'
     End
 
     It 'lists safe and allowed items under -v'

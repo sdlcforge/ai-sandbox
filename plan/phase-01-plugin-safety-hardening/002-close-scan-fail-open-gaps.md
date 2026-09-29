@@ -57,3 +57,12 @@ architectural_impact: true
 - `plan/notes/planner-decisions.md`: the eOJk fail-open decisions.
 - `docs/architecture.md`, "Concurrency invariant" (*Sources*): the current scan-source description.
 - `src/index.sh`: `START_DIR` export and the preflight call site.
+
+## Status
+
+- Outcome: succeeded (2026-09-29).
+- Validation: `make build`, `make lint`, `make test.unit` (1067 examples, 0 failures), the `*malformed*` example and `plugin_preflight_spec.sh` all pass. Diff outside `plan/` touches only `src/plugin-safety.sh`, `test/unit/plugin_safety_spec.sh` and `test/unit/plugin_preflight_spec.sh`.
+- Scan-incomplete warning: `check_plugin_safety()` captures and re-emits the classifier's stderr and adds one warning-only line when a settings-scope parse warning is present. The classifier's own warning text is unchanged.
+- Claude Code resolution finding (source: https://code.claude.com/docs/en/settings, "Where Claude Code keeps the local file in a git repository"; https://code.claude.com/docs/en/permissions, "Project allow rules and workspace trust"): from a subdirectory, `.claude/settings.json` is read from the launch directory only; `.claude/settings.local.json` is read from the git root (v2.1.211+), plus a legacy file left in the launch directory; trust is keyed on the git root. The docs do not specify `.mcp.json` or `projects[<path>]` resolution, so the scan reads both `$PWD` and the git root for those.
+- Deviation: the requirement's example uses the root `settings.json`; because Claude does not read that from a subdirectory, the new example uses the root `settings.local.json`, and a second example pins that root `settings.json` is not scanned.
+- Files: `src/plugin-safety.sh`, `test/unit/plugin_safety_spec.sh`, `test/unit/plugin_preflight_spec.sh`.

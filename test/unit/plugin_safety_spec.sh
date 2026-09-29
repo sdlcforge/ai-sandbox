@@ -363,6 +363,39 @@ Describe 'plugin safety classifier (src/plugin-safety.sh)'
       The status should be success
     End
 
+    It 'finds a denylisted plugin in the git root settings.local.json when started in a subdirectory'
+      mkplugin "$HOME/p/cm"
+      register 'claude-mem@thedotmack' "$HOME/p/cm"
+      mkdir -p "$HOME/repo/sub"
+      git -C "$HOME/repo" init -q
+      enable "$HOME/repo/.claude/settings.local.json" 'claude-mem@thedotmack' true
+      cd "$HOME/repo/sub" || return 1
+      When call cls
+      The output should equal 'claude-mem|denied|-|-|local'
+      The status should be success
+    End
+
+    It 'does not read the git root settings.json when started in a subdirectory (Claude reads it from the launch directory only)'
+      mkplugin "$HOME/p/cm"
+      register 'claude-mem@thedotmack' "$HOME/p/cm"
+      mkdir -p "$HOME/repo/sub"
+      git -C "$HOME/repo" init -q
+      enable "$HOME/repo/.claude/settings.json" 'claude-mem@thedotmack' true
+      cd "$HOME/repo/sub" || return 1
+      When call cls
+      The output should equal ''
+      The status should be success
+    End
+
+    It 'scans the git root .mcp.json when started in a subdirectory'
+      mkdir -p "$HOME/repo/sub"
+      git -C "$HOME/repo" init -q
+      echo '{"mcpServers":{"rootsrv":{}}}' > "$HOME/repo/.mcp.json"
+      cd "$HOME/repo/sub" || return 1
+      When call cls
+      The output should equal 'mcp:rootsrv|unknown|mcp|-|project'
+    End
+
     It 'warns about a malformed plugin.json and treats the plugin as having no markers'
       mkplugin "$HOME/p/d"
       echo '{ nope' > "$HOME/p/d/.claude-plugin/plugin.json"
