@@ -27,7 +27,8 @@ phases:
           tier: sonnet-med
           git:
             branch: plan/plugin-safety-followups-01-002
-            commit: []
+            commit:
+                - bd1e671
             merge: null
         - number: 3
           slug: harden-classifier-lists
