@@ -89,7 +89,13 @@ a clearly commented block in `src/index.sh` and only runs when it applies:
    Phase 3: `ai-sandbox` consumes it and treats everything after it as opaque
    the same way. A flag-looking token where `ai-sandbox` expects a sandbox
    name or command word is now a loud, named parse error rather than a
-   silently misread name. This is a breaking change with no deprecation
+   silently misread name. A token that names a removed flag is likewise a
+   usage error (exit 2) wherever `ai-sandbox`'s own option space reads it,
+   which now includes `--force` (removed with the old plugin-conflict
+   override; the message points at `--allow-plugin <id>` and
+   `AI_SANDBOX_SKIP_PLUGIN_CHECK=1`); past the passthrough boundary or a
+   literal `--`, `--force` stays an opaque token like any other, and
+   `--force-recreate` is unaffected. This is a breaking change with no deprecation
    period; the README's
    [passthrough boundary and the end-of-options marker](../README.md#passthrough-boundary-and-the-end-of-options-marker)
    section carries the full contract, the before/after example, and the one
@@ -133,6 +139,10 @@ a clearly commented block in `src/index.sh` and only runs when it applies:
    capability, then warns on stderr for unknown items and for denied items
    with no live host writer, and refuses (exit 3) only for a denylisted plugin
    with a live host writer. `--allow-plugin <id>` acknowledges an unknown item.
+   When the preflight does not run (a verb or mode it does not apply to,
+   `AI_SANDBOX_SKIP_PLUGIN_CHECK=1`, or a staged `$HOME`), an `--allow-plugin`
+   id cannot be recorded, and a notice (silenced only by `-q`) says so instead
+   of dropping it silently.
    See *Concurrency invariant* below.
 6. **Compose file assembly** — always `docker/docker-compose.yaml` plus a
    dynamically-generated volume-override file (`volume-override.sh`) plus
@@ -284,16 +294,37 @@ running:
   allowlist entries; and profile-declared plugins (`AI_SANDBOX_PLUGINS`), so a
   plugin a profile installs takes part in the scan even when it is not yet
   installed on the host (it is then classified by the lists only, otherwise
-  `unknown`). A missing file is skipped silently; malformed JSON warns once
-  and is skipped.
+  `unknown`; a bare profile name equal to the name part of a denylisted key
+  resolves to that key and classifies `denied`, see the known limitation
+  below). When `$PWD` is a subdirectory of a git repository, the scan also
+  reads the repository root's `.claude/settings.local.json` (as `local` scope,
+  below the `$PWD` local file in precedence), its `.mcp.json`, and the
+  `~/.claude.json` `projects[<root>]` entry (`_ps_project_root()`). Claude
+  Code reads `settings.local.json` from the repository root, but the docs are
+  silent on where it resolves `.mcp.json` and `projects[<path>]` from a
+  subdirectory, so both locations are scanned (a superset: fail toward
+  scanning more). The root `.claude/settings.json` is deliberately not read,
+  because Claude Code reads that file from the launch directory only. A missing
+  file is skipped silently; malformed JSON warns once and is skipped. When a
+  settings-scope file (`settings.json` or `settings.local.json`) fails to
+  parse, the preflight also prints a warning-only "plugin scan was
+  incomplete" line, because plugins enabled in that file, denylisted ones
+  included, were not checked; it never changes the refusal decision.
 - *Items.* A plugin (`<name>`), a standalone MCP server (`mcp:<name>`), or a
   standalone hooks block (`hooks:user|project|local`).
-- *Classes.* A plugin's runtime capabilities are `hooks`, `mcp`, `lsp`, and
-  `bin` (declarative skills, commands, agents, and output styles add none).
+- *Classes.* A plugin's runtime capabilities are `hooks`, `mcp`, `lsp`, `bin`,
+  and `other` (declarative skills, commands, agents, and output styles add
+  none). `other` marks a `plugin.json` top-level key outside
+  `PLUGIN_SAFETY_MANIFEST_KNOWN_KEYS`, so a manifest field the classifier does
+  not know fails toward `unknown` rather than `safe`.
   The first matching rule decides: `denied` (the full `name@marketplace` key
-  is on the denylist), `allowed` (on the allowlist, and for
-  `claude-plugins-official` entries the marketplace is verified as the GitHub
-  repo `anthropics/claude-plugins-official`), `safe` (no runtime
+  is on the denylist), `allowed` (on the allowlist; for `claude-plugins-official`
+  entries the marketplace is verified as the GitHub repo
+  `anthropics/claude-plugins-official`; and, whenever the plugin has a
+  recorded `installPath`, that path must have the shape
+  `*/plugins/cache/<marketplace>/<name>/<one segment>`, else the entry is
+  dropped to capability classification; `flow@sdlcforge` has no marketplace
+  verification, the rationale being in the source), `safe` (no runtime
   capabilities), otherwise `unknown` (including an unreadable `installPath`).
   A standalone MCP server or hooks block is never `safe`; in V1 it is always
   `unknown`.
@@ -316,7 +347,18 @@ The decision matrix, evaluated in order:
 
 A *live host writer* is a host process that `gather_plugin_conflicts()`
 classifies as `claude`, or a `worker` whose identity matches a denied plugin
-(`plugin_worker_matches()`). The refusal names the denied items and the writer
+(`plugin_worker_matches()`). Besides the recorded `installPath`, that matcher
+roots a denied plugin's workers at the plugin cache
+(`~/.claude/plugins/cache/*/<name>`, deliberately not scoped to one
+marketplace), its marketplace checkout (the `source` directory from the
+marketplace's `marketplace.json`, falling back to the marketplace root), and
+`~/.claude/plugins/data/<name>-<marketplace>`. Any host `claude` other than
+ai-sandbox itself and its parent counts, including an ancestor `claude` that
+invoked ai-sandbox (for example a Flow sandbox-mode session, whose hooks and
+worker write the denied plugin's shared state); this is intended. The accepted
+residual gap is an orphaned child with an unrelated program identity (such as
+`claude-mem`'s `chroma-mcp`), which cannot be attributed without any-token
+matching. The refusal names the denied items and the writer
 PIDs and points at `ai-sandbox kill-local-ai`. Warnings go to stderr and are
 not suppressed by `-q`; they list the safe and allowed items, each flagged
 item with its capabilities and shared-state paths (an MCP server or hooks
@@ -326,15 +368,46 @@ remedy: `--allow-plugin <id>`, or `--clean`/static mode.
 
 **Acknowledgements.** `--allow-plugin <id>` (repeatable; accepted for `start`,
 `enter`, `up`, `create`, and `fix-ssh`) records an item in
-`${XDG_CONFIG_HOME:-$HOME/.config}/ai-sandbox/allowed-plugins`, one id per line
-with `#` comments allowed, next to `volume-maps`. It is syntax-checked at
+`<config base>/ai-sandbox/allowed-plugins`, next to `volume-maps`, where the
+base is `$XDG_CONFIG_HOME` only when it is an absolute path (a relative or
+empty value is ignored, per the XDG spec) and `$HOME/.config` otherwise. The
+store takes `#` comments and two line formats: a legacy bare `<id>` line,
+which matches an item by id alone, and a bound `<id> <name@marketplace>
+<capabilities>` line, which matches only while the item's id, key, and
+capabilities all equal the recorded values (so the warning returns after a
+capability or marketplace change); a line with any other field count is
+ignored. New records are bound lines. It is syntax-checked at
 parse time (a bad id exits 2), appended only when the preflight runs, and
-suppresses the warning for that `unknown` item on later runs. It is a
+suppresses the warning for that `unknown` item on later runs. Nothing is
+recorded for an id with no currently loaded row (a warning is printed
+instead); an id already in the store is not appended again; a failed
+directory creation or write prints a warning and does not fail the preflight
+(an id passed on the command line still suppresses its warning for that run).
+There is deliberately no lock: each record is one short `O_APPEND` line, far
+below `PIPE_BUF`, so concurrent appenders cannot interleave, and a duplicate
+line is harmless. It is a
 preflight acknowledgement only: it is deliberately kept out of
 `AI_SANDBOX_CONFIG_JSON`, container labels, `running_config_matches()`, and
 `restore_saved_config()`. Acknowledging a `denied` item does **not** lift the
 refusal. `AI_SANDBOX_SKIP_PLUGIN_CHECK=1` is the only bypass, and it skips the
 whole preflight.
+
+**Scan-incomplete notice and `mktemp`.** `check_plugin_safety()` captures the
+classifier's stderr in a temporary file so it can tell whether a settings-scope
+parse warning occurred. If `mktemp` fails, the classifier still runs with its
+stderr uncaptured (its warnings go straight to the terminal): only the
+scan-incomplete notice is lost, and the refusal decision is unchanged.
+
+**Known limitation: profile plugins are not scanned in a normal invocation.**
+The preflight reads `AI_SANDBOX_PLUGINS`, but `src/index.sh` assigns it (from
+`PROFILE_JSON`) only after the preflight has run, so unless the variable
+happens to be exported in the caller's environment the profile-plugin scan is
+empty. Consequently profile-declared plugins are not classified, and the
+rule that resolves a bare profile name equal to a denylisted plugin name to
+its denylist key (classifying it `denied`) has no effect in practice. This is
+a pre-existing ordering defect tracked as a project followup, not intended
+design. Plugins loaded through settings, `installed_plugins.json`, and the
+MCP and hooks sources are unaffected.
 
 **Accepted risk: Claude's own state and shared text files.** In mirror mode
 the host and the sandbox both write Claude Code's own state under the shared
@@ -363,7 +436,12 @@ script, so its identity stays the shell). Arbitrary later argv tokens and
 env-like text are never consulted. A process is a **claude** process when its
 identity's basename is exactly `claude`, and a **plugin worker** when its
 identity lies under `~/.claude/plugins/` or a recorded plugin `installPath`, or
-its basename equals an installed plugin name.
+its basename equals an installed plugin name. For the preflight's live-writer
+test only, and only for a *denied* plugin, `plugin_worker_matches()` adds two
+more roots: the plugin's marketplace checkout and
+`~/.claude/plugins/data/<name>-<marketplace>` (the data directory is where the
+hazardous shared state lives). Matching stays program-identity-based, never
+substring or any-token; `gather_plugin_conflicts()` itself is unchanged.
 
 This is the one shared host-AI-process matcher: `gather_plugin_conflicts()`
 feeds the preflight's live-writer test, `detail`, and `kill-local-ai` alike, so

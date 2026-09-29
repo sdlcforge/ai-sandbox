@@ -26,3 +26,9 @@ Update the architecture and spec docs to reflect the plugin-safety preflight har
 - `grep -n "plugin_worker_matches\|allowed-plugins\|XDG_CONFIG_HOME" docs/architecture.md` shows descriptions consistent with the merged code: widened roots, bound acknowledgements, and absolute-only XDG.
 - `grep -n -- "--force" docs/*.md` shows no mention of `--force` as a usable flag. `--force-recreate` mentions are fine.
 - `git diff --stat -- . ':!plan'` touches only files under `docs/`.
+
+## Status
+
+- Outcome: succeeded (2026-09-29).
+- Validation: grep checks show widened roots, bound acknowledgements and absolute-only XDG in `docs/architecture.md`; the only `--force` mentions describe its removal (usage error); the diff outside `plan/` touches only `docs/architecture.md` and `docs/ai-sandbox-profiles-spec.md`.
+- Files: `docs/architecture.md` (startup step 5, option-grammar removed-flag note, Sources, Classes, live-writer definition, Acknowledgements, new scan-incomplete/mktemp and known-limitation paragraphs, "Why process matching is still strict"); `docs/ai-sandbox-profiles-spec.md` (plugins note). `docs/next-steps.md` reviewed, no change needed (its preflight description is still accurate).
