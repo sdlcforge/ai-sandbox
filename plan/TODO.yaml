@@ -119,7 +119,7 @@ phases:
             branch: plan/plugin-safety-followups-02-001
             commit:
                 - 7dfa5b0
-            merge: null
+            merge: 8f847696d5702b9ddaaf1c67a383540d0979619b
     - number: 3
       slug: remediation-01
       title: Phase 01 Review Remediation
