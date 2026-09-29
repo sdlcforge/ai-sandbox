@@ -4370,13 +4370,12 @@ MOCK_DOCKER
         up
       End
 
-      It "does not treat --force as a flag after the non-forwarding verb $1 (removed; it is an opaque post-command token)"
+      It "rejects --force after the non-forwarding verb $1 with a usage error (removed flag)"
         stub_name_as_instance
-        AI_SANDBOX_SKIP_PLUGIN_CHECK=
-        When call parse_options mybox "$1" --force
-        The variable CMD should eq "$1"
-        The variable AI_SANDBOX_SKIP_PLUGIN_CHECK should eq ''
-        The variable "ARGS[*]" should eq '--force'
+        When run parse_options mybox "$1" --force
+        The status should eq "${AI_SANDBOX_EXIT_USAGE}"
+        The stderr should include "Error: --force has been removed"
+        The stderr should include "--allow-plugin"
       End
 
       It "accepts --yes and -y after the non-forwarding verb $1"
@@ -4631,10 +4630,11 @@ MOCK_DOCKER
 
       # --force was removed outright (no alias, no warning). Before the name
       # or the noun word it is an unknown pre-command option and fails like
-      # any other; after the command word or the created name the parser
-      # treats an unrecognized flag as an opaque post-command token (it lands
-      # in ARGS, exactly as `--bogus` does), so it is neither consumed nor an
-      # error, and never sets AI_SANDBOX_SKIP_PLUGIN_CHECK.
+      # any other; after the command word or the created name the exact token
+      # --force is rejected with a usage error and the removal message.
+      # Tokens after a forwarding verb (user-exec, logs) or after `--` stay
+      # opaque and are never matched against the --force arm (see the passthrough
+      # boundary check at the top of the Phase 3 loop).
       It 'rejects a bare --force before the noun word as an unknown option'
         AI_SANDBOX_SKIP_PLUGIN_CHECK=
         When run parse_options --force instances ls
@@ -4642,13 +4642,43 @@ MOCK_DOCKER
         The stderr should include "'--force' is not one of ai-sandbox's pre-command options"
       End
 
-      It 'no longer consumes a bare --force after the created name (it stays an opaque token; the skip variable is untouched)'
-        AI_SANDBOX_SKIP_PLUGIN_CHECK=
-        When call parse_options instances create mybox --force
-        The variable CMD should eq create
-        The variable SANDBOX_NAME should eq mybox
-        The variable AI_SANDBOX_SKIP_PLUGIN_CHECK should eq ''
+      It 'rejects a bare --force after the created name with a usage error (removed flag)'
+        When run parse_options instances create mybox --force
+        The status should eq "${AI_SANDBOX_EXIT_USAGE}"
+        The stderr should include "Error: --force has been removed"
+        The stderr should include "--allow-plugin"
+      End
+
+      It 'allows -f after a forwarding verb (logs; stays opaque post-passthrough-boundary)'
+        stub_name_as_instance
+        When call parse_options mybox logs -f
+        The variable CMD should eq logs
+        The variable "ARGS[*]" should eq '-f'
+        The status should be success
+      End
+
+      It 'allows --force after a forwarding verb (logs; stays opaque post-passthrough-boundary)'
+        stub_name_as_instance
+        When call parse_options mybox logs --force
+        The variable CMD should eq logs
         The variable "ARGS[*]" should eq '--force'
+        The status should be success
+      End
+
+      It 'allows --force after a forwarding verb (user-exec; stays opaque post-passthrough-boundary)'
+        stub_name_as_instance
+        When call parse_options mybox user-exec cmd --force
+        The variable CMD should eq user-exec
+        The variable "ARGS[*]" should eq 'cmd --force'
+        The status should be success
+      End
+
+      It 'allows --force after the -- boundary marker (stays opaque post-boundary)'
+        stub_name_as_instance
+        When call parse_options mybox start -- --force
+        The variable CMD should eq start
+        The variable "ARGS[*]" should eq '--force'
+        The status should be success
       End
 
       It 'no longer accepts a prescan flag interleaved into the noun grammar, and says so loudly (deliberate narrowing; see src/options.sh header)'
@@ -10014,6 +10044,102 @@ time.sleep(30)
       The path "${LIFECYCLE_ARTIFACT}" should be file
       The path "${LIFECYCLE_MARKER}" should be file
       The path "${LIFECYCLE_MOUNT_POINT}" should be file
+    End
+  End
+
+  Describe 'command dispatch: --allow-plugin notice when preflight does not apply'
+    # When --allow-plugin is provided on a verb or in a mode where the plugin
+    # preflight does not run (stop, detail, static mode), src/index.sh emits a
+    # "not recorded" notice. These examples run the built script end to end
+    # (docker mocked) so they exercise the real notice, not a copy of it.
+    setup() {
+      NOTICE_WORK_DIR="$(mktemp -d)"
+      export XDG_CACHE_HOME="${NOTICE_WORK_DIR}/cache"
+      NOTICE_MOCK_BIN="${NOTICE_WORK_DIR}/mockbin"
+      mkdir -p "${NOTICE_MOCK_BIN}"
+      cat > "${NOTICE_MOCK_BIN}/docker" <<'MOCK_DOCKER'
+#!/bin/bash
+case "$1" in
+  info) exit 0 ;;
+  ps) echo "ai-sandbox-noticetest"; exit 0 ;;
+  inspect)
+    if [[ "$*" == *"State.Status"* ]]; then
+      echo "exited"
+    elif [[ "$*" == *"StartedAt"* ]]; then
+      echo "2024-01-01T00:00:00.000000000Z"
+    fi
+    exit 0
+    ;;
+  *) exit 0 ;;
+esac
+MOCK_DOCKER
+      chmod +x "${NOTICE_MOCK_BIN}/docker"
+      printf '#!/bin/bash\nexit 1\n' > "${NOTICE_MOCK_BIN}/security"
+      chmod +x "${NOTICE_MOCK_BIN}/security"
+      export PATH="${NOTICE_MOCK_BIN}:${PATH}"
+      # Skip the real preflight so the mirror-mode example never inspects the
+      # host; the skip path prints a different ("Note: ... acknowledgement not
+      # recorded") message, so assertions target the index.sh notice's own text.
+      export AI_SANDBOX_SKIP_PLUGIN_CHECK=1
+      NOTICE_FAKE_HOME="${NOTICE_WORK_DIR}/home"
+      mkdir -p "${NOTICE_FAKE_HOME}/.claude"
+      export HOME="${NOTICE_FAKE_HOME}"
+      NOTICE_SSH_SOCK="${NOTICE_WORK_DIR}/agent.sock"
+      python3 -c "
+import socket, time
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.bind('${NOTICE_SSH_SOCK}')
+s.listen(1)
+time.sleep(30)
+" &
+      NOTICE_SSH_LISTENER_PID=$!
+      sleep 0.3
+      export SSH_AUTH_SOCK="${NOTICE_SSH_SOCK}"
+    }
+    cleanup() {
+      kill "${NOTICE_SSH_LISTENER_PID}" 2>/dev/null || true
+      rm -rf "${NOTICE_WORK_DIR}"
+    }
+    Before 'setup'
+    After 'cleanup'
+
+    It 'notice appears for non-preflight verb (stop) with --allow-plugin IDs'
+      When run script "$PWD/bin/ai-sandbox.sh" noticetest stop --allow-plugin test-plugin
+      The status should be success
+      The stderr should include 'Notice: --allow-plugin test-plugin not recorded'
+      The stderr should include "does not run for 'stop' in mirror mode"
+    End
+
+    It 'notice appears for non-preflight verb (detail) with --allow-plugin IDs'
+      When run script "$PWD/bin/ai-sandbox.sh" noticetest detail --allow-plugin test-plugin
+      The stdout should include 'Sandbox: noticetest'
+      The stderr should include 'Notice: --allow-plugin test-plugin not recorded'
+      The stderr should include "does not run for 'detail' in mirror mode"
+    End
+
+    It 'notice appears in static mode (--clean) with --allow-plugin IDs'
+      When run script "$PWD/bin/ai-sandbox.sh" noticetest fix-ssh --clean --allow-plugin test-plugin
+      The stderr should include 'Notice: --allow-plugin test-plugin not recorded'
+      The stderr should include "does not run for 'fix-ssh' in static mode"
+    End
+
+    It 'notice does not appear when --allow-plugin is absent'
+      When run script "$PWD/bin/ai-sandbox.sh" noticetest stop
+      The status should be success
+      The stderr should not include 'Notice: --allow-plugin'
+    End
+
+    It 'notice is suppressed under explicit quiet (-q)'
+      When run script "$PWD/bin/ai-sandbox.sh" noticetest stop -q --allow-plugin test-plugin
+      The status should be success
+      The stderr should not include 'not recorded'
+    End
+
+    It 'notice does not appear on a preflight verb (fix-ssh) in mirror mode'
+      When run script "$PWD/bin/ai-sandbox.sh" noticetest fix-ssh --allow-plugin test-plugin
+      The status should be success
+      The stderr should not include 'Notice: --allow-plugin'
+      The stderr should not include 'does not run for'
     End
   End
 

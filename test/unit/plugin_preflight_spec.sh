@@ -154,7 +154,10 @@ JSON
     ROW_OTHER_MKT=$'claude-mem\tunknown\tmcp\t/h/.claude-mem\tuser'
 
     home_differs_from_canonical_system_home() { return 1; }
-    classify_loaded_ai_extensions() { printf '%s\n' "${FIXTURE_ROWS}"; }
+    classify_loaded_ai_extensions() {
+      [ -z "${FIXTURE_WARN:-}" ] || printf '%s\n' "${FIXTURE_WARN}" >&2
+      printf '%s\n' "${FIXTURE_ROWS}"
+    }
     gather_plugin_conflicts() {
       echo "gatherer called" >> "${GATHER_LOG}"
       _PLUGIN_CONFLICTS_CLAUDE="${FIXTURE_CLAUDE:-}"
@@ -162,11 +165,12 @@ JSON
     }
 
     ps_setup() {
-      unset AI_SANDBOX_SKIP_PLUGIN_CHECK XDG_CONFIG_HOME
+      unset AI_SANDBOX_SKIP_PLUGIN_CHECK XDG_CONFIG_HOME QUIET_REQUESTED
       EFFECTIVE_MODE=mirror
       QUIET=1
       CLI_ALLOW_PLUGIN=()
       FIXTURE_ROWS=""
+      FIXTURE_WARN=""
       FIXTURE_CLAUDE=""
       FIXTURE_WORKERS=""
       GATHER_LOG="${HOME}/gather.log"
@@ -184,6 +188,35 @@ JSON
       The output should eq ''
       The error should eq ''
       The contents of file "${GATHER_LOG}" should eq ''
+    End
+
+    It 'warns that the scan was incomplete for a malformed settings file, and still succeeds'
+      FIXTURE_WARN="Warning: plugin-safety: could not parse ${HOME}/.claude/settings.json; skipping"
+      FIXTURE_ROWS=""
+      When call check_plugin_safety
+      The status should be success
+      The output should eq ''
+      The error should include "could not parse ${HOME}/.claude/settings.json; skipping"
+      The error should include 'plugin scan was incomplete'
+      The error should include 'including denylisted ones'
+    End
+
+    It 'prints the scan-incomplete line alongside other flagged items without refusing'
+      FIXTURE_WARN="Warning: plugin-safety: could not parse ${HOME}/proj/.claude/settings.local.json; skipping"
+      FIXTURE_ROWS="${ROW_UNKNOWN}"
+      When call check_plugin_safety
+      The status should be success
+      The error should include 'plugin scan was incomplete'
+      The error should include 'stateful'
+    End
+
+    It 'does not add the scan-incomplete line for a non-settings parse warning'
+      FIXTURE_WARN="Warning: plugin-safety: could not parse ${HOME}/p/d/.claude-plugin/plugin.json; skipping"
+      FIXTURE_ROWS="${ROW_SAFE}"
+      When call check_plugin_safety
+      The status should be success
+      The error should include 'plugin.json; skipping'
+      The error should not include 'plugin scan was incomplete'
     End
 
     It 'lists safe and allowed items under -v'
@@ -231,6 +264,142 @@ JSON
       The contents of file "${HOME}/.config/ai-sandbox/allowed-plugins" should include 'stateful'
     End
 
+    Describe 'bound acknowledgements'
+      BOUND_ROW=$'stateful\tunknown\thooks\t/h/.stateful\tuser\tstateful@mk'
+      store_file() { printf '%s' "${HOME}/.config/ai-sandbox/allowed-plugins"; }
+      write_store() { mkdir -p "${HOME}/.config/ai-sandbox"; printf '%s\n' "$1" > "$(store_file)"; }
+
+      It 'suppresses the warning for a bound line with identical id, key and capabilities'
+        write_store 'stateful stateful@mk hooks'
+        FIXTURE_ROWS="${BOUND_ROW}"
+        When call check_plugin_safety
+        The status should be success
+        The error should eq ''
+      End
+
+      It 'warns again when the capabilities changed'
+        write_store 'stateful stateful@mk hooks'
+        FIXTURE_ROWS=$'stateful\tunknown\thooks,bin\t/h/.stateful\tuser\tstateful@mk'
+        When call check_plugin_safety
+        The status should be success
+        The error should include 'stateful'
+        The error should include "${RISK}"
+      End
+
+      It 'warns again when the marketplace changed'
+        write_store 'stateful stateful@mk hooks'
+        FIXTURE_ROWS=$'stateful\tunknown\thooks\t/h/.stateful\tuser\tstateful@other'
+        When call check_plugin_safety
+        The status should be success
+        The error should include "${RISK}"
+      End
+
+      It 'still suppresses through a legacy bare line'
+        write_store 'stateful'
+        FIXTURE_ROWS="${BOUND_ROW}"
+        When call check_plugin_safety
+        The status should be success
+        The error should eq ''
+      End
+
+      It 'matches a bound line against a five-column row with key = id'
+        write_store 'stateful stateful hooks'
+        FIXTURE_ROWS="${ROW_UNKNOWN}"
+        When call check_plugin_safety
+        The status should be success
+        The error should eq ''
+      End
+
+      It 'records a bound line for --allow-plugin, and a second run does not re-append it'
+        CLI_ALLOW_PLUGIN=(stateful)
+        FIXTURE_ROWS="${BOUND_ROW}"
+        check_plugin_safety 2>/dev/null
+        check_plugin_safety 2>/dev/null
+        When call cat "$(store_file)"
+        The output should eq 'stateful stateful@mk hooks'
+      End
+
+      It 'warns and continues for --allow-plugin of an id that is not loaded'
+        CLI_ALLOW_PLUGIN=(ghost)
+        FIXTURE_ROWS="${ROW_SAFE}"
+        When call check_plugin_safety
+        The status should be success
+        The error should include "'ghost' is not currently loaded; acknowledgement not recorded"
+        The path "$(store_file)" should not be exist
+      End
+
+      It 'continues and returns 0 when the store cannot be written'
+        : > "${HOME}/blocker"
+        export XDG_CONFIG_HOME="${HOME}/blocker"
+        CLI_ALLOW_PLUGIN=(stateful)
+        FIXTURE_ROWS="${BOUND_ROW}"
+        When call check_plugin_safety
+        The status should be success
+        The error should include 'could not write the acknowledgement store'
+        The error should not include 'Recorded acknowledgement'
+      End
+
+      It 'returns 0 under an || guard when the store cannot be written'
+        : > "${HOME}/blocker"
+        export XDG_CONFIG_HOME="${HOME}/blocker"
+        CLI_ALLOW_PLUGIN=(stateful)
+        FIXTURE_ROWS="${BOUND_ROW}"
+        guarded() { check_plugin_safety || exit 9; echo reached; }
+        When call guarded
+        The output should eq 'reached'
+        The error should include 'could not write the acknowledgement store'
+      End
+
+      It 'does not lift a refusal for an acknowledged denied item'
+        write_store 'claude-mem claude-mem@thedotmack -'
+        FIXTURE_ROWS=$'claude-mem\tdenied\t-\t/h/.claude-mem\tuser\tclaude-mem@thedotmack'
+        FIXTURE_CLAUDE="4242 claude"
+        When call check_plugin_safety
+        The status should be failure
+        The error should include 'ERROR'
+      End
+    End
+
+    Describe 'notice when --allow-plugin cannot be recorded'
+      It 'prints the notice when AI_SANDBOX_SKIP_PLUGIN_CHECK=1 skips the check'
+        export AI_SANDBOX_SKIP_PLUGIN_CHECK=1
+        CLI_ALLOW_PLUGIN=(stateful)
+        When call check_plugin_safety
+        The status should be success
+        The error should include 'acknowledgement not recorded'
+        The error should include 'AI_SANDBOX_SKIP_PLUGIN_CHECK=1'
+      End
+
+      It 'prints the notice on the staged-HOME skip'
+        home_differs_from_canonical_system_home() { return 0; }
+        CLI_ALLOW_PLUGIN=(stateful)
+        When call check_plugin_safety
+        The status should be success
+        The error should include 'acknowledgement not recorded'
+        The error should include 'canonical system home'
+      End
+
+      It 'is silent under QUIET_REQUESTED=1 on both early returns'
+        QUIET_REQUESTED=1
+        CLI_ALLOW_PLUGIN=(stateful)
+        early() {
+          AI_SANDBOX_SKIP_PLUGIN_CHECK=1 check_plugin_safety
+          home_differs_from_canonical_system_home() { return 0; }
+          check_plugin_safety
+        }
+        When call early
+        The status should be success
+        The error should eq ''
+      End
+
+      It 'is silent on an early return when no --allow-plugin was given'
+        export AI_SANDBOX_SKIP_PLUGIN_CHECK=1
+        When call check_plugin_safety
+        The status should be success
+        The error should eq ''
+      End
+    End
+
     It 'refuses a denied item with a host claude, naming the item and the PID'
       FIXTURE_ROWS="${ROW_DENIED}"
       FIXTURE_CLAUDE="4242 claude"
@@ -250,6 +419,25 @@ JSON
       The status should be failure
       The output should eq ''
       The error should include '5555'
+    End
+
+    It 'refuses a denied item when only a marketplace-checkout worker is live'
+      FIXTURE_ROWS="${ROW_DENIED}"
+      mkdir -p "${HOME}/.claude/plugins/marketplaces/thedotmack/plugin/scripts"
+      FIXTURE_WORKERS="5555 bun ${HOME}/.claude/plugins/marketplaces/thedotmack/plugin/scripts/worker-service.cjs"
+      When call check_plugin_safety
+      The status should be failure
+      The output should eq ''
+      The error should include '5555'
+    End
+
+    It 'counts a host claude that is neither this shell nor its parent as a live writer'
+      FIXTURE_ROWS="${ROW_DENIED}"
+      FIXTURE_CLAUDE="$$ /usr/local/bin/claude"$'\n'"${PPID} /usr/local/bin/claude"$'\n'"7777 /usr/local/bin/claude"
+      When call check_plugin_safety
+      The status should be failure
+      The output should eq ''
+      The error should include '7777'
     End
 
     It 'warns but proceeds for a denied item with only an unrelated worker'
@@ -301,6 +489,27 @@ JSON
       The output should eq ''
       The error should include "${RISK}"
       The contents of file "${GATHER_LOG}" should eq ''
+    End
+
+    It 'still refuses a denied item with a live writer when mktemp fails'
+      mktemp() { return 1; }
+      FIXTURE_ROWS="${ROW_DENIED}"
+      FIXTURE_CLAUDE="4242 claude"
+      When call check_plugin_safety
+      The status should be failure
+      The output should eq ''
+      The error should include 'ERROR'
+      The error should include '4242'
+    End
+
+    It 'still prints unknown-item warnings when mktemp fails'
+      mktemp() { return 1; }
+      FIXTURE_ROWS="${ROW_UNKNOWN}"
+      When call check_plugin_safety
+      The status should be success
+      The output should eq ''
+      The error should include "${RISK}"
+      The error should include 'stateful'
     End
 
     It 'skips with only the qecho line under AI_SANDBOX_SKIP_PLUGIN_CHECK=1, even with a denied item and a live writer'

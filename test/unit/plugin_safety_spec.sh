@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# shellcheck disable=SC2034,SC2155,SC2288,SC2317,SC2329 # ShellSpec DSL invokes functions indirectly; SC2288: fixture strings embed quotes
+# shellcheck disable=SC2034,SC2155,SC2288,SC2317,SC2329,SC2016 # ShellSpec DSL invokes functions indirectly; SC2288: fixture strings embed quotes; SC2016: Before hook strings and the manifest $schema key are deliberately unexpanded
 
 Describe 'plugin safety classifier (src/plugin-safety.sh)'
   Include "$PWD/bin/ai-sandbox.sh"
@@ -57,6 +57,33 @@ Describe 'plugin safety classifier (src/plugin-safety.sh)'
       When call classify_loaded_ai_extensions
       The output should equal ''
       The status should be success
+    End
+  End
+
+  Describe 'key column'
+    cls_key() { classify_loaded_ai_extensions --with-key | tr '\t' '|'; }
+
+    It 'appends the full name@marketplace for a plugin and the id for a standalone item'
+      mkplugin "$HOME/p/decl"
+      install_enabled 'decl@mk' "$HOME/p/decl"
+      echo '{"mcpServers":{"srv":{"command":"x"}}}' > "$HOME/.claude.json"
+      When call cls_key
+      The line 1 of output should equal 'decl|safe|-|-|user|decl@mk'
+      The line 2 of output should equal 'mcp:srv|unknown|mcp|-|user|mcp:srv'
+    End
+
+    It 'keeps the default output at five columns'
+      mkplugin "$HOME/p/decl"
+      install_enabled 'decl@mk' "$HOME/p/decl"
+      When call cls
+      The output should equal 'decl|safe|-|-|user'
+    End
+
+    It 'restricts the key to the key alphabet'
+      mkplugin "$HOME/p/decl"
+      install_enabled 'de cl@m k' "$HOME/p/decl"
+      When call cls_key
+      The output should end with '|de_cl@m_k'
     End
   End
 
@@ -133,27 +160,28 @@ Describe 'plugin safety classifier (src/plugin-safety.sh)'
   End
 
   Describe 'allowlist'
+    Before 'G=$HOME/.claude/plugins/cache/claude-plugins-official/github/1.0.0'
     It 'honours an official allowlisted plugin when the marketplace verifies'
-      mkplugin "$HOME/p/g"
-      echo '{}' > "$HOME/p/g/.mcp.json"
-      install_enabled 'github@claude-plugins-official' "$HOME/p/g"
+      mkplugin "$G"
+      echo '{}' > "$G/.mcp.json"
+      install_enabled 'github@claude-plugins-official' "$G"
       official_known
       When call cls
       The output should equal 'github|allowed|mcp|-|user'
     End
 
     It 'ignores the allowlist entry without the verifying marketplace record'
-      mkplugin "$HOME/p/g"
-      echo '{}' > "$HOME/p/g/.mcp.json"
-      install_enabled 'github@claude-plugins-official' "$HOME/p/g"
+      mkplugin "$G"
+      echo '{}' > "$G/.mcp.json"
+      install_enabled 'github@claude-plugins-official' "$G"
       When call cls
       The output should equal 'github|unknown|mcp|-|user'
     End
 
     It 'ignores the allowlist entry when the marketplace records another source'
-      mkplugin "$HOME/p/g"
-      echo '{}' > "$HOME/p/g/.mcp.json"
-      install_enabled 'github@claude-plugins-official' "$HOME/p/g"
+      mkplugin "$G"
+      echo '{}' > "$G/.mcp.json"
+      install_enabled 'github@claude-plugins-official' "$G"
       echo '{"claude-plugins-official":{"source":{"source":"github","repo":"evil/claude-plugins-official"}}}' \
         > "$HOME/.claude/plugins/known_marketplaces.json"
       When call cls
@@ -161,12 +189,40 @@ Describe 'plugin safety classifier (src/plugin-safety.sh)'
     End
 
     It 'allows flow@sdlcforge without marketplace verification'
-      mkplugin "$HOME/p/f"
-      mkdir -p "$HOME/p/f/hooks"
-      echo '{}' > "$HOME/p/f/hooks/hooks.json"
-      install_enabled 'flow@sdlcforge' "$HOME/p/f"
+      F="$HOME/.claude/plugins/cache/sdlcforge/flow/1.0.0"
+      mkplugin "$F"
+      mkdir -p "$F/hooks"
+      echo '{}' > "$F/hooks/hooks.json"
+      install_enabled 'flow@sdlcforge' "$F"
       When call cls
       The output should equal 'flow|allowed|hooks|-|user'
+    End
+
+    It 'classifies an official allowlisted plugin by capabilities when installPath has the wrong shape'
+      mkplugin "$HOME/p/g"
+      echo '{}' > "$HOME/p/g/.mcp.json"
+      install_enabled 'github@claude-plugins-official' "$HOME/p/g"
+      official_known
+      When call cls
+      The output should equal 'github|unknown|mcp|-|user'
+    End
+
+    It 'honours an allowlist entry under a non-~/.claude config root and with a trailing slash'
+      mkplugin "$HOME/shadow/plugins/cache/claude-plugins-official/github/2.0/"
+      echo '{}' > "$HOME/shadow/plugins/cache/claude-plugins-official/github/2.0/.mcp.json"
+      install_enabled 'github@claude-plugins-official' "$HOME/shadow/plugins/cache/claude-plugins-official/github/2.0/"
+      official_known
+      When call cls
+      The output should equal 'github|allowed|mcp|-|user'
+    End
+
+    It 'rejects an installPath naming another plugin or extra path segments'
+      mkplugin "$HOME/.claude/plugins/cache/claude-plugins-official/other/1.0/x"
+      echo '{}' > "$HOME/.claude/plugins/cache/claude-plugins-official/other/1.0/x/.mcp.json"
+      install_enabled 'github@claude-plugins-official' "$HOME/.claude/plugins/cache/claude-plugins-official/other/1.0/x"
+      official_known
+      When call cls
+      The output should equal 'github|unknown|mcp|-|user'
     End
 
     It 'does not allow the same name under a different marketplace'
@@ -176,6 +232,34 @@ Describe 'plugin safety classifier (src/plugin-safety.sh)'
       install_enabled 'flow@other' "$HOME/p/f"
       When call cls
       The output should equal 'flow|unknown|hooks|-|user'
+    End
+  End
+
+  Describe 'unrecognised manifest keys'
+    It 'classifies a plugin with only known declarative keys as safe'
+      mkplugin "$HOME/p/k"
+      echo '{"name":"k","version":"1","description":"d","author":{"name":"a"},"homepage":"h","repository":"r","license":"MIT","keywords":[],"commands":"c","agents":"a","skills":"s","outputStyles":"o","$schema":"x"}' \
+        > "$HOME/p/k/.claude-plugin/plugin.json"
+      install_enabled 'k@mk' "$HOME/p/k"
+      When call cls
+      The output should equal 'k|safe|-|-|user'
+    End
+
+    It 'classifies a plugin with an unknown top-level key as unknown with other'
+      mkplugin "$HOME/p/u"
+      echo '{"name":"u","surprise":{}}' > "$HOME/p/u/.claude-plugin/plugin.json"
+      install_enabled 'u@mk' "$HOME/p/u"
+      When call cls
+      The output should equal 'u|unknown|other|-|user'
+    End
+
+    It 'places other last in the capability order'
+      mkplugin "$HOME/p/u2"
+      mkdir -p "$HOME/p/u2/bin"
+      echo '{"hooks":{},"surprise":1}' > "$HOME/p/u2/.claude-plugin/plugin.json"
+      install_enabled 'u2@mk' "$HOME/p/u2"
+      When call cls
+      The output should equal 'u2|unknown|hooks,bin,other|-|user'
     End
   End
 
@@ -263,6 +347,18 @@ Describe 'plugin safety classifier (src/plugin-safety.sh)'
       export AI_SANDBOX_PLUGINS='claude-mem'
       When call cls
       The output should equal 'claude-mem|denied|-|-|profile'
+    End
+
+    It 'denies a bare unregistered profile name equal to a denylisted plugin name'
+      export AI_SANDBOX_PLUGINS='claude-mem'
+      When call cls
+      The output should equal 'claude-mem|denied|-|-|profile'
+    End
+
+    It 'keeps a bare unregistered non-denylisted profile name unknown'
+      export AI_SANDBOX_PLUGINS='ghost'
+      When call cls
+      The output should equal 'ghost|unknown|not-installed|-|profile'
     End
 
     It 'does not list a profile plugin twice when settings already load it'
@@ -363,6 +459,39 @@ Describe 'plugin safety classifier (src/plugin-safety.sh)'
       The status should be success
     End
 
+    It 'finds a denylisted plugin in the git root settings.local.json when started in a subdirectory'
+      mkplugin "$HOME/p/cm"
+      register 'claude-mem@thedotmack' "$HOME/p/cm"
+      mkdir -p "$HOME/repo/sub"
+      git -C "$HOME/repo" init -q
+      enable "$HOME/repo/.claude/settings.local.json" 'claude-mem@thedotmack' true
+      cd "$HOME/repo/sub" || return 1
+      When call cls
+      The output should equal 'claude-mem|denied|-|-|local'
+      The status should be success
+    End
+
+    It 'does not read the git root settings.json when started in a subdirectory (Claude reads it from the launch directory only)'
+      mkplugin "$HOME/p/cm"
+      register 'claude-mem@thedotmack' "$HOME/p/cm"
+      mkdir -p "$HOME/repo/sub"
+      git -C "$HOME/repo" init -q
+      enable "$HOME/repo/.claude/settings.json" 'claude-mem@thedotmack' true
+      cd "$HOME/repo/sub" || return 1
+      When call cls
+      The output should equal ''
+      The status should be success
+    End
+
+    It 'scans the git root .mcp.json when started in a subdirectory'
+      mkdir -p "$HOME/repo/sub"
+      git -C "$HOME/repo" init -q
+      echo '{"mcpServers":{"rootsrv":{}}}' > "$HOME/repo/.mcp.json"
+      cd "$HOME/repo/sub" || return 1
+      When call cls
+      The output should equal 'mcp:rootsrv|unknown|mcp|-|project'
+    End
+
     It 'warns about a malformed plugin.json and treats the plugin as having no markers'
       mkplugin "$HOME/p/d"
       echo '{ nope' > "$HOME/p/d/.claude-plugin/plugin.json"
@@ -409,6 +538,60 @@ Describe 'plugin safety classifier (src/plugin-safety.sh)'
       When call run_matches '' ''
       The output should equal ''
     End
+
+    Describe 'with a marketplace argument'
+      MK="$HOME/.claude/plugins/marketplaces/mkt"
+      mk_lines() {
+        printf '%s\n' \
+          "20 bun $HOME/.claude/plugins/marketplaces/mkt/plugin/scripts/worker-service.cjs" \
+          "21 bun $HOME/.claude/plugins/marketplaces/mkt/other/scripts/worker-service.cjs" \
+          "22 bun $HOME/.claude/plugins/data/w-mkt/run.js"
+      }
+      run_mk() { mk_lines | plugin_worker_matches "$@"; }
+      write_manifest() {
+        mkdir -p "$HOME/.claude/plugins/marketplaces/mkt/.claude-plugin" "$HOME/.claude/plugins/marketplaces/mkt/plugin"
+        printf '%s' "$1" > "$HOME/.claude/plugins/marketplaces/mkt/.claude-plugin/marketplace.json"
+      }
+
+      It 'matches a worker in the declared source dir and not in a different plugin source dir'
+        write_manifest '{"plugins":[{"name":"w","source":"./plugin"},{"name":"x","source":"./other"}]}'
+        When call run_mk w '' mkt
+        The output should equal "20 bun $HOME/.claude/plugins/marketplaces/mkt/plugin/scripts/worker-service.cjs"
+      End
+
+      It 'falls back to the marketplace root when marketplace.json is absent'
+        mkdir -p "$HOME/.claude/plugins/marketplaces/mkt"
+        When call run_mk w '' mkt
+        The line 1 of output should start with '20 '
+        The line 2 of output should start with '21 '
+        The lines of output should equal 2
+      End
+
+      It 'falls back to the marketplace root when marketplace.json is unparseable'
+        write_manifest 'not json'
+        When call run_mk w '' mkt
+        The lines of output should equal 2
+      End
+
+      It 'rejects a source containing ..'
+        write_manifest '{"plugins":[{"name":"w","source":"../../etc"}]}'
+        When call run_mk w '' mkt
+        The lines of output should equal 2
+      End
+
+      It 'matches a worker under the plugin data dir'
+        mkdir -p "$HOME/.claude/plugins/data/w-mkt"
+        When call run_mk w '' mkt
+        The output should equal "22 bun $HOME/.claude/plugins/data/w-mkt/run.js"
+      End
+
+      It 'does not match the marketplace path in a two-argument call'
+        write_manifest '{"plugins":[{"name":"w","source":"./plugin"}]}'
+        mkdir -p "$HOME/.claude/plugins/data/w-mkt"
+        When call run_mk w ''
+        The output should equal ''
+      End
+    End
   End
 
   Describe 'acknowledgement store'
@@ -421,6 +604,18 @@ Describe 'plugin safety classifier (src/plugin-safety.sh)'
 
       It 'falls back to the .config dir under HOME when XDG_CONFIG_HOME is unset'
         unset XDG_CONFIG_HOME
+        When call plugin_ack_store_path
+        The output should equal "$HOME/.config/ai-sandbox/allowed-plugins"
+      End
+
+      It 'ignores a relative XDG_CONFIG_HOME'
+        export XDG_CONFIG_HOME="relative/xdg"
+        When call plugin_ack_store_path
+        The output should equal "$HOME/.config/ai-sandbox/allowed-plugins"
+      End
+
+      It 'ignores an empty XDG_CONFIG_HOME'
+        export XDG_CONFIG_HOME=""
         When call plugin_ack_store_path
         The output should equal "$HOME/.config/ai-sandbox/allowed-plugins"
       End
@@ -443,6 +638,106 @@ Describe 'plugin safety classifier (src/plugin-safety.sh)'
         The line 2 of output should equal 'bar'
         The line 3 of output should equal 'mcp:srv'
         The lines of output should equal 3
+      End
+    End
+
+    Describe 'bound store lines'
+      Before 'unset XDG_CONFIG_HOME'
+      STORE_REL='.config/ai-sandbox/allowed-plugins'
+      ROWS=$'p\tunknown\thooks\t/h/.p\tuser\tp@mk\nmcp:srv\tunknown\tmcp\t-\tuser\tmcp:srv'
+
+      It 'lists legacy and bound lines, normalising whitespace and ignoring other field counts'
+        mkdir -p "$HOME/.config/ai-sandbox"
+        printf 'foo\n  p   p@mk   hooks  \ntoo many fields here now\ntwo fields\n' > "$HOME/$STORE_REL"
+        When call list_acknowledged_plugins
+        The line 1 of output should equal 'foo'
+        The line 2 of output should equal 'p p@mk hooks'
+        The lines of output should equal 2
+      End
+
+      It 'records a bound line from the current row'
+        When call record_bound_plugin_acknowledgements "$ROWS" p
+        The status should be success
+        The stderr should equal "Recorded acknowledgement for 'p' in $HOME/$STORE_REL."
+        The contents of file "$HOME/$STORE_REL" should equal 'p p@mk hooks'
+      End
+
+      It 'takes key = id for a row without the key column'
+        When call record_bound_plugin_acknowledgements $'p\tunknown\thooks\t/h/.p\tuser' p
+        The stderr should include "Recorded acknowledgement for 'p'"
+        The contents of file "$HOME/$STORE_REL" should equal 'p p hooks'
+      End
+
+      It 'does not append a bound line identical to an existing one'
+        mkdir -p "$HOME/.config/ai-sandbox"
+        printf 'p p@mk hooks\n' > "$HOME/$STORE_REL"
+        When call record_bound_plugin_acknowledgements "$ROWS" p p
+        The stderr should equal ''
+        The contents of file "$HOME/$STORE_REL" should equal 'p p@mk hooks'
+      End
+
+      It 'appends a new bound line when the capabilities changed'
+        mkdir -p "$HOME/.config/ai-sandbox"
+        printf 'p p@mk hooks,bin\n' > "$HOME/$STORE_REL"
+        When call record_bound_plugin_acknowledgements "$ROWS" p
+        The stderr should include "Recorded acknowledgement for 'p'"
+        The contents of file "$HOME/$STORE_REL" should equal 'p p@mk hooks,bin
+p p@mk hooks'
+      End
+
+      It 'records one line per row for an id loaded from two marketplaces'
+        When call record_bound_plugin_acknowledgements $'p\tunknown\thooks\t-\tuser\tp@a\np\tunknown\thooks\t-\tuser\tp@b' p
+        The stderr should include "Recorded acknowledgement for 'p'"
+        The contents of file "$HOME/$STORE_REL" should equal 'p p@a hooks
+p p@b hooks'
+      End
+
+      It 'records nothing and warns for an id with no current row'
+        When call record_bound_plugin_acknowledgements "$ROWS" ghost
+        The status should be success
+        The stderr should equal "Warning: plugin-safety: 'ghost' is not currently loaded; acknowledgement not recorded"
+        The path "$HOME/$STORE_REL" should not be exist
+      End
+
+      It 'does not fuse a new line onto a store whose last line lacks a newline'
+        mkdir -p "$HOME/.config/ai-sandbox"
+        printf 'foo' > "$HOME/$STORE_REL"
+        When call record_bound_plugin_acknowledgements "$ROWS" p
+        The stderr should include "Recorded acknowledgement"
+        The contents of file "$HOME/$STORE_REL" should equal 'foo
+p p@mk hooks'
+      End
+
+      It 'refuses a row whose key is not in the expected form'
+        When call record_bound_plugin_acknowledgements $'p\tunknown\thooks\t-\tuser\tp@m k' p
+        The stderr should include "not in the expected form"
+        The path "$HOME/$STORE_REL" should not be exist
+      End
+
+      It 'warns, prints no success line and returns 0 when the store directory cannot be created'
+        : > "$HOME/blocker"
+        export XDG_CONFIG_HOME="$HOME/blocker"
+        When call record_bound_plugin_acknowledgements "$ROWS" p
+        The status should be success
+        The stderr should include "could not write the acknowledgement store $HOME/blocker/ai-sandbox/allowed-plugins"
+        The stderr should not include 'Recorded acknowledgement'
+      End
+
+      It 'warns, prints no success line and returns 0 when the append fails'
+        mkdir -p "$HOME/.config/ai-sandbox/allowed-plugins"
+        When call record_bound_plugin_acknowledgements "$ROWS" p
+        The status should be success
+        The stderr should include "could not write the acknowledgement store $HOME/$STORE_REL"
+        The stderr should not include 'Recorded acknowledgement'
+      End
+
+      It 'warns and returns 0 for the legacy recorder when the store cannot be written'
+        : > "$HOME/blocker"
+        export XDG_CONFIG_HOME="$HOME/blocker"
+        When call record_plugin_acknowledgements foo
+        The status should be success
+        The stderr should include "could not write the acknowledgement store"
+        The stderr should not include 'Recorded acknowledgement'
       End
     End
 
