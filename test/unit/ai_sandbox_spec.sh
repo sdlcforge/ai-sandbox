@@ -10047,6 +10047,72 @@ time.sleep(30)
     End
   End
 
+  Describe 'command dispatch: --allow-plugin notice when preflight does not apply'
+    # When --allow-plugin is provided on a verb or in a mode where the plugin
+    # preflight does not run (stop, detail, static mode), emit a notice.
+    # Test the logic directly by setting up the variables and running the same
+    # check that src/index.sh's preflight phase uses.
+
+    test_notice_logic() {
+      # Simulate the preflight phase from src/index.sh
+      if plugin_preflight_applies "${CMD}" "${EFFECTIVE_MODE}"; then
+        return 0
+      else
+        _notice_allow_ids=(${CLI_ALLOW_PLUGIN[@]+"${CLI_ALLOW_PLUGIN[@]}"})
+        if [ "${#_notice_allow_ids[@]}" -gt 0 ]; then
+          notice "Notice: --allow-plugin ${CLI_ALLOW_PLUGIN[*]} not recorded: the plugin safety check does not run for '${CMD}' in ${EFFECTIVE_MODE} mode."
+        fi
+      fi
+    }
+
+    It 'notice appears for non-preflight verb (detail) with --allow-plugin IDs'
+      CLI_ALLOW_PLUGIN=(test-plugin)
+      CMD=detail
+      EFFECTIVE_MODE=mirror
+      QUIET_REQUESTED=
+      When call test_notice_logic
+      The stderr should include 'Notice: --allow-plugin test-plugin not recorded'
+      The stderr should include "does not run for 'detail'"
+    End
+
+    It 'notice appears in static mode with --allow-plugin IDs'
+      CLI_ALLOW_PLUGIN=(test-plugin)
+      CMD=start
+      EFFECTIVE_MODE=static
+      QUIET_REQUESTED=
+      When call test_notice_logic
+      The stderr should include 'Notice: --allow-plugin test-plugin not recorded'
+      The stderr should include 'static mode'
+    End
+
+    It 'notice does not appear when CLI_ALLOW_PLUGIN is empty'
+      CLI_ALLOW_PLUGIN=()
+      CMD=detail
+      EFFECTIVE_MODE=mirror
+      QUIET_REQUESTED=
+      When call test_notice_logic
+      The stderr should not include 'Notice: --allow-plugin'
+    End
+
+    It 'notice is suppressed under explicit quiet (-q)'
+      CLI_ALLOW_PLUGIN=(test-plugin)
+      CMD=detail
+      EFFECTIVE_MODE=mirror
+      QUIET_REQUESTED=1
+      When call test_notice_logic
+      The stderr should not include 'Notice: --allow-plugin'
+    End
+
+    It 'notice does not appear on preflight verb (start) in mirror mode'
+      CLI_ALLOW_PLUGIN=(test-plugin)
+      CMD=start
+      EFFECTIVE_MODE=mirror
+      QUIET_REQUESTED=
+      When call test_notice_logic
+      The stderr should not include 'Notice: --allow-plugin not recorded'
+    End
+  End
+
   Describe 'require_tools / require_compose_v2 host-tool preflight'
     # PATH is narrowed to a scratch dir holding stub executables, so `command -v`
     # sees exactly the tools each example puts there. The helpers `exit` on

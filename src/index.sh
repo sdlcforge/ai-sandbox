@@ -378,6 +378,15 @@ export EFFECTIVE_MODE
 # refuses only for a denylisted item with a live host writer.
 if plugin_preflight_applies "${CMD}" "${EFFECTIVE_MODE}"; then
     check_plugin_safety || exit "${AI_SANDBOX_EXIT_PRECONDITION}"
+else
+    # Notice if --allow-plugin was provided but preflight doesn't apply to this command/mode.
+    # ${arr[@]+...} keeps an unset CLI_ALLOW_PLUGIN safe under `set -u`.
+    # Create a temporary array to check if CLI_ALLOW_PLUGIN has elements.
+    _notice_allow_ids=(${CLI_ALLOW_PLUGIN[@]+"${CLI_ALLOW_PLUGIN[@]}"})
+    if [ "${#_notice_allow_ids[@]}" -gt 0 ]; then
+        # shellcheck disable=SC2145 # CLI_ALLOW_PLUGIN is an array; [*] correctly splats its elements
+        notice "Notice: --allow-plugin ${CLI_ALLOW_PLUGIN[*]} not recorded: the plugin safety check does not run for '${CMD}' in ${EFFECTIVE_MODE} mode."
+    fi
 fi
 
 AI_SANDBOX_CLEAN_SLATE="${CLEAN_SLATE:-false}"
