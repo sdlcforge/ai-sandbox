@@ -23,7 +23,7 @@ phases:
           slug: close-scan-fail-open-gaps
           title: Close Plugin Scan Fail-Open Gaps
           path: phase-01-plugin-safety-hardening/002-close-scan-fail-open-gaps.md
-          done: false
+          done: true
           tier: sonnet-med
           digest: Added warning-only scan-incomplete notice when a settings file fails to parse; project settings resolution now mirrors Claude Code (settings.json from launch dir only; settings.local.json also at git root; .mcp.json and projects[path] scanned at both PWD and git root as a conservative superset) via new _ps_project_root(). Per docs, root settings.json is intentionally not scanned. make test.unit 1067/0.
           git:
