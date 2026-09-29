@@ -360,6 +360,45 @@ JSON
       End
     End
 
+    Describe '--allow-plugin for a denied item'
+      DENIED_ROW=$'claude-mem\tdenied\t-\t/h/.claude-mem\tuser\tclaude-mem@thedotmack'
+
+      It 'says the acknowledgement does not apply, writes no store entry, and still refuses'
+        CLI_ALLOW_PLUGIN=(claude-mem)
+        FIXTURE_ROWS="${DENIED_ROW}"
+        FIXTURE_CLAUDE="4242 claude"
+        When call check_plugin_safety
+        The status should be failure
+        The error should include "does not apply: 'claude-mem' is a denied item"
+        The error should include 'ERROR'
+        The error should not include 'Recorded acknowledgement'
+        The error should not include 'is not currently loaded'
+        The path "${HOME}/.config/ai-sandbox/allowed-plugins" should not be exist
+      End
+
+      It 'does not print the recorded message on the warn-only path either (no live writer)'
+        CLI_ALLOW_PLUGIN=(claude-mem)
+        FIXTURE_ROWS="${DENIED_ROW}"
+        FIXTURE_CLAUDE=""
+        When call check_plugin_safety
+        The status should be success
+        The error should include "does not apply: 'claude-mem' is a denied item"
+        The error should not include 'Recorded acknowledgement'
+        The path "${HOME}/.config/ai-sandbox/allowed-plugins" should not be exist
+      End
+
+      It 'still records an unknown item acknowledged in the same invocation'
+        CLI_ALLOW_PLUGIN=(claude-mem stateful)
+        FIXTURE_ROWS="${DENIED_ROW}"$'\n'$'stateful\tunknown\thooks\t/h/.stateful\tuser\tstateful@mk'
+        FIXTURE_CLAUDE=""
+        When call check_plugin_safety
+        The status should be success
+        The error should include "does not apply: 'claude-mem'"
+        The error should include "Recorded acknowledgement for 'stateful'"
+        The contents of file "${HOME}/.config/ai-sandbox/allowed-plugins" should eq 'stateful stateful@mk hooks'
+      End
+    End
+
     Describe 'notice when --allow-plugin cannot be recorded'
       It 'prints the notice when AI_SANDBOX_SKIP_PLUGIN_CHECK=1 skips the check'
         export AI_SANDBOX_SKIP_PLUGIN_CHECK=1

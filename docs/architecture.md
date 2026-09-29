@@ -390,7 +390,8 @@ line is harmless. It is a
 preflight acknowledgement only: it is deliberately kept out of
 `AI_SANDBOX_CONFIG_JSON`, container labels, `running_config_matches()`, and
 `restore_saved_config()`. Acknowledging a `denied` item does **not** lift the
-refusal. `AI_SANDBOX_SKIP_PLUGIN_CHECK=1` is the only bypass, and it skips the
+refusal, and `--allow-plugin <id>` for a denied id records nothing: it prints a
+note that the acknowledgement does not apply to denied items. `AI_SANDBOX_SKIP_PLUGIN_CHECK=1` is the only bypass, and it skips the
 whole preflight.
 
 **Scan-incomplete notice and `mktemp`.** `check_plugin_safety()` captures the
