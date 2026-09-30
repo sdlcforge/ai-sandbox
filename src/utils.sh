@@ -81,7 +81,7 @@ function get_version() {
     fi
 
     local version
-    version="$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "$pkg_json")"
+    version="$(sed -n 's/^  "version":[[:space:]]*"\([^"]*\)".*/\1/p' "$pkg_json" | head -n 1)"
 
     if [ -z "$version" ]; then
         echo "Error: version field not found in package.json" 1>&2
@@ -1947,23 +1947,31 @@ function do_build() {
     docker compose -p "${COMPOSE_PROJECT}" ${COMPOSE_FILES} build --ssh "default=${SSH_AUTH_SOCK}"
 }
 
-# Remove all ai-sandbox:* variant images from the local daemon.
-# Images are shared across instances (keyed by composition hash), so this
-# sweeps every variant rather than just the one for the current sandbox.
+# Lists every local ai-sandbox:* image, one "repo:tag" per line.
+function list_sandbox_images() {
+    docker images --format '{{.Repository}}:{{.Tag}}' \
+        | awk -F: '$1 == "ai-sandbox" {print}' || true
+}
+
+# Remove exactly the images named in "$@" (the list `clean --all` printed and
+# the user confirmed; see confirm_clean_all_images()). Does not re-query the
+# daemon, so an image created after the confirmation is never deleted. No
+# arguments is a no-op; any argument not in the ai-sandbox repository is
+# skipped. The removal listing is verbose (QUIET=0) only.
 function do_clean_images() {
-    local IMAGES
-    IMAGES=$(docker images --format '{{.Repository}}:{{.Tag}}' \
-        | awk -F: '$1 == "ai-sandbox" {print}' || true)
-    if [ -n "${IMAGES}" ]; then
-        # shellcheck disable=SC2086 # intentional word-splitting across image tags
-        docker image rm -f ${IMAGES} >/dev/null 2>&1 || true
+    local img
+    local -a to_remove=()
+    for img in "$@"; do
+        case "${img}" in ai-sandbox:*) to_remove+=("${img}") ;; esac
+    done
+    if [ "${#to_remove[@]}" -gt 0 ]; then
+        docker image rm -f "${to_remove[@]}" >/dev/null 2>&1 || true
         # Same robust verbose test as qecho/download_tool: treats empty,
         # unset, or non-numeric QUIET as quiet (fail-safe default), and
         # works under `set -u`.
         if [ "${QUIET:-1}" = "0" ]; then
             echo "deleted images:"
-            # shellcheck disable=SC2086 # same as above
-            printf '  %s\n' ${IMAGES}
+            printf '  %s\n' "${to_remove[@]}"
         fi
     fi
 }
@@ -2003,15 +2011,20 @@ function do_clean_instance_images() {
     fi
 }
 
+# Separate function so tests can stub it
+function stdin_is_tty() { [ -t 0 ]; }
+
 # Gate for `clean --all`: prints every ai-sandbox:* image that would be
 # deleted (stderr), then asks "Delete these N images? [y/N]" on a TTY. -y
 # (AUTO_YES) skips the prompt. Without a TTY and without -y it refuses with a
 # hint and returns AI_SANDBOX_EXIT_PRECONDITION. Returns 1 on a declined
-# prompt, 0 to proceed (including when there are no images to delete).
+# prompt, 0 to proceed (including when there are no images to delete). The
+# exact list printed (possibly empty) is recorded in the global
+# CLEAN_ALL_IMAGES on every path, for the caller to pass to do_clean_images().
 function confirm_clean_all_images() {
     local images count answer
-    images="$(docker images --format '{{.Repository}}:{{.Tag}}' \
-        | awk -F: '$1 == "ai-sandbox" {print}' || true)"
+    images="$(list_sandbox_images)"
+    CLEAN_ALL_IMAGES="${images}"
     [ -n "${images}" ] || return 0
     count="$(printf '%s\n' "${images}" | wc -l | tr -d ' ')"
     echo "Images to be deleted:" >&2
@@ -2020,7 +2033,7 @@ function confirm_clean_all_images() {
     if [ "${AUTO_YES:-false}" = "true" ]; then
         return 0
     fi
-    if [ ! -t 0 ]; then
+    if ! stdin_is_tty; then
         echo "Error: refusing to delete ${count} images without confirmation: no TTY. Re-run with -y (e.g. 'ai-sandbox clean --all -y') to proceed." >&2
         return "${AI_SANDBOX_EXIT_PRECONDITION}"
     fi

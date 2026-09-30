@@ -93,3 +93,8 @@ Run `make build` after editing `src/`. Never edit `bin/ai-sandbox.sh`.
 - After (a) and (b) in `src/utils.sh`/`src/index.sh`, plus their unit specs.
 - After (c) and its fixture test.
 - After the `test/destructive/clean_spec.sh` and `docs/architecture.md` updates.
+
+## Status
+
+Outcome: succeeded (2026-09-30). `make lint` and `make test.unit` (1197 examples, 0 failures) pass; targeted runs for do_clean_images, confirm_clean_all_images, and version pass; destructive spec only syntax-checked/linted, not run.
+Changed: `src/utils.sh`, `src/index.sh`, `test/unit/ai_sandbox_spec.sh`, `test/destructive/clean_spec.sh`, `docs/architecture.md`.

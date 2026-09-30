@@ -751,11 +751,10 @@ Describe 'ai-sandbox.sh'
       QUIET=1
       docker() {
         case "$1" in
-          images) printf 'ai-sandbox:latest\n' ;;
           image) [ "$2" = "rm" ] && return 0 ;;
         esac
       }
-      When call do_clean_images
+      When call do_clean_images ai-sandbox:latest
       The output should eq ''
     End
 
@@ -763,13 +762,51 @@ Describe 'ai-sandbox.sh'
       QUIET=0
       docker() {
         case "$1" in
-          images) printf 'ai-sandbox:latest\n' ;;
           image) [ "$2" = "rm" ] && return 0 ;;
         esac
       }
-      When call do_clean_images
+      When call do_clean_images ai-sandbox:latest
       The output should include 'deleted images:'
       The output should include 'ai-sandbox:latest'
+    End
+
+    It 'removes exactly the passed images and never consults docker images'
+      QUIET=1
+      DOCKER_LOG="${SHELLSPEC_TMPBASE}/clean_images_docker.log"
+      : > "${DOCKER_LOG}"
+      docker() {
+        case "$1" in
+          images) printf 'ai-sandbox:a\nai-sandbox:b\nai-sandbox:late\n'; echo "images-called" >> "${DOCKER_LOG}" ;;
+          image) [ "$2" = "rm" ] && { shift 3; printf 'rm %s\n' "$*" >> "${DOCKER_LOG}"; return 0; } ;;
+        esac
+      }
+      When call do_clean_images ai-sandbox:a ai-sandbox:b
+      The status should be success
+      The contents of file "${DOCKER_LOG}" should eq 'rm ai-sandbox:a ai-sandbox:b'
+    End
+
+    It 'skips arguments outside the ai-sandbox repository'
+      QUIET=1
+      DOCKER_LOG="${SHELLSPEC_TMPBASE}/clean_images_docker2.log"
+      : > "${DOCKER_LOG}"
+      docker() {
+        case "$1" in
+          image) [ "$2" = "rm" ] && { shift 3; printf 'rm %s\n' "$*" >> "${DOCKER_LOG}"; return 0; } ;;
+        esac
+      }
+      When call do_clean_images ubuntu:latest ai-sandbox:a
+      The contents of file "${DOCKER_LOG}" should eq 'rm ai-sandbox:a'
+    End
+
+    It 'is a no-op with zero arguments (no image rm at all)'
+      QUIET=0
+      DOCKER_LOG="${SHELLSPEC_TMPBASE}/clean_images_docker3.log"
+      : > "${DOCKER_LOG}"
+      docker() { echo "called $*" >> "${DOCKER_LOG}"; return 0; }
+      When call do_clean_images
+      The status should be success
+      The output should eq ''
+      The contents of file "${DOCKER_LOG}" should eq ''
     End
   End
 
@@ -858,6 +895,7 @@ Describe 'ai-sandbox.sh'
 
     It 'refuses with exit 3 and a hint when there is no TTY and no -y'
       AUTO_YES=false
+      stdin_is_tty() { return 1; }
       When run confirm_clean_all_images
       The status should eq 3
       The stderr should include 'ai-sandbox:a'
@@ -869,6 +907,25 @@ Describe 'ai-sandbox.sh'
       When call confirm_clean_all_images
       The status should be success
       The stderr should include 'ai-sandbox:b'
+    End
+
+    It 'proceeds on a TTY when the prompt is answered y, recording the listed images'
+      AUTO_YES=false
+      stdin_is_tty() { return 0; }
+      Data 'y'
+      When call confirm_clean_all_images
+      The status should be success
+      The stderr should include 'Delete these 2 images?'
+      The variable CLEAN_ALL_IMAGES should eq "$(printf 'ai-sandbox:a\nai-sandbox:b')"
+    End
+
+    It 'aborts with status 1 and "Aborted." when the prompt is answered n'
+      AUTO_YES=false
+      stdin_is_tty() { return 0; }
+      Data 'n'
+      When call confirm_clean_all_images
+      The status should eq 1
+      The stderr should include 'Aborted.'
     End
 
     It 'parses --all with clean'
@@ -927,6 +984,27 @@ Describe 'ai-sandbox.sh'
   "name": "test-package",
   "version": "2.5.3",
   "description": "test"
+}
+FIXTURE
+      When call run_fixture_get_version "$fixture_dir"
+      The output should eq '2.5.3'
+    End
+
+    It 'returns only the top-level version when nested "version" keys surround it'
+      fixture_dir=$(mktemp -d)
+      trap 'rm -rf "$fixture_dir"' EXIT
+      mkdir "$fixture_dir/bin"
+      cp "$PWD/src/utils.sh" "$fixture_dir/bin/utils.sh"
+      cat > "$fixture_dir/package.json" <<'FIXTURE'
+{
+  "name": "test-package",
+  "config": {
+    "version": "9.9.9"
+  },
+  "version": "2.5.3",
+  "engines": {
+    "version": "8.8.8"
+  }
 }
 FIXTURE
       When call run_fixture_get_version "$fixture_dir"
