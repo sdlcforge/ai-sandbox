@@ -45,6 +45,15 @@ items:
         - plan/phase:tolerant-scoped-reown
         - effort:unspecified
       text: '[phase-review efficiency-001/002/003 + security-005, sandbox-volumes _reown_walk ~lines 325-363] The stderr capture file from `mktemp` is removed with `rm -f "$errfile"` on the normal path only, with no trap: a Ctrl-C during a multi-minute walk of the ~2.1M-entry tree (likely), or a `die`/set -e abort between mktemp and rm, orphans a file that may already hold a lot of stderr; the capture is also unbounded (about 100 bytes per failing entry, a few MB realistic, ~200MB worst case, in $TMPDIR which may be tmpfs). Three separate grep passes re-read it. Recommendation: add a scoped `trap ''rm -f "$errfile"'' RETURN INT TERM` (a RETURN trap alone does not fire on SIGINT) or use a cleanup-guarded scope; optionally stream stderr through a bounded reducer (e.g. an awk that counts stale/EIO lines and keeps only the first 5 other lines) for O(1) storage and one pass.'
+    - title: reown chown-by-path TOCTOU not documented
+      id: 0YUC
+      date: "2026-09-29"
+      tags:
+        - type:security
+        - priority:low
+        - plan/phase:tolerant-scoped-reown
+        - effort:unspecified
+      text: '[phase-review arch-review-001 + security-004, sandbox-volumes _reown_walk ~lines 326-328] The walk changed from `sudo chown -Rh <target>` (coreutils fts, fd-relative) to `sudo find ... -exec chown -h {} +`, which hands full path strings to chown; `chown -h` only guards the final component, so intermediate directories are re-resolved. A concurrent writer in the volume could swap a directory for a symlink between find''s visit and the chown, making root re-own an out-of-tree path to the host user. Impact is bounded (owner is fixed to the host user, who already has passwordless sudo in this sandbox; -xdev and -h cover static symlinks; entry path is readlink -f resolved and containment-checked) and the architecture does not record it either way. Recommendation: either use `find ... -execdir chown -h ... {} +` (check that the image''s uutils findutils supports it; it changes the argv shape the stubbed spec asserts on) or document the accepted residual race in the _reown_walk comment, plan/notes/static-playground-ownership-design.md and the phase-4 architecture update.'
 closed:
     - id: WyQl
       title: 06-overlay-playground unmounts :ro base bind
