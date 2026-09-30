@@ -61,9 +61,10 @@ chown "${HOST_USER}:${HOST_USER}" "${UPPER}" "${TARGET}" 2>/dev/null || true
 # own overlay is mounted on top of it. umount is therefore called only when
 # this script's mount succeeded (MOUNTED=1), at most once per run, and never
 # after a rejected mount -- otherwise it would strip the `:ro` base bind and
-# expose the live host playground. A failed unmount is not hidden: TARGET must
-# no longer report an overlay filesystem before the plain retry runs or the
-# marker is removed.
+# expose the live host playground. A failed unmount is not hidden: the overlay
+# counts as gone only if umount exited 0, findmnt reports a non-empty topmost
+# row, and that row is not this script's own overlay (fstype overlay with
+# upperdir=${UPPER}) before the plain retry runs or the marker is removed.
 #
 # Warn-and-continue (not a hard failure) on mount error: the base compose
 # file's `:ro` override of ${HOST_HOME}/playground (docker-compose.static-
@@ -92,13 +93,41 @@ if [ -e "${MARKER}" ]; then
       *,metacopy=on,*) METACOPY_OK=1 ;;
       *)
         echo "warn: overlay mount accepted metacopy=on but findmnt does not report it in effect" >&2
-        # Our own overlay is on top: unmount it (once), then confirm it is gone.
-        if [ "${MOUNTED}" = "1" ]; then
-          umount "${TARGET}" 2>/dev/null || true
-          MOUNTED=0
+        # Our own overlay is on top: unmount it, then confirm it is gone. This
+        # arm is only reachable after this run's mount succeeded (MOUNTED=1),
+        # and it runs once and never after a rejected mount -- the arm's
+        # structure enforces that, so no further guard is needed here.
+        # umount's status is captured, not discarded, but never aborts the
+        # script (no `set -e`).
+        UMOUNT_RC=0
+        umount "${TARGET}" 2>/dev/null || UMOUNT_RC=$?
+        # shellcheck disable=SC2034 # records that nothing of ours is mounted; kept as the invariant's state, no later reader
+        MOUNTED=0
+        # Fail-closed confirmation: the overlay is confirmed gone only if umount
+        # exited 0, findmnt reports a non-empty topmost row, and that row is not
+        # this script's own overlay (fstype overlay AND upperdir=${UPPER}; the
+        # fstype alone would also match an overlayfs-backed `:ro` base bind).
+        # Only the topmost row counts (stacked mounts, see above).
+        POST_ROW="$(findmnt -n --raw -o FSTYPE,OPTIONS --target "${TARGET}" 2>/dev/null | tail -n1)"
+        POST_FSTYPE="${POST_ROW%% *}"
+        POST_OPTS="${POST_ROW#* }"
+        STILL_OURS=0
+        if [ "${POST_FSTYPE}" = "overlay" ]; then
+          case ",${POST_OPTS}," in
+            *",upperdir=${UPPER},"*) STILL_OURS=1 ;;
+          esac
         fi
-        if [ "$(findmnt -n -o FSTYPE --target "${TARGET}" 2>/dev/null | tail -n1)" = "overlay" ]; then
+        # This early exit precedes the registry row and the RW_PARENT hardening.
+        # That degraded state is accepted: the compose `:ro` view stands;
+        # /var/lib/ai-sandbox-rw is already created root:root 0700 in
+        # docker/Dockerfile.base, so the runtime hardening is defense in depth;
+        # and a marker this run wrote is left in place, which fails closed.
+        if [ "${UMOUNT_RC}" != "0" ] || [ "${STILL_OURS}" = "1" ]; then
           echo "warn: could not unmount the playground overlay at ${TARGET}; leaving it as is" >&2
+          exit 0
+        fi
+        if [ -z "${POST_ROW}" ]; then
+          echo "warn: could not confirm the playground overlay at ${TARGET} was unmounted (findmnt reported nothing); leaving it as is" >&2
           exit 0
         fi
         ;;

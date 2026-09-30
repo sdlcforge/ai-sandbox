@@ -89,3 +89,10 @@ Keep the edits to those sentences.
 - After the script change and its comments.
 - After the unit-spec mock and example updates pass.
 - After the `docs/architecture.md` edits.
+
+## Status
+
+- Outcome: succeeded (2026-09-30). Resolves followups `SxLC` and `P8SK`; the manager can close both.
+- Validation: `make lint` passed; `shellspec test/unit/overlay_playground_metacopy_spec.sh` 17 examples, 0 failures; `make test.unit` 1195 examples, 0 failures; both greps behave as required; no integration run.
+- Changed: `docker/rootfs/etc/cont-init.d/06-overlay-playground`, `test/unit/overlay_playground_metacopy_spec.sh`, `docs/architecture.md`.
+- Decisions: single combined `findmnt -n --raw -o FSTYPE,OPTIONS ... | tail -n1` query; `MOUNTED=0` kept with an inline `shellcheck disable=SC2034` since nothing reads it afterwards; the mock's post-umount answer is selected by the FSTYPE query (only issued post-umount), no state file needed. The `upperdir=` assumption held (no path escaping in the unit mock; not verified against real `findmnt --raw`).
