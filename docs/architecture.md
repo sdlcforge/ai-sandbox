@@ -1296,10 +1296,11 @@ ownership fix:
   to re-run it on demand.
 - A host-side **atomic rename-replace** write (write-temp-then-`rename`)
   makes the file vanish inside the container (`No such file or directory`)
-  instead of reading through. This reproduces with no `chown` and no
-  `metacopy=on` at all on today's shipping configuration, so it predates
-  this fix — it's a consequence of overlayfs's "the lower layer must not
-  change underneath the mount" contract, not something introduced here.
+  instead of reading through. This reproduces on a plain overlay — one
+  mounted without `metacopy=on`, with no `chown` involved — so it does not
+  depend on the ownership fix or on metacopy; it's a consequence of
+  overlayfs's "the lower layer must not change underneath the mount"
+  contract, not something introduced here.
 - The same contract also produces a subtler variant: once a file's
   metadata has been copied up by the boot pass, a later host-side
   **in-place edit** to that file is still read through correctly by
@@ -1311,6 +1312,11 @@ ownership fix:
   positive, distinct from genuine container-side-write drift.
 - An inode a root process resolved moments earlier can read back as
   `uid=0` for the duration of the guest virtiofs attribute-cache window.
+- overlayfs caches a merged directory's listing the first time the container
+  reads it and does not notice later changes in the lower (host) layer, so a
+  host file added to an already-listed directory can be reachable by name
+  but invisible to `find`; recreate the container to drop the cache (the
+  same caveat applies, in more detail, to the playground overlay below).
 
 #### `sandbox-volumes`: inspecting and syncing overlay state
 
@@ -1346,22 +1352,89 @@ snapshot at container start, "file missing on side X" is ambiguous
 which matches what users actually want (restore from host, or promote from
 container) without the correctness pitfalls of three-way merging.
 
-**`reown [<path>]`** (`cmd_reown()`) re-runs `02-overlay-config`'s
-boot-time `chown -Rh` pass on demand, for a host file created under a
-registered volume after the container already started. It shares
-`resolve_path()` with `status`/`diff`/`sync` for the `<path>` case and,
-with none, walks every registered volume, skipping — rather than
-failing — any that doesn't qualify. A `_overlay_is_metacopy()` helper (a
-`findmnt`-based check for `overlay` fstype plus a `metacopy=on` token, not
-a hardcoded volume name) gates every `chown`: a chown through a
-non-`metacopy` overlay would copy file data into the upper and freeze
-read-through exactly as it would at boot, so `reown` refuses rather than
-performing it. The owner (`HOST_USER`, falling back to `id -un`) is
-computed before escalating with `sudo`, since evaluating it on the `sudo`
-side would resolve to `root` and silently reown the tree to root. Like the
-boot pass, a partial `chown` failure against a live host tree is reported
-as a warning and the command still exits 0; only a genuinely bad `<path>`
-or an explicitly named non-qualifying volume is a hard failure.
+**`reown [--owner-only] [<path>]`** (`cmd_reown()`) re-runs
+`02-overlay-config`'s boot-time `chown -Rh` pass on demand, for a host file
+created under a registered volume after the container already started. It
+shares `resolve_path()` with `status`/`diff`/`sync` for the `<path>` case.
+The design points:
+
+- **Metacopy gate.** `_overlay_is_metacopy()` — a `findmnt`-based check for
+  an `overlay` fstype plus a `metacopy=on` token, not a hardcoded volume
+  name — gates every walk: a chown through a non-`metacopy` overlay would
+  copy file data into the upper and freeze read-through exactly as it
+  would at boot, so `reown` refuses rather than performing it. The check
+  reads only the **topmost** `findmnt --target` row (`| tail -n1`),
+  because `findmnt --target` lists every mount stacked at the point, oldest
+  first, and at `~/playground` the compose `:ro` virtiofs base bind sits
+  *under* the overlay (see
+  [`~/playground` is copy-on-write](#playground-is-copy-on-write-when---static-playground-is-set));
+  the first row is the bind, not what a chown goes through. `~/.config`
+  has a single row, so is unaffected.
+- **Owner and privilege.** The owner (`HOST_USER`, falling back to
+  `id -un`) is computed before escalating with `sudo`, since evaluating it
+  on the `sudo` side would resolve to `root` and silently reown the tree to
+  root. `sudo -n true` is checked first: without usable passwordless sudo
+  every chown would fail and, given the exit contract below, the run would
+  look like a success, so it is a hard failure instead.
+- **Walk (`_reown_walk()`).** `find <target> -xdev -exec chown -h
+  <owner>:<owner> {} +`, not `chown -Rh`: the recursive form gives no way to
+  keep going quietly past a vanished-origin stub and emits one stderr line
+  per stub (tens of thousands on a live multi-repo tree). `-xdev` never
+  crosses into a nested mount and `-h` never follows a symlink. `find` and
+  `chown` continue past every failing entry, so stderr is streamed through a
+  single-pass, bounded `awk` reducer (O(1) storage; no temp file to leak on
+  an interrupt) and `find`'s own status never fails the walk.
+- **Vanished origins are skipped, not failures.** A metacopy stub whose
+  lower file was deleted on the host (typically a git worktree another agent
+  created and removed) fails with an errno that depends on kernel/virtiofs
+  cache state and is not stable across setups: `EIO` ("Input/output
+  error"), `ESTALE` ("Stale file handle"), or, on a data read, `ENOENT`.
+  The reducer accepts both chown-time errno texts (`EIO` and `ESTALE`) and
+  counts a line as a skip only when one of the two is its exact
+  trailing message (optionally followed by uutils' ` (os error N)`), so a
+  filename that merely contains the text, or a continuation line from a
+  name with an embedded newline, is an *other* error. Everything else is
+  counted as an other error; up to five sample lines are kept, each cut to
+  300 bytes and reduced to printable ASCII (entry names come from the host
+  tree and the sample goes to a terminal), then printed behind a fixed
+  two-space prefix with `... and N more`.
+- **Exit contract and summary line.** Per-entry failures, skipped or
+  other, exit 0, matching the boot pass's "a partial failure against a live
+  host tree is normal" contract; the outcome is reported in one stable,
+  greppable line,
+  `sandbox-volumes: reown <name> (<path>) -> owner <u>[ [owner-only]]: N skipped (vanished origin), M other error(s)`,
+  plus a warning when there were other errors. Non-zero exit is reserved for
+  a usage error (an unknown flag, more than one `<path>`, or a `<path>`
+  given when no volumes are registered), a bad `<path>`, an explicitly named
+  volume that does not qualify (not `metacopy=on`), unusable passwordless
+  sudo, or unreadable walk diagnostics.
+- **`--owner-only`.** Adds `! -perm /077`, so only entries whose mode grants
+  nothing to group/other are chowned — the ones that are unreadable, not
+  merely wrongly owned. It never chowns symlinks (their mode is always
+  `0777`) nor a directory that grants any group/other bit. It saves the
+  chown, not the traversal (every entry is still stat'ed), so it is
+  roughly 2x faster, not an order of magnitude: measured on the real image
+  over 20,201 entries, 4.78 s versus 9.29 s (about 1.9x); an earlier
+  50,110-entry synthetic measurement showed 6.7–6.8 s versus 17.4–18.7 s
+  (about 2.6x), of which about 4.9 s was the traversal floor.
+- **No-path form.** Reowns every registered volume mounted `metacopy=on` and
+  skips the rest, but always skips the volume named by `PLAYGROUND_VOLUME`
+  (an unscoped walk over it is the ~11-minute, tens-of-thousands-of-errors
+  case), printing the scoped command to use instead. It first reowns any
+  root-owned parent directory Docker auto-created under `$HOME` for a bind
+  mount landing two or more segments below it (never the mount destination),
+  independent of the overlay registry. A `<path>` equal to the playground
+  root is allowed but prints a cost warning. `PLAYGROUND_VOLUME` is a
+  contract with `06-overlay-playground`'s registry row: it writes the row
+  under that name and `sandbox-volumes` recognises the playground by it, so
+  rename them together.
+- **Accepted TOCTOU residual.** `find -exec chown -h {} +` hands `chown` the
+  paths `find` already visited, and `chown` re-resolves the intermediate
+  components, so a concurrent directory-to-symlink swap under the target
+  could redirect a chown. Accepted because the owner is fixed to the host
+  user, who already has passwordless sudo, and `-xdev`, `-h` and the
+  `readlink -f` containment of `<path>` bound the reach. `-execdir` would
+  close the window but was rejected for its per-directory batching cost.
 
 ### `~/playground` is copy-on-write when `--static-playground` is set
 
@@ -1382,18 +1455,85 @@ never reaches the host.
   `${HOST_HOME}/playground`, mirroring `02-overlay-config`'s shape and its
   warn-and-continue-on-failure behavior.
 
-**Same ownership defect, deliberately unfixed here.**
-`06-overlay-playground` mirrors `02-overlay-config`'s overlay shape but not
-its `metacopy=on` + `chown -Rh` ownership pass — the same host-ownership
-defect fixed above for `~/.config` remains present for `~/playground`,
-tracked as `ai-sandbox` followup `XZgW`. The reason is cost, not oversight:
-the equivalent pass over a typical `~/playground` tree measured ~11 min
-cold / ~3.5 min warm over a 25 GB / 2.1M-file tree, with 1.3 GB of overlay
-metadata and tens of thousands of `EIO`/`ESTALE` failures against a live
-tree — three orders of magnitude past `~/.config`'s ~1.6–1.9 s, and
-disqualifying for an unconditional pass under
-`S6_BEHAVIOUR_IF_STAGE2_FAILS=2`. `sandbox-volumes reown`'s `metacopy=on`
-gate (above) refuses against this overlay for the same reason.
+**Ownership: `metacopy=on` mount, no boot-time walk.** The same
+host-ownership defect fixed for `~/.config` above (every file presents
+`uid=0` through the overlay, so a `0600` host file is unreadable) applies to
+`~/playground`, and is handled differently because of cost. The equivalent
+unconditional `chown -Rh` pass measured ~11 min cold / ~3.5 min warm over a
+25 GB / 2.1M-file tree, with 1.3 GB of overlay metadata and tens of
+thousands of `EIO`/`ESTALE` failures against a live tree — three orders of
+magnitude past `~/.config`'s ~1.6–1.9 s, and disqualifying under
+`S6_BEHAVIOUR_IF_STAGE2_FAILS=2`. So `06-overlay-playground` mounts the
+overlay `metacopy=on` (making any later chown metadata-only) and adds **no
+chown or other walk at boot**; ownership is fixed on demand and path-scoped
+by [`sandbox-volumes reown <path>`](#sandbox-volumes-inspecting-and-syncing-overlay-state),
+which the user runs on the subtree about to be worked in. The mount itself
+is free: measured on Docker Desktop (kernel `6.12.76-linuxkit`), mounting
+over a 300-file and a 50,000-file lower cost a constant ~10 ms, with or
+without `metacopy=on`.
+
+**Mount ladder and the `.metacopy-used` marker.** The stage tries
+`metacopy=on`, confirms it via `findmnt`, and otherwise falls back, subject
+to one rule taken from measurement: an upper that ever held metacopy stubs
+must **never** be mounted plain. A plain mount of such an upper succeeds and
+lists directories, but every stub path then fails `EPERM`
+(`overlayfs: refusing to follow metacopy origin`), and neither a `ro` mount
+nor an explicit `metacopy=off` helps; remounting with `metacopy=on` restores
+everything (stubs are never damaged). The converse is safe: a plain-created
+upper remounted `metacopy=on` keeps working (existing copied-up files keep
+their data, later chowns are metadata-only), so existing instances upgrade
+with no migration. To tell the two uppers apart without walking the upper,
+the stage keeps an exact O(1) marker, `.metacopy-used`, a sibling of
+`upper/` and `work/` on the persisted `playground-overlay` volume:
+
+1. The marker is written **before** the first `metacopy=on` mount (stubs can
+   only exist after one), and the marker **fails closed**: if it cannot be
+   confirmed on disk, `metacopy=on` is not attempted at all.
+2. After `metacopy=on` is accepted, the topmost `findmnt --target` row must
+   report `metacopy=on`. Otherwise the stage unmounts its own overlay —
+   once, tracked by a `MOUNTED` flag so the umount can never run after a
+   rejected mount and strip the compose `:ro` base bind — and confirms the
+   target no longer reports an `overlay` fstype (if it still does, it leaves
+   it alone and exits 0 rather than mount over it).
+3. If `metacopy=on` did not take effect and the marker **pre-existed**, the
+   upper may hold stubs, so the plain retry is refused: the stage warns,
+   mounts nothing, and `~/playground` stays the read-only host view.
+4. If no marker pre-existed, the upper cannot hold stubs: the stage removes
+   the marker it wrote for the failed attempt (so it cannot block later
+   boots), mounts plain, and warns that `reown` will not qualify. If even
+   that fails, it warns and leaves the read-only view. Every arm exits 0
+   (warn-and-continue, see the base-mount paragraph below).
+
+**Stacked mount at `~/playground`.** Unlike `~/.config`, the target already
+carries the compose `:ro` virtiofs base bind when the stage runs, so after
+the overlay mounts, two mounts are stacked at `~/playground`, and
+`findmnt --target` lists both, oldest first. Both `_overlay_is_metacopy()`
+and this stage's checks therefore read the topmost row (`| tail -n1`) — the
+options check and the post-umount fstype check alike; reading the first row
+would see `virtiofs` and make `reown` refuse the playground on every real
+instance.
+
+**Known limitations specific to a host-live tree.**
+
+- **Directory listings are cached.** overlayfs caches a merged directory's
+  listing the first time the container reads it and does not notice later
+  changes in the lower (host) layer. A host file added to a directory the
+  container has already listed — for example by an earlier `reown` walk — is
+  reachable by name (`stat`/`cat` work, at `uid=0`) but invisible to
+  `find`, so a later `reown` of that directory silently skips it. Recreate
+  the container to drop the cache, or scope `reown` to a directory first
+  listed after the file was created.
+- **Read content can be stale.** A file the container has already read can
+  keep serving its old content for seconds to more than 15 s after a host
+  in-place edit (virtiofs `keep_cache`); a never-read file shows the edit
+  promptly.
+- **Stale cached size.** The cached-stat-size caveat listed under
+  [`~/.config`](#config-is-copy-on-write-by-default) applies here too:
+  after a copy-up, a host in-place, length-changing edit can leave the
+  overlay's cached size frozen, so `sandbox-volumes status`/`diff` can
+  report spurious drift.
+- The atomic rename-replace caveat above applies to the playground overlay
+  as well.
 
 **Base-mount override and its safe failure mode.** Compose replaces
 same-target volume entries — the last `-f` file in the assembled list wins —
@@ -1445,6 +1585,23 @@ would duplicate rows on every restart. Both `02-overlay-config` and
 strip any existing row for their own key (`^config\t` / `^playground\t`),
 ensure the two header lines are present, then append — correct regardless of
 which script runs first or how many restarts have happened.
+
+**Metacopy xattr trust assumption.** The playground overlay mounts
+`metacopy=on` (which implies `redirect_dir`) over an upper directory on the
+container-writable, persisted `playground-overlay` named volume, and
+overlayfs follows the `trusted.overlay.*` origin/redirect/metacopy xattrs it
+finds on that upper. Those xattrs are not protected from the in-container
+agent: the container holds `CAP_SYS_ADMIN` (via
+`docker/docker-compose.overlay-privileges.yaml`) and the user has
+passwordless sudo, so the agent can already write them. This grants nothing
+beyond the already-accepted model — a compromised agent runs arbitrary code
+as root and can already unmount the overlay or write through the
+sudo-reachable RW bind — and the egress firewall, not the capability set, is
+the boundary (see the [cap-set trade-off
+paragraph](#config-is-copy-on-write-by-default) above rather than restated
+here). The corollary is that the `playground-overlay` volume must never be
+seeded from, or shared with, an untrusted source (for example, attached to
+another instance): its xattrs would be honored as-is.
 
 The cap-set and performance trade-offs mirror the `~/.config` section above:
 the broad `CAP_SYS_ADMIN` grant is accepted for the same reason (the egress

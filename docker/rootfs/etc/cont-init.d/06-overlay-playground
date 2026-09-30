@@ -7,6 +7,13 @@
 # 02-overlay-config's tmpfs upper -- ~/playground is large enough that a
 # RAM-backed tmpfs would be the wrong tradeoff).
 #
+# The overlay mounts with metacopy=on (verified via findmnt, like
+# 02-overlay-config), so a later on-demand chown copies up *metadata only*.
+# Ownership is deliberately NOT fixed at boot: this script adds no chown or
+# other walk over the playground (a boot-time pass over ~2M entries would cost
+# minutes). Run `sandbox-volumes reown <path>` to give a subtree the host
+# user's ownership when a 0600/0700 host file must be readable in-container.
+#
 # Skipped when AI_SANDBOX_STATIC_PLAYGROUND is unset (i.e. --static-playground
 # was not passed, so docker-compose.static-playground.yaml is not in effect
 # and the base compose file's read-write bind of ~/playground stands).
@@ -37,17 +44,95 @@ mkdir -p "${UPPER}" "${WORK}" "${TARGET}"
 # the kernel -- no chown needed.
 chown "${HOST_USER}:${HOST_USER}" "${UPPER}" "${TARGET}" 2>/dev/null || true
 
+# Ladder (mirrors 02-overlay-config, minus its chown): try metacopy=on, confirm
+# with findmnt that it is really in effect, else fall back. The fallback
+# follows plan/notes/playground-persisted-upper-metacopy.md (recommendation):
+# an upper that ever held metacopy stubs must NEVER be mounted plain -- a plain
+# mount succeeds but every stub path then returns EPERM, and neither a ro nor
+# a metacopy=off mount helps. A plain-created upper is safe to remount
+# metacopy=on. The marker file, a sibling of upper/ and work/ on the persisted
+# volume, is written before the first metacopy=on mount (stubs can only exist
+# after one) and is an exact O(1) test; no walk of the upper is done here.
+# The marker fails closed: metacopy=on is never attempted unless the marker is
+# confirmed on disk, since stubs could otherwise appear with nothing recording
+# that the upper must not be mounted plain.
+#
+# Unmount discipline: TARGET is the compose `:ro` base bind until this script's
+# own overlay is mounted on top of it. umount is therefore called only when
+# this script's mount succeeded (MOUNTED=1), at most once per run, and never
+# after a rejected mount -- otherwise it would strip the `:ro` base bind and
+# expose the live host playground. A failed unmount is not hidden: TARGET must
+# no longer report an overlay filesystem before the plain retry runs or the
+# marker is removed.
+#
 # Warn-and-continue (not a hard failure) on mount error: the base compose
 # file's `:ro` override of ${HOST_HOME}/playground (docker-compose.static-
 # playground.yaml) already leaves the container with a safe read-only view
 # of the host even if this mount never happens, so there's no live-RW-
 # passthrough failure mode to guard against here.
-if ! mount -t overlay overlay \
-      -o "lowerdir=${HOST_PG},upperdir=${UPPER},workdir=${WORK}" \
-      "${TARGET}"; then
-  echo "warn: overlay mount failed at ${TARGET}; host playground will be read-only" >&2
-  echo "      (check CAP_SYS_ADMIN / AppArmor / kernel overlayfs support)" >&2
-  exit 0
+MARKER="${OVERLAY_ROOT}/.metacopy-used"
+MARKER_PREEXISTED=0
+[ -e "${MARKER}" ] && MARKER_PREEXISTED=1
+: > "${MARKER}" 2>/dev/null || true
+
+MOUNTED=0
+METACOPY_OK=0
+if [ -e "${MARKER}" ]; then
+  if mount -t overlay overlay \
+        -o "lowerdir=${HOST_PG},upperdir=${UPPER},workdir=${WORK},metacopy=on" \
+        "${TARGET}" 2>/dev/null; then
+    MOUNTED=1
+    # mount(8) exiting zero only proves the option string was accepted, not that
+    # metacopy=on took effect; confirm via findmnt (same pattern as
+    # 02-overlay-config and sandbox-volumes' _overlay_is_metacopy()).
+    # `findmnt --target` lists every mount stacked at TARGET (the compose `:ro`
+    # base bind first, our overlay last); only the topmost row counts.
+    MOUNT_OPTS="$(findmnt -n -o OPTIONS --target "${TARGET}" 2>/dev/null | tail -n1)"
+    case ",${MOUNT_OPTS}," in
+      *,metacopy=on,*) METACOPY_OK=1 ;;
+      *)
+        echo "warn: overlay mount accepted metacopy=on but findmnt does not report it in effect" >&2
+        # Our own overlay is on top: unmount it (once), then confirm it is gone.
+        if [ "${MOUNTED}" = "1" ]; then
+          umount "${TARGET}" 2>/dev/null || true
+          MOUNTED=0
+        fi
+        if [ "$(findmnt -n -o FSTYPE --target "${TARGET}" 2>/dev/null | tail -n1)" = "overlay" ]; then
+          echo "warn: could not unmount the playground overlay at ${TARGET}; leaving it as is" >&2
+          exit 0
+        fi
+        ;;
+    esac
+  fi
+else
+  echo "warn: could not write ${MARKER}; not attempting metacopy=on without a marker on disk" >&2
+fi
+if [ "${METACOPY_OK}" != "1" ]; then
+  if [ "${MARKER_PREEXISTED}" = "1" ]; then
+    # Stub-bearing upper: refuse the plain retry (see the note cited above). Nothing of ours is mounted here,
+    # so there is deliberately no umount.
+    echo "warn: playground overlay upper was used with metacopy=on (${MARKER} present) but metacopy=on is not available now" >&2
+    echo "      not mounting it plain (stub files would return EPERM); ${TARGET} stays the read-only host view" >&2
+    echo "      (run on a kernel that supports metacopy, or discard the playground-overlay volume)" >&2
+    exit 0
+  fi
+  # No marker existed before this run, so the upper cannot hold stubs and a
+  # plain mount is safe. If this run wrote the marker for the failed attempt,
+  # metacopy never took effect, so drop it again rather than blocking the
+  # plain fallback on every later boot (a no-op when the write itself failed).
+  rm -f "${MARKER}" 2>/dev/null || true
+  # An unsupported option makes mount(8) fail outright and leaves nothing
+  # mounted (the verification arm above already unmounted and confirmed the
+  # same state), so retrying plain is safe. Stderr stays visible: if this
+  # fails too, its diagnostics are the useful ones.
+  if ! mount -t overlay overlay \
+        -o "lowerdir=${HOST_PG},upperdir=${UPPER},workdir=${WORK}" \
+        "${TARGET}"; then
+    echo "warn: overlay mount failed at ${TARGET}; host playground will be read-only" >&2
+    echo "      (check CAP_SYS_ADMIN / AppArmor / kernel overlayfs support)" >&2
+    exit 0
+  fi
+  echo "warn: overlay mounted without metacopy=on; sandbox-volumes reown will not qualify" >&2
 fi
 echo "playground overlay mounted at ${TARGET} (copy-on-write; host is read-only)"
 
