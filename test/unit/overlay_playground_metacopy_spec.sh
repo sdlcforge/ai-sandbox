@@ -25,7 +25,9 @@ Describe 'metacopy=on ladder (docker/rootfs/etc/cont-init.d/06-overlay-playgroun
     export MOUNT_METACOPY_EXIT=0
     export MOUNT_PLAIN_EXIT=0
     export UMOUNT_EXIT=0
-    export FINDMNT_FSTYPE_OUTPUT='virtiofs'
+    # Topmost `FSTYPE OPTIONS` row reported AFTER the umount (the script's
+    # combined --raw query is the only FSTYPE query, and it runs post-umount).
+    export FINDMNT_FSTYPE_OUTPUT='virtiofs ro,relatime'
     export FINDMNT_OPTIONS_OUTPUT='rw,relatime,lowerdir=/lower,upperdir=/upper,workdir=/work,metacopy=on,redirect_dir=on'
 
     cat > "${MOCK_BIN}/mount" <<'MOCK'
@@ -94,8 +96,10 @@ MOCK
     The variable mount_call_count should eq 1
     The contents of file "${MOUNT_CALL_LOG}" should include 'metacopy=on'
     The contents of file "${FINDMNT_CALL_LOG}" should include '--target'
-    chown_call_count="$(grep -c '' "${CHOWN_CALL_LOG}" || true)"
-    The variable chown_call_count should eq 2
+    # Every chown targets only expected non-walk paths: the host-user chown
+    # (UPPER/TARGET) and the root:root chown of RW_PARENT.
+    chown_unexpected_count="$(grep -vcE "^${HOST_USER}:${HOST_USER} ${AI_SANDBOX_PLAYGROUND_OVERLAY_DIR}/upper ${HOST_HOME}/playground\$|^root:root ${WORK_DIR}/rw\$" "${CHOWN_CALL_LOG}" || true)"
+    The variable chown_unexpected_count should eq 0
     chown_recursive_count="$(grep -cE '(^| )-[a-zA-Z]*R' "${CHOWN_CALL_LOG}" || true)"
     The variable chown_recursive_count should eq 0
     find_call_count="$(grep -c '' "${FIND_CALL_LOG}" || true)"
@@ -214,7 +218,7 @@ MOCK
 
   It 'blocks the plain retry when the unmount fails and the overlay is still the topmost of two stacked rows'
     export FINDMNT_OPTIONS_OUTPUT='rw,relatime'
-    export FINDMNT_FSTYPE_OUTPUT=$'virtiofs\noverlay'
+    export FINDMNT_FSTYPE_OUTPUT=$'virtiofs ro,relatime\noverlay rw,relatime,lowerdir=/lower,upperdir='"${AI_SANDBOX_PLAYGROUND_OVERLAY_DIR}"'/upper,workdir=/work'
     export UMOUNT_EXIT=1
     When run command bash "${SCRIPT_COPY}"
     The status should be success
@@ -226,7 +230,7 @@ MOCK
 
   It 'blocks the plain retry and keeps the marker when the unmount fails'
     export FINDMNT_OPTIONS_OUTPUT='rw,relatime'
-    export FINDMNT_FSTYPE_OUTPUT='overlay'
+    export FINDMNT_FSTYPE_OUTPUT='overlay rw,relatime,lowerdir=/lower,upperdir='"${AI_SANDBOX_PLAYGROUND_OVERLAY_DIR}"'/upper,workdir=/work'
     export UMOUNT_EXIT=1
     When run command bash "${SCRIPT_COPY}"
     The status should be success
@@ -236,6 +240,54 @@ MOCK
     The variable mount_call_count should eq 1
     umount_call_count="$(grep -c '' "${UMOUNT_CALL_LOG}" || true)"
     The variable umount_call_count should eq 1
+    The path "${MARKER}" should be file
+  End
+
+  It 'plain-retries after a successful unmount when the topmost row is an overlay without our upperdir (overlayfs-backed base bind)'
+    export FINDMNT_OPTIONS_OUTPUT='rw,relatime'
+    export FINDMNT_FSTYPE_OUTPUT='overlay ro,relatime,lowerdir=/host,upperdir=/other/upper,workdir=/other/work'
+    When run command bash "${SCRIPT_COPY}"
+    The status should be success
+    The output should include 'playground overlay mounted'
+    The stderr should include 'without metacopy=on'
+    mount_call_count="$(grep -c '' "${MOUNT_CALL_LOG}" || true)"
+    The variable mount_call_count should eq 2
+    The path "${MARKER}" should not be exist
+  End
+
+  It 'blocks the plain retry and keeps the marker when findmnt prints nothing after a successful unmount'
+    export FINDMNT_OPTIONS_OUTPUT='rw,relatime'
+    export FINDMNT_FSTYPE_OUTPUT=''
+    When run command bash "${SCRIPT_COPY}"
+    The status should be success
+    The output should not include 'playground overlay mounted'
+    The stderr should include 'could not'
+    mount_call_count="$(grep -c '' "${MOUNT_CALL_LOG}" || true)"
+    The variable mount_call_count should eq 1
+    The path "${MARKER}" should be file
+  End
+
+  It 'blocks the plain retry when the topmost row after a successful unmount is still our overlay'
+    export FINDMNT_OPTIONS_OUTPUT='rw,relatime'
+    export FINDMNT_FSTYPE_OUTPUT='overlay rw,relatime,lowerdir=/lower,upperdir='"${AI_SANDBOX_PLAYGROUND_OVERLAY_DIR}"'/upper,workdir=/work'
+    When run command bash "${SCRIPT_COPY}"
+    The status should be success
+    The output should not include 'playground overlay mounted'
+    The stderr should include 'could not unmount'
+    mount_call_count="$(grep -c '' "${MOUNT_CALL_LOG}" || true)"
+    The variable mount_call_count should eq 1
+    The path "${MARKER}" should be file
+  End
+
+  It 'blocks the plain retry when umount fails even though findmnt shows a non-overlay row'
+    export FINDMNT_OPTIONS_OUTPUT='rw,relatime'
+    export UMOUNT_EXIT=1
+    When run command bash "${SCRIPT_COPY}"
+    The status should be success
+    The output should not include 'playground overlay mounted'
+    The stderr should include 'could not unmount'
+    mount_call_count="$(grep -c '' "${MOUNT_CALL_LOG}" || true)"
+    The variable mount_call_count should eq 1
     The path "${MARKER}" should be file
   End
 

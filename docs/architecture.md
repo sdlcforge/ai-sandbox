@@ -1492,9 +1492,11 @@ the stage keeps an exact O(1) marker, `.metacopy-used`, a sibling of
 2. After `metacopy=on` is accepted, the topmost `findmnt --target` row must
    report `metacopy=on`. Otherwise the stage unmounts its own overlay —
    once, tracked by a `MOUNTED` flag so the umount can never run after a
-   rejected mount and strip the compose `:ro` base bind — and confirms the
-   target no longer reports an `overlay` fstype (if it still does, it leaves
-   it alone and exits 0 rather than mount over it).
+   rejected mount and strip the compose `:ro` base bind — and confirms it is
+   gone only if `umount` exited 0, `findmnt` reports a non-empty topmost row,
+   and that row is not this stage's own overlay (an `overlay` fstype carrying
+   its `upperdir=`); otherwise it leaves the target alone and exits 0 rather
+   than mount over it.
 3. If `metacopy=on` did not take effect and the marker **pre-existed**, the
    upper may hold stubs, so the plain retry is refused: the stage warns,
    mounts nothing, and `~/playground` stays the read-only host view.
@@ -1509,7 +1511,7 @@ carries the compose `:ro` virtiofs base bind when the stage runs, so after
 the overlay mounts, two mounts are stacked at `~/playground`, and
 `findmnt --target` lists both, oldest first. Both `_overlay_is_metacopy()`
 and this stage's checks therefore read the topmost row (`| tail -n1`) — the
-options check and the post-umount fstype check alike; reading the first row
+options check and the post-umount confirmation alike; reading the first row
 would see `virtiofs` and make `reown` refuse the playground on every real
 instance.
 
