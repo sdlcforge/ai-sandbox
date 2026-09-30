@@ -28,5 +28,6 @@ phases:
           digest: Added dc_firewall_marker_is_current and dc_egress_probe helpers and fresh-marker + default-deny examples (plus an example.com allow probe in the rn block) to the four running-instance confirmed-drift recreates; live whole-file run 66 examples 0 failures, skip-flag run passes; no product bug surfaced; negative control not run.
           git:
             branch: plan/firewall-integration-test-hardening-01-002
-            commit: []
+            commit:
+                - 996f579
             merge: null
