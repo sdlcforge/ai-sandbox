@@ -9,15 +9,6 @@ items:
         - effort:medium
         - plan/phase:playground-metacopy-mount
       text: 'Live --static-playground checks were not run: on a dedicated instance confirm findmnt reports metacopy=on for ~/playground, test/integration/static_playground_spec.sh passes, and a restart remounts metacopy=on.'
-    - title: 06-overlay-playground unmounts :ro base bind
-      id: WyQl
-      date: "2026-09-29"
-      tags:
-        - type:bug
-        - priority:medium
-        - effort:medium
-        - plan/phase:playground-metacopy-mount
-      text: '[phase-review security-001 + correctness-002, docker/rootfs/etc/cont-init.d/06-overlay-playground ~lines 78-100] The failure arms call `umount "${TARGET}"` unconditionally. TARGET (${HOST_HOME}/playground) is already a mount before this script runs (the compose :ro host bind). (a) The findmnt-mismatch arm unmounts the overlay; if the marker pre-existed, the MARKER_PREEXISTED=1 branch runs a second umount and strips the :ro bind. (b) When the metacopy=on mount is rejected and the marker pre-existed, nothing was mounted by this script, so its umount removes the base bind. Either way ~/playground is left an empty unbound directory, contradicting the comment that the :ro view stays (fails closed; availability/accuracy issue). Also `umount ... || true` swallows a failed unmount, so the plain retry could mount over a live metacopy overlay and then drop the marker. Recommendation: track whether this script''s own overlay mount succeeded (e.g. MOUNTED=1 after mount returns 0), umount only then and at most once, verify TARGET is no longer the overlay before retrying plain or removing the marker. Add unit tests asserting umount is not called when the metacopy mount was rejected, and at most once in the mismatch arm (test/unit/overlay_playground_metacopy_spec.sh mocks umount, so it only counts calls today).'
     - title: Weak never-chowns assertion in overlay spec
       id: 6o9d
       date: "2026-09-29"
@@ -63,4 +54,9 @@ items:
         - plan/phase:remediation-01
         - effort:unspecified
       text: '[phase-review correctness-001 + correctness-003] (1) docker/rootfs/etc/cont-init.d/06-overlay-playground ~lines 94-97: `if [ "${MOUNTED}" = "1" ]` guards the umount inside the arm that set MOUNTED=1 a few lines earlier, so the condition is always true and the guard is dead; it reads as a protection but only the arm''s structure enforces the invariant. Drop the redundant `if` or comment it as defensive. No behaviour change. (2) test/unit/overlay_playground_metacopy_spec.sh ~lines 97-98: the happy-path example asserts an exact chown count of 2, coupled to the two unrelated chown call sites (UPPER/TARGET and RW_PARENT); adding or removing a legitimate non-recursive chown breaks it even though the never-recursive intent still holds. Keep the recursive-count 0 and find-count 0 assertions and replace `eq 2` with a check that every logged chown is on an expected non-walk target, or comment the 2.'
-closed: []
+closed:
+    - id: WyQl
+      title: 06-overlay-playground unmounts :ro base bind
+      disposition: fixed
+      ref: phase-05-remediation-01/001-harden-playground-overlay-failure-arms.md
+      date: "2026-09-30"
