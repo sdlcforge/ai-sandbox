@@ -156,6 +156,7 @@ phases:
           path: phase-06-remediation-02/002-settle-reown-exit-contract-and-polish.md
           done: false
           tier: sonnet-med
+          digest: cmd_reown now checks 'sudo -n true' after argument parsing and before any walk or mount-parent pass, dying exit 1 if unusable; per-entry failures still exit 0. usage() documents the exit contract, the stable summary-line format and the --owner-only symlink/dir note; design note records the sudo precondition and the accepted chown-by-path TOCTOU residual (-execdir rejected); PLAYGROUND_VOLUME and PLAYGROUND_RECREATE_HINT constants; no-path playground skip carries the recreate hint when the overlay is not metacopy=on; nested-mount check found none statically (one hand-edited-override case not ruled out). New argument-edge and sudo examples; make lint and make test.unit green (1186 examples).
           findings:
             - oOSX
             - 0YUC
