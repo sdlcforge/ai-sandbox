@@ -1,5 +1,14 @@
 version: 2
-items: []
+items:
+    - title: Live --static-playground verification of the
+      id: Pj48
+      date: "2026-09-30"
+      tags:
+        - type:ambiguity
+        - plan/phase:tolerant-scoped-reown
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Live --static-playground verification of the reown engine was not run: on a throwaway staged-HOME instance with phase 1 landed, confirm a scoped reown finishes in seconds, produces zero-block stubs, a repeat run after deleting a stubbed host file completes with a skipped summary, and no-path reown of ~/.config completes in about 2s (phase 2 task 001 validation bullets 3 and 4).'
 closed:
     - id: WyQl
       title: 06-overlay-playground unmounts :ro base bind
