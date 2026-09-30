@@ -42,8 +42,8 @@ items:
       tags:
         - type:bug
         - priority:low
+        - effort:small
         - plan/phase:tolerant-scoped-reown
-        - effort:unspecified
       text: '[phase-review efficiency-001/002/003 + security-005, sandbox-volumes _reown_walk ~lines 325-363] The stderr capture file from `mktemp` is removed with `rm -f "$errfile"` on the normal path only, with no trap: a Ctrl-C during a multi-minute walk of the ~2.1M-entry tree (likely), or a `die`/set -e abort between mktemp and rm, orphans a file that may already hold a lot of stderr; the capture is also unbounded (about 100 bytes per failing entry, a few MB realistic, ~200MB worst case, in $TMPDIR which may be tmpfs). Three separate grep passes re-read it. Recommendation: add a scoped `trap ''rm -f "$errfile"'' RETURN INT TERM` (a RETURN trap alone does not fire on SIGINT) or use a cleanup-guarded scope; optionally stream stderr through a bounded reducer (e.g. an awk that counts stale/EIO lines and keeps only the first 5 other lines) for O(1) storage and one pass.'
     - title: reown chown-by-path TOCTOU not documented
       id: 0YUC
