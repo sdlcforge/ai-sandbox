@@ -5,6 +5,7 @@ phases:
     - number: 1
       slug: cli-sanity-leftovers
       title: CLI Sanity Leftovers
+      diff_base: 802c66440f11ac3a6f5b6e4e456c9598c434b0d6
       tasks:
         - number: 1
           slug: fix-shellspec-example-doc
