@@ -13,6 +13,7 @@ phases:
           path: phase-01-cli-sanity-leftovers/001-fix-shellspec-example-doc.md
           done: false
           tier: haiku-med
+          digest: Fixed CLAUDE.md line 30 shellspec targeted-run form to --example '*pattern*'; only occurrence; validated.
           git:
             branch: null
             commit: []
