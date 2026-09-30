@@ -105,3 +105,13 @@ items:
         - plan/phase:cli-sanity-leftovers
         - plan/slug:cli-sanity-leftovers
       text: '[phase review, suggestion, high confidence] There are three independent stdin-TTY probes: stdin_is_tty (src/utils.sh, new), _kill_local_stdin_is_tty (src/kill-local.sh ~29-31) and the inline `[ ! -t 0 ]` in confirm_stop_running (src/utils.sh ~1748-1759). The stop/delete/clean/start confirmation gates therefore remain un-stubbable in unit tests. Have confirm_stop_running and kill-local reuse stdin_is_tty.'
+    - title: Firewall deny probes can pass vacuously
+      id: hktT
+      date: "2026-09-30"
+      tags:
+        - type:bug
+        - priority:medium
+        - effort:small
+        - plan/phase:firewall-test-hardening
+        - plan/slug:firewall-integration-test-hardening
+      text: '[phase review, minor, medium confidence] test/integration/drift_consent_regression_spec.sh: the new default-deny examples (ra akey, plugin, volume-maps, rn blocks; helper dc_egress_probe) assert only a non-success status, output ''000'' and non-empty stderr, so any curl failure (DNS failure, no route, broken container network) satisfies them. Only the rn block has a positive control (example.com reachable). Tighten the deny assertion to the failure modes a DROP/REJECT firewall produces (curl exit 28 or 7) and/or add a positive control proving the network path works while example.org is blocked. The back-dated-marker negative control for the freshness example was also never run, so its ability to fail is unproven. The pre-existing deny probe in test/integration/container_spec.sh has the same weakness.'
