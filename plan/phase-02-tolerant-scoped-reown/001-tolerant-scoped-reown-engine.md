@@ -67,3 +67,11 @@ architectural_impact: true
 - [Design note](../notes/static-playground-ownership-design.md)
 - `docker/rootfs/usr/local/bin/sandbox-volumes` (`cmd_reown`, `_overlay_is_metacopy`, `resolve_path`)
 - `test/unit/reown_mount_parents_spec.sh` for spec style
+
+## Status
+
+- Outcome: succeeded (2026-09-29). Live-instance validation items were not run (see below).
+- Changed: `docker/rootfs/usr/local/bin/sandbox-volumes` (new `_reown_walk`, `cmd_reown` flag parsing, playground skip and root warning, extended gate message, `usage()`), new `test/unit/sandbox_volumes_reown_spec.sh` (22 examples).
+- Validation: `make lint` passed; `make test.unit` passed (1168 examples, 0 failures); the new spec fails 19 of 22 examples against the prior `cmd_reown`.
+- Not run: the live `--static-playground` checks (seconds-scale scoped reown, zero-block stubs, vanished-stub repeat run, `~/.config` about 2 s). No throwaway docker instance was built or started.
+- Decisions: classification is by errno substring (`Stale file handle`, `Input/output error`), so uutils `(os error N)` wordings match; `No such file or directory` is counted as an other error (a chown-time ENOENT is a race, not a stub signal). The summary omits an "entries handled" count because it is not cheaply knowable. `--owner-only` is documented as roughly 2-3x faster.

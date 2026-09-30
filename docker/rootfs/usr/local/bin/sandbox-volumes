@@ -46,18 +46,30 @@ Commands:
                                                         uses passwordless sudo)
       [flags]                        --delete     propagate deletions
                                      --dry-run    show without writing
-  reown [<path>]                    Re-run the boot-time ownership pass
+  reown [--owner-only] [<path>]     Re-run the boot-time ownership pass
                                      (uses passwordless sudo). Fixes a host
                                      file created under a registered volume
                                      after container boot, which the one-shot
-                                     boot pass never saw. With no <path>,
-                                     reowns every volume whose overlay is
-                                     mounted metacopy=on and skips the rest,
-                                     and also reowns any root-owned parent
-                                     directory Docker auto-created under
-                                     $HOME for a bind mount landing two or
-                                     more path segments below it (never the
-                                     mount destination itself).
+                                     boot pass never saw. Walks with find and
+                                     chown -h (symlinks are never followed);
+                                     entries whose overlay origin vanished
+                                     (ESTALE / EIO) are skipped and counted,
+                                     not reported one by one.
+      --owner-only                   Only chown entries whose mode grants
+                                     nothing to group/other (these are the
+                                     entries unreadable, not just wrongly
+                                     owned). Roughly 2-3x faster on a large
+                                     tree, not an order of magnitude: every
+                                     entry is still stat'ed. Without it,
+                                     everything under <path> is chowned.
+      With no <path>, reowns every volume whose overlay is mounted
+      metacopy=on and skips the rest. The 'playground' volume is always
+      skipped in this form (an unscoped walk over it is very slow); pass a
+      path instead, e.g. reown ~/playground/<repo>. A <path> equal to the
+      playground root is allowed but prints a cost warning. The no-path form
+      also reowns any root-owned parent directory Docker auto-created under
+      $HOME for a bind mount landing two or more path segments below it
+      (never the mount destination itself).
 
 <path> may be an absolute path inside the container, under $HOME, or any
 prefix of a registered volume's container path — it's resolved to the
@@ -288,13 +300,75 @@ cmd_sync() {
     $sudo_cmd rsync -a --itemize-changes $rsync_delete $rsync_dry "$src" "$dst"
 }
 
-# On-demand re-run of the boot-time ownership pass (02-overlay-config /
-# 06-overlay-playground's chown -Rh), for the residual case the one-shot
-# boot pass can't cover: a host file created under a registered volume
-# *after* the container booted reads back as uid=0 until something re-runs
-# the chown. Reads through the overlay are unaffected either way -- only the
-# owning-uid check a mirrored-identity caller (e.g. a credential-file gate)
-# performs is broken for such a file.
+# Walk one volume subtree and chown it to the host user, tolerating the
+# per-entry failures a live host tree produces. Used by both the scoped
+# (<path>) and whole-registry forms of cmd_reown so they classify and report
+# identically.
+#
+# Uses find + per-entry `chown -h` rather than `chown -Rh`: the recursive
+# form gives no way to keep going quietly past a vanished-origin stub, and on
+# the playground overlay it emits one stderr line per stub (tens of thousands
+# on a live multi-repo tree). find/chown continue past every failing entry
+# (find exits 1 at the end), so stderr is captured and classified afterwards;
+# the exit status is deliberately ignored, matching the long-standing
+# "partial failure is normal against a live host tree" contract.
+#
+# Vanished-origin stubs (a metacopy stub whose lower file was deleted on the
+# host, e.g. a git worktree removed by another agent) surface as
+# "Stale file handle" (ESTALE) or "Input/output error" (EIO) depending on
+# kernel/virtiofs cache state. Classify by errno substring, never by
+# full-line match: the image's coreutils are uutils builds that append
+# " (os error N)" to some messages and word others differently.
+#
+# Every entry is stat'ed even under --owner-only, so that flag skips the
+# chown (~90% of entries on a typical repo tree) but not the traversal: it
+# is roughly 2-3x faster, not an order of magnitude.
+#
+# $1 volume name, $2 target dir, $3 owner, $4 "true" for --owner-only
+_reown_walk() {
+    local name="$1" target="$2" owner="$3" owner_only="$4"
+    local -a perm_filter=()
+    [ "$owner_only" = "true" ] && perm_filter=(! -perm /077)
+    local errfile find_rc=0
+    errfile="$(mktemp)" || die "reown: cannot create a temporary file"
+    # -xdev: never cross into a nested mount under the target.
+    sudo find "$target" -xdev ${perm_filter[@]+"${perm_filter[@]}"} \
+        -exec chown -h "${owner}:${owner}" {} + 2>"$errfile" || find_rc=$?
+
+    local total=0 skipped=0 other=0
+    total="$(grep -c . "$errfile" || true)"
+    skipped="$(grep -c -e 'Stale file handle' -e 'Input/output error' "$errfile" || true)"
+    other=$((total - skipped))
+
+    local mode_note=""
+    [ "$owner_only" = "true" ] && mode_note=" [owner-only]"
+    printf 'sandbox-volumes: reown %s (%s) -> owner %s%s: %s skipped (vanished origin), %s other error(s)\n' \
+        "$name" "$target" "$owner" "$mode_note" "$skipped" "$other"
+    if [ "$other" -gt 0 ]; then
+        # Bounded sample, control characters stripped: entry names come from
+        # the host tree and this is a terminal sink.
+        local sample
+        sample="$(grep -v -e 'Stale file handle' -e 'Input/output error' "$errfile" |
+            grep . | head -n 5 | cut -c1-300 | LC_ALL=C tr -d '\000-\010\013-\037\177' || true)"
+        printf '%s\n' "$sample" | sed 's/^/  /' >&2
+        if [ "$other" -gt 5 ]; then
+            printf '  ... and %s more\n' "$((other - 5))" >&2
+        fi
+        echo "sandbox-volumes: warn: some paths under $target could not be reowned; continuing" >&2
+    elif [ "$find_rc" -ne 0 ] && [ "$skipped" -eq 0 ]; then
+        echo "sandbox-volumes: warn: walk of $target exited $find_rc without diagnostics; continuing" >&2
+    fi
+    rm -f "$errfile"
+    return 0
+}
+
+# On-demand re-run of the boot-time ownership pass (02-overlay-config's
+# chown -Rh), for the residual case the one-shot boot pass can't cover: a
+# host file created under a registered volume *after* the container booted
+# reads back as uid=0 until something re-runs the chown. Reads through the
+# overlay are unaffected either way -- only the owning-uid check a
+# mirrored-identity caller (e.g. a credential-file gate) performs is broken
+# for such a file.
 cmd_reown() {
     # Computed here, before any sudo escalation below: id -un evaluated on
     # the sudo side would yield root and silently chown the tree to root --
@@ -304,6 +378,18 @@ cmd_reown() {
     local owner
     owner="${HOST_USER:-$(id -un)}"
 
+    local owner_only=false
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --owner-only) owner_only=true ;;
+            --) shift; break ;;
+            --*) die "reown: unknown flag: $1 (see --help)" ;;
+            *) break ;;
+        esac
+        shift
+    done
+    [ $# -le 1 ] || die "reown takes at most one <path> (see --help)"
+
     if [ $# -gt 0 ]; then
         if [ "${#VOL_NAMES[@]}" -eq 0 ]; then
             die "no overlay volumes registered"
@@ -311,25 +397,23 @@ cmd_reown() {
         local name rel
         IFS=$'\t' read -r name rel < <(resolve_path "$1")
         local cp="${VOL_CP[$name]}"
-        _overlay_is_metacopy "$cp" ||
-            die "volume '$name' ($cp) is not mounted metacopy=on; refusing to chown (would copy file data into the upper and freeze read-through)"
+        if ! _overlay_is_metacopy "$cp"; then
+            local hint=""
+            if [ "$name" = "playground" ]; then
+                hint="; recreate the container so the playground overlay is mounted metacopy=on (an instance created before that mount option was supported)"
+            fi
+            die "volume '$name' ($cp) is not mounted metacopy=on; refusing to chown (would copy file data into the upper and freeze read-through)${hint}"
+        fi
         local target
         if [ "$rel" = "." ]; then
             target="$cp"
+            if [ "$name" = "playground" ]; then
+                echo "sandbox-volumes: warn: reowning the whole 'playground' volume root walks every repo under it (minutes, and tens of thousands of skipped vanished-origin stubs on a live tree); prefer reown ~/playground/<repo>" >&2
+            fi
         else
             target="$cp/$rel"
         fi
-        # chown -Rh, not bare -R: the tree contains symlinks that must not
-        # be dereferenced. A non-zero exit here is normal against a live
-        # host tree (one unreadable/vanished path fails the whole -R walk),
-        # so it is reported as a warning, not treated as a hard failure --
-        # this script runs under set -e, and a partial chown failure must
-        # not abort the run or be reported as a total failure.
-        if sudo chown -Rh "${owner}:${owner}" "$target"; then
-            printf 'sandbox-volumes: reown %s (%s) -> owner %s\n' "$name" "$target" "$owner"
-        else
-            echo "sandbox-volumes: warn: some paths under $target could not be reowned; continuing" >&2
-        fi
+        _reown_walk "$name" "$target" "$owner" "$owner_only"
         return 0
     fi
 
@@ -350,15 +434,18 @@ cmd_reown() {
     local name cp
     for name in "${VOL_NAMES[@]}"; do
         cp="${VOL_CP[$name]}"
+        # The playground is identified by registry name: an unscoped walk
+        # over it is the ~11 minute / tens-of-thousands-of-errors case, so
+        # it only ever runs when the caller names a path.
+        if [ "$name" = "playground" ]; then
+            echo "sandbox-volumes: reown: skipping 'playground' (unscoped walk is very slow); pass a path, e.g. reown ~/playground/<repo>" >&2
+            continue
+        fi
         if ! _overlay_is_metacopy "$cp"; then
             echo "sandbox-volumes: reown: skipping '$name' ($cp not mounted metacopy=on)" >&2
             continue
         fi
-        if sudo chown -Rh "${owner}:${owner}" "$cp"; then
-            printf 'sandbox-volumes: reown %s (%s) -> owner %s\n' "$name" "$cp" "$owner"
-        else
-            echo "sandbox-volumes: warn: some paths under $cp could not be reowned; continuing" >&2
-        fi
+        _reown_walk "$name" "$cp" "$owner" "$owner_only"
     done
     return 0
 }
