@@ -27,15 +27,6 @@ items:
         - effort:medium
         - plan/phase:fix-orphaned-sidecar-teardown
       text: '[phase-review round 4, efficiency-001/002/003] (1) For stop/delete/clean/fix-ssh, a single invocation can now issue up to three separate docker inspect calls against the same container (existence check, ai.sandbox.config label via restore_saved_config(), ai.sandbox.docker-proxy label via is_docker_proxy_label_true()) where the codebase''s own running_config_matches() precedent (followup 4DzF) consolidates exactly this kind of same-container multi-label lookup into one multi-field `docker inspect -f` call. Recommend consolidating into a shared helper. (2) Minor: restore_saved_config()''s profile re-validation loop re-derives _profiles_project_root() per iteration (loop-invariant, negligible at typical list sizes but worth hoisting if profile lists ever grow). (3) Minor: docker_proxy_teardown_spec.sh''s ''stop'' and ''fix-ssh'' Describe blocks each run independent full create/delete cycles for a docker-capable instance despite having no structural need to be separate (fix-ssh could reuse the stopped instance from the stop scenario) — could merge to remove one docker-capable create/delete cycle from the suite''s critical path.'
-    - title: 'Round-5: fix-ssh test could reuse instance'
-      id: zSn1
-      date: "2026-07-10"
-      tags:
-        - type:optimization
-        - priority:low
-        - effort:small
-        - plan/phase:fix-orphaned-sidecar-teardown
-      text: '[phase-review round 5, efficiency-004 — non-blocking, deliberate choice not an oversight] test/integration/docker_proxy_fix_ssh_explicit_override_spec.sh (task 005) runs its own full docker-capable create/delete cycle for one fix-ssh --profile scenario, structurally identical to docker_proxy_explicit_profile_override_spec.sh''s (task 004) start --profile scenario one file over. Unlike that sibling test, fix-ssh doesn''t trigger resolve_and_download_tools() (src/index.sh), so it lacks the same technical justification for a separate live-Docker create/delete cycle. Task 005''s own Assumptions section explicitly permitted a mocked-docker alternative here. Recommend either merging this scenario into docker_proxy_explicit_profile_override_spec.sh''s existing instance (exercise fix-ssh --profile before deletion) or adding a unit-level mocked-docker equivalent, removing one docker-capable create/delete cycle from the suite''s serialized critical path.'
     - title: Untested config-drift recreate + sidecar
       id: Ssa5
       date: "2026-07-10"
@@ -54,55 +45,6 @@ items:
         - effort:small
         - plan/phase:firewall-enforcement
       text: '[phase-01-firewall-enforcement/001-author-failing-egress-test.md] Design note: only the disallowed-host probe in the new firewall test is gated by AI_SANDBOX_SKIP_EGRESS_NET; the new allowed-host-reachable probe is also network-dependent but has no opt-out, unlike the existing SSH-auth test''s pattern. Worth reconsidering if a genuinely network-isolated CI runner is ever used. (test/integration/container_spec.sh)'
-    - title: Staged-HOME fixture fixed path symlink risk
-      id: fkD2
-      date: "2026-07-25"
-      tags:
-        - plan/phase:phase-01-test-isolation-foundation
-        - type:security
-        - priority:low
-        - effort:small
-      text: '[phase-review re-review, phase-01-test-isolation-foundation, security-003 — minor, low confidence] test/integration/support/stage-home.sh uses a fixed, predictable path (${TMPDIR:-/tmp}/ai-sandbox-test-home) rather than mktemp -d (the pattern used elsewhere in this codebase for test $HOME staging). The fixed-path choice is deliberate and documented (image-tag/build-cache stability across make test.integration runs) and already carries a documented "not concurrency-safe" caveat. On a host where $TMPDIR (or /tmp) is writable by other local users, an attacker who pre-creates a symlink at that fixed path before this script runs could redirect the mkdir -p/file-write calls into an attacker-influenced location, which would then be bind-mounted into the container as the "isolated" $HOME. macOS''s per-user, non-world-writable $TMPDIR mitigates this in the project''s primary (macOS-first, single-user-workstation) target environment; realistic only on a shared/multi-tenant host with a world-writable temp directory. If this fixture is ever expected to run on such a host, consider a symlink-safe creation pattern (e.g. an ownership check on the resolved path before writing) before treating its content as trustworthy.'
-    - title: shellspec on this machine reads `-e` as an en
-      id: 10Xb
-      date: "2026-09-28"
-      tags:
-        - type:documentation
-        - plan/phase:cli-sanity
-        - plan/slug:cli-sanity
-        - priority:medium
-        - effort:small
-      text: shellspec on this machine reads `-e` as an environment option, so task docs' suggested `-e 'pattern'` runs the whole ~365s file; use `--example '*pattern*'` for a truly targeted run. Later task docs using `-e` (plan/phase-01-cli-sanity) will be equally slow.
-    - title: With docker absent, parse_options -> resolve_
-      id: 9zU3
-      date: "2026-09-28"
-      tags:
-        - type:bug
-        - plan/phase:cli-sanity
-        - plan/slug:cli-sanity
-        - priority:low
-        - effort:small
-      text: With docker absent, parse_options -> resolve_name_kind classes a profile name as an instance (instance_exists returns 2), so `ai-sandbox <profile-name> detail` reports missing docker instead of using the profile-kind short-circuit; pre-existing, could be avoided by not depending on docker in resolve_name_kind when the docker CLI is absent.
-    - title: help_parity_spec covers long flags only; shor
-      id: 8rIb
-      date: "2026-09-28"
-      tags:
-        - type:enhancement
-        - plan/phase:cli-sanity
-        - plan/slug:cli-sanity
-        - priority:low
-        - effort:small
-      text: help_parity_spec covers long flags only; short-flag help text (-y, -q, -v, -h) is not machine-checked.
-    - title: Minor phase-1 review leftovers
-      id: WSwH
-      date: "2026-09-28"
-      tags:
-        - type:bug
-        - plan/phase:phase-01-cli-sanity
-        - plan/slug:cli-sanity
-        - priority:low
-        - effort:medium
-      text: 'Phase-1 review minor notes not fixed in the review-fix batch: (a) confirm_clean_all_images uses inline `[ ! -t 0 ]` while kill-local-ai uses stubbable _kill_local_stdin_is_tty (src/utils.sh); (b) do_clean_images re-queries images at deletion time, so an image built between the `clean --all` listing and deletion is deleted unlisted; (c) get_version''s sed matches any `"version":` line at any indentation (breaks if package.json gains a nested version key); (d) -y asymmetry: confirm_stop_running auto-confirms without a TTY while kill-local-ai and clean --all refuse without -y — consider documenting in README; (e) after the review-fix batch, run test/destructive/clean_spec.sh manually.'
     - title: Unmount confirmation FSTYPE check imprecise
       id: SxLC
       date: "2026-09-29"
@@ -143,3 +85,53 @@ items:
         - plan/phase:coverage-and-docs
         - plan/slug:static-playground-uid-fix
       text: '[phase-review correctness-003/004/005, test/integration/playground_overlay_ownership_spec.sh] (1) The read-through example (~lines 554-565) depends on virtiofs cache latency: it polls at most 15s, and an earlier run saw a container-read file stay stale for >15s; the design avoids it by editing a file the container only stat''ed, so it is only as safe as that assumption, and the later persisted-upper example (~671-675) re-asserts the edited content so a failure cascades. The cold-remount example (~682-690) asserts skipped>=1 and is only sound if the earlier tolerance example really produced a stubbed a/t2.txt: add an explicit pre-check that a/t2.txt has an upper entry before the deletion, and consider raising the poll bound to ~30s or accepting the flake risk explicitly. (2) Lifecycle (~371-373, 480-485): teardown relies on ShellSpec running AfterAll after a failed BeforeAll (unverified) and there is no trap for an interrupt, so an aborted run can leak the compose project, the playground-overlay volume and host probe dirs; host fixtures use fixed non-unique names (ai-sandbox-pg-ownership-*) under the real $HOME/playground when run standalone, so two concurrent runs would collide and delete each other''s fixtures: fold the probe names into ${instance_name}, verify AfterAll runs on BeforeAll failure, optionally add a trap and rmdir an empty ~/playground the spec created. (3) The container-side write-probe rm -rf (~572-579, 693-708) runs as a bare statement after assertions and may not run if an expectation fails first; the teardown It blocks run the real delete as an unchecked bare statement: move marker cleanup into an AfterEach or group cleanup.'
+    - title: get_version hard-codes two-space indent
+      id: 3zN5
+      date: "2026-09-30"
+      tags:
+        - type:bug
+        - priority:low
+        - effort:small
+        - plan/phase:cli-sanity-leftovers
+        - plan/slug:cli-sanity-leftovers
+      text: '[phase review, minor, medium confidence] src/utils.sh ~line 84: get_version''s sed now matches only `^  "version":` (exactly two leading spaces). A package.json indented with tabs or 4 spaces fails with "version field not found in package.json", which help.sh turns into a hard failure; the old regex accepted any indentation. The repo''s own package.json and npm''s default are 2-space, so unlikely today. Either document the two-space contract in a comment next to the sed, or read the version with jq/node when available.'
+    - title: Unify the three stdin TTY probes
+      id: XcZ6
+      date: "2026-09-30"
+      tags:
+        - type:style
+        - priority:low
+        - effort:small
+        - plan/phase:cli-sanity-leftovers
+        - plan/slug:cli-sanity-leftovers
+      text: '[phase review, suggestion, high confidence] There are three independent stdin-TTY probes: stdin_is_tty (src/utils.sh, new), _kill_local_stdin_is_tty (src/kill-local.sh ~29-31) and the inline `[ ! -t 0 ]` in confirm_stop_running (src/utils.sh ~1748-1759). The stop/delete/clean/start confirmation gates therefore remain un-stubbable in unit tests. Have confirm_stop_running and kill-local reuse stdin_is_tty.'
+    - title: Firewall deny probes can pass vacuously
+      id: hktT
+      date: "2026-09-30"
+      tags:
+        - type:bug
+        - priority:medium
+        - effort:small
+        - plan/phase:firewall-test-hardening
+        - plan/slug:firewall-integration-test-hardening
+      text: '[phase review, minor, medium confidence] test/integration/drift_consent_regression_spec.sh: the new default-deny examples (ra akey, plugin, volume-maps, rn blocks; helper dc_egress_probe) assert only a non-success status, output ''000'' and non-empty stderr, so any curl failure (DNS failure, no route, broken container network) satisfies them. Only the rn block has a positive control (example.com reachable). Tighten the deny assertion to the failure modes a DROP/REJECT firewall produces (curl exit 28 or 7) and/or add a positive control proving the network path works while example.org is blocked. The back-dated-marker negative control for the freshness example was also never run, so its ability to fail is unproven. The pre-existing deny probe in test/integration/container_spec.sh has the same weakness.'
+    - title: dc_firewall_marker lacks future-date bound
+      id: jgP4
+      date: "2026-09-30"
+      tags:
+        - type:style
+        - priority:low
+        - effort:small
+        - plan/phase:firewall-test-hardening
+        - plan/slug:firewall-integration-test-hardening
+      text: '[phase review, suggestion, high confidence] test/integration/drift_consent_regression_spec.sh (dc_firewall_marker_is_current): the header comment says it mirrors _boot_complete_marker_is_current() in src/utils.sh, but it omits the marker_epoch <= now_epoch future-date bound and hard-codes the marker path instead of honouring AI_SANDBOX_FIREWALL_MARKER_DIR. Either add the bound (one command) or reword the comment to say it mirrors the product helper minus the future-date bound.'
+    - title: rn deny probe may flake on shared IPs
+      id: ryWU
+      date: "2026-09-30"
+      tags:
+        - type:bug
+        - priority:low
+        - effort:small
+        - plan/phase:firewall-test-hardening
+        - plan/slug:firewall-integration-test-hardening
+      text: '[phase review, minor, low confidence] test/integration/drift_consent_regression_spec.sh rn block: example.com is allow-listed by resolved IP and example.org is expected to be blocked. If the two hostnames ever resolve to overlapping addresses (shared CDN or anycast IPs) the deny probe fails for reasons unrelated to the firewall. Use a deny host clearly outside the allowed set, assert the deny against the pre-drift state, or note the assumption in a comment.'

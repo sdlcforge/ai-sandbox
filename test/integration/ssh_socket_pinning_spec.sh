@@ -87,7 +87,7 @@
 #     would run during ShellSpec's up-front tree-evaluation pass, before any
 #     BeforeAll hook, and capture stale/empty state): same precedent.
 #   - The `.Id` snapshot pattern: profiles_label_start_no_recreate_spec.sh.
-#   - `fix-ssh` coverage: docker_proxy_fix_ssh_explicit_override_spec.sh.
+#   - `fix-ssh` coverage: docker_proxy_explicit_profile_override_spec.sh.
 #   - `delete --quiet --yes` in AfterAll (Requirement 5).
 Describe 'SSH_AUTH_SOCK rotation, pinning, and fix-ssh adoption (phase-02-ssh-socket-pinning/002)' integration
   # --- Shared fixtures: a forwarding-capable socket directory, a throwaway
