@@ -9,15 +9,6 @@ items:
         - effort:medium
         - plan/phase:playground-metacopy-mount
       text: 'Live --static-playground checks were not run: on a dedicated instance confirm findmnt reports metacopy=on for ~/playground, test/integration/static_playground_spec.sh passes, and a restart remounts metacopy=on.'
-    - title: Weak never-chowns assertion in overlay spec
-      id: 6o9d
-      date: "2026-09-29"
-      tags:
-        - type:bug
-        - priority:low
-        - effort:small
-        - plan/phase:playground-metacopy-mount
-      text: '[phase-review correctness-003, test/unit/overlay_playground_metacopy_spec.sh ~line 76] The "never chowns" example asserts only `CHOWN_CALL_LOG should not include ''-Rh''`. The script legitimately chowns UPPER and TARGET non-recursively, so a regression adding `chown -R` or `find ... -exec chown` would still pass; `find` is not stubbed either. Recommendation: assert no logged chown call matches a recursive flag (e.g. `(^| )-[a-zA-Z]*R`), or that the log holds only the two expected non-recursive calls, and stub `find` and assert it is never called.'
     - title: Confirm no CAP_SYS_ADMIN with metacopy=on
       id: OGlj
       date: "2026-09-29"
@@ -53,6 +44,11 @@ closed:
       date: "2026-09-30"
     - id: fztX
       title: Marker write failure is silent
+      disposition: fixed
+      ref: phase-05-remediation-01/001-harden-playground-overlay-failure-arms.md
+      date: "2026-09-30"
+    - id: 6o9d
+      title: Weak never-chowns assertion in overlay spec
       disposition: fixed
       ref: phase-05-remediation-01/001-harden-playground-overlay-failure-arms.md
       date: "2026-09-30"
