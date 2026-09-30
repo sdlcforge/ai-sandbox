@@ -49,6 +49,7 @@ phases:
           path: phase-01-cli-sanity-leftovers/004-clean-images-and-version-hardening.md
           done: false
           tier: sonnet-med
+          digest: Added list_sandbox_images/stdin_is_tty helpers; do_clean_images deletes exactly the confirmed list; get_version anchored to top-level key; specs, destructive spec call shape and architecture.md updated; lint and unit suite pass (1197). Destructive spec not run.
           git:
             branch: null
             commit: []
