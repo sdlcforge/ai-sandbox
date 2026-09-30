@@ -9,15 +9,6 @@ items:
         - plan/phase:remediation-02
         - effort:unspecified
       text: '[phase-review correctness-001/002/003 + security-001/002, docker/rootfs/usr/local/bin/sandbox-volumes _reown_walk/cmd_reown] Residuals after the stderr-reducer fix, all minor: (1) The reducer is line-oriented, so a host filename with embedded newlines can contain a whole interior line ending in '': Stale file handle'' or '': Input/output error'' and be counted as a vanished-origin skip (e.g. a file named ''a: Stale file handle'' newline ''b''); the real error is never hidden (first chown line never matches the anchor, last line ends in the real errno) but the skipped/other counts and sample are advisory under adversarial filenames. The code comment claiming such a continuation ''is an other error'' is inaccurate; either reword it and note in the design doc that counts are advisory, or require a known tool prefix in the awk skip pattern (`^(find|chown): `). (2) The `die "reown: could not read the walk''s diagnostics"` guard fires after chown has run and, in the no-path form, would abort the remaining volumes and the mount-parent pass with exit 1 (needs awk missing or failing; unlikely): accept and document in usage(), or downgrade to a warning with counts ''?'' and return 0. (3) The `sudo -n true` precondition runs before the no-overlay and bad-path checks, so a bad <path> on a host without passwordless sudo reports the sudo error first; consider moving it just before the first sudo use. (4) The summary line and ''walk of $target exited'' warning print $target/$name unsanitised (pre-existing; only a symlink whose resolved path contains escape bytes is a realistic route): optionally pass them through the same printable-ASCII filter. Test notes: the ''single PLAYGROUND_VOLUME constant'' example greps the literal "playground" across the whole script and will break on any new comment/string containing it; the 300-char cut example asserts only that the tail is absent, not the length; the awk regex and sanitisation are exercised only through mocked find (no mawk vs gawk test).'
-    - title: reown refuses metacopy playground overlay
-      id: uJvv
-      date: "2026-09-29"
-      tags:
-        - type:bug
-        - plan/phase:coverage-and-docs
-        - priority:unspecified
-        - effort:unspecified
-      text: 'docker/rootfs/usr/local/bin/sandbox-volumes: _overlay_is_metacopy() reads only the FIRST row of `findmnt -n --raw -o FSTYPE,OPTIONS --target <cp>`. For the --static-playground overlay the mount point carries two stacked mounts (the `:ro` virtiofs base bind from docker-compose.static-playground.yaml, then the overlay from 06-overlay-playground), and findmnt --target lists both, virtiofs first. The function therefore sees fstype=virtiofs and returns 1, so `sandbox-volumes reown <path>` always dies with "volume ''playground'' ... is not mounted metacopy=on; refusing to chown ..." on a real instance even though the overlay is genuinely mounted metacopy=on (verified with findmnt on a live instance), and the no-path form prints the recreate hint instead of qualifying. The ~/.config overlay has no stacked base bind, so only the playground is affected. Fix: select the last row (topmost mount), e.g. `findmnt ... --target "$target" 2>/dev/null | tail -n1`. Unit specs missed it because they stub findmnt with a single row; add a two-row case to test/unit/sandbox_volumes_reown_spec.sh. 06-overlay-playground''s own verification (`case ",${MOUNT_OPTS},"`) still works with two rows only because metacopy=on is on the last row; its `[ "$(findmnt -n -o FSTYPE --target ...)" = "overlay" ]` check would misread the two-row output as "virtiofs\noverlay". Verified: with the one-line tail -n1 patch applied locally, test/integration/playground_overlay_ownership_spec.sh passes 29/29; without it 14 of its examples fail.'
     - title: document overlay readdir-cache limitation
       id: Gd3I
       date: "2026-09-29"
@@ -97,4 +88,9 @@ closed:
       title: 'reown polish: owner-only docs, hints, tests'
       disposition: fixed
       ref: phase-06-remediation-02/002-settle-reown-exit-contract-and-polish.md
+      date: "2026-09-30"
+    - id: uJvv
+      title: reown refuses metacopy playground overlay
+      disposition: fixed
+      ref: phase-03-coverage-and-docs/001-playground-ownership-integration-coverage.md
       date: "2026-09-30"
