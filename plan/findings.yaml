@@ -1,14 +1,5 @@
 version: 2
 items:
-    - title: 'Live --static-playground checks were not run:'
-      id: nGNO
-      date: "2026-09-29"
-      tags:
-        - type:bug
-        - priority:medium
-        - effort:medium
-        - plan/phase:playground-metacopy-mount
-      text: 'Live --static-playground checks were not run: on a dedicated instance confirm findmnt reports metacopy=on for ~/playground, test/integration/static_playground_spec.sh passes, and a restart remounts metacopy=on.'
     - title: Confirm no CAP_SYS_ADMIN with metacopy=on
       id: OGlj
       date: "2026-09-29"
@@ -49,6 +40,11 @@ closed:
       date: "2026-09-30"
     - id: 6o9d
       title: Weak never-chowns assertion in overlay spec
+      disposition: fixed
+      ref: phase-05-remediation-01/001-harden-playground-overlay-failure-arms.md
+      date: "2026-09-30"
+    - id: nGNO
+      title: 'Live --static-playground checks were not run:'
       disposition: fixed
       ref: phase-05-remediation-01/001-harden-playground-overlay-failure-arms.md
       date: "2026-09-30"
