@@ -54,4 +54,13 @@ items:
         - effort:small
         - plan/phase:overlay-hardening
       text: '[phase review, minor, high confidence] test/unit/overlay_playground_metacopy_spec.sh ~lines 99-101: the path-based chown assertion uses `grep -vcE ''<expected1>|<expected2>''` and requires 0 non-matching lines, so it passes when the chown log is empty; a regression dropping the host-user chown of UPPER/TARGET or the root:root chown of RW_PARENT goes undetected (the old count-of-2 check caught it). The ERE also splices unescaped temp paths. Keep the unexpected-count == 0 assertion and add positive assertions that both expected chown calls are present (e.g. the contents of CHOWN_CALL_LOG should include each expected line, or grep -cxF per expected line).'
+    - title: PLAYGROUND_VOLUME spec misses unquoted forms
+      id: 6f0V
+      date: "2026-09-30"
+      tags:
+        - type:enhancement
+        - priority:low
+        - effort:small
+        - plan/phase:overlay-hardening
+      text: '[phase review, suggestion, medium confidence] test/unit/sandbox_volumes_reown_spec.sh ~lines 250-261: the reworked ''uses a single PLAYGROUND_VOLUME constant'' example detects only the double-quoted literal "playground" in non-comment lines; an unquoted case arm (`playground)`), an unquoted `= playground` or a single-quoted ''playground'' comparison would pass. Add a second non-comment-line grep for those forms (allowing message strings) or note the limitation in the example''s comment. Not a regression versus the old check.'
 closed: []
