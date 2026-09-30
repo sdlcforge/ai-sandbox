@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2016 # we want unexpanded shell expressions sent into the container
 
-Describe 'Explicit capability-removing --profile on start actually takes effect (regression: scope proxy-label fallback to teardown/preserve commands only, phase-01/004)' integration
+Describe 'Explicit capability-removing --profile on fix-ssh and start actually takes effect (regression: scope proxy-label fallback to teardown/preserve commands only, phase-01/004)' integration
   # Regression coverage for task doc requirement 3 item 1
   # (plan/phase-01-fix-orphaned-sidecar-teardown/004-scope-proxy-label-fallback.md).
   #
@@ -69,6 +69,30 @@ Describe 'Explicit capability-removing --profile on start actually takes effect 
   BeforeAll 'create_docker_td_explicit_override'
   AfterAll 'cleanup_docker_td_explicit_override'
 
+  fix_ssh_with_explicit_non_docker_profile() {
+    # fix-ssh --profile scenario (folded in from the former
+    # docker_proxy_fix_ssh_explicit_override_spec.sh, phase-01/005): fix-ssh
+    # does not trigger resolve_and_download_tools(), so it needs no live-Docker
+    # create/delete cycle of its own and shares this instance. It runs FIRST,
+    # while the instance is still docker-capable; the grant helper below then
+    # restores docker capability before the start --profile scenario.
+    # AI_SANDBOX_SKIP_PLUGIN_CHECK=1: fix-ssh in mirror mode runs the same
+    # host-plugin-conflict preflight start/enter/up do (src/index.sh).
+    AI_SANDBOX_SKIP_PLUGIN_CHECK=1 ./bin/ai-sandbox.sh "${INSTANCE_NAME}" fix-ssh --profile base --quiet \
+      > "./.ai-sandbox.${INSTANCE_NAME}.fixssh.log" 2>&1 || {
+      cat "./.ai-sandbox.${INSTANCE_NAME}.fixssh.log" >&2
+      return 1
+    }
+  }
+
+  restore_docker_profile() {
+    AI_SANDBOX_SKIP_PLUGIN_CHECK=1 ./bin/ai-sandbox.sh "${INSTANCE_NAME}" start --profile docker --yes --quiet \
+      > "./.ai-sandbox.${INSTANCE_NAME}.restore.log" 2>&1 || {
+      cat "./.ai-sandbox.${INSTANCE_NAME}.restore.log" >&2
+      return 1
+    }
+  }
+
   start_with_explicit_non_docker_profile() {
     # AI_SANDBOX_SKIP_PLUGIN_CHECK=1: `start` in mirror mode runs
     # check_plugin_safety() (src/plugin-safety.sh), which would
@@ -92,6 +116,28 @@ Describe 'Explicit capability-removing --profile on start actually takes effect 
       return 1
     }
   }
+
+  It 'succeeds when running fix-ssh with an explicit non-docker --profile against a docker-capable instance'
+    When call fix_ssh_with_explicit_non_docker_profile
+    The status should be success
+  End
+
+  It 'fix-ssh: drops the persisted docker-proxy label on the recreated container (explicit profile change takes effect, not silently reverted by the label fallback)'
+    When call docker inspect -f '{{index .Config.Labels "ai.sandbox.docker-proxy"}}' "ai-sandbox-${INSTANCE_NAME}"
+    The output should equal 'false'
+    The status should be success
+  End
+
+  It 'fix-ssh: no longer resolves DOCKER_HOST inside the recreated container (docker capability actually removed, sidecar access not re-granted)'
+    When call ./bin/ai-sandbox.sh --quiet "${INSTANCE_NAME}" user-exec zsh -c 'echo $DOCKER_HOST'
+    The output should not include 'tcp://docker-socket-proxy:2375'
+    The status should be success
+  End
+
+  It 're-grants the docker capability so the start --profile scenario starts from a docker-capable instance'
+    When call restore_docker_profile
+    The status should be success
+  End
 
   It 'succeeds when starting with an explicit non-docker --profile against a docker-capable instance'
     When call start_with_explicit_non_docker_profile

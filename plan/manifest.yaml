@@ -2,3 +2,7 @@ version: 1
 plans:
     - slug: static-playground-overlay-hardening
       status: working
+    - slug: cli-sanity-leftovers
+      status: working
+    - slug: firewall-integration-test-hardening
+      status: working
