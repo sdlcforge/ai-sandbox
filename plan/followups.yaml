@@ -95,11 +95,11 @@ items:
       id: 8rIb
       date: "2026-09-28"
       tags:
-        - type:ambiguity
+        - type:enhancement
         - plan/phase:cli-sanity
         - plan/slug:cli-sanity
-        - priority:unspecified
-        - effort:unspecified
+        - priority:low
+        - effort:small
       text: help_parity_spec covers long flags only; short-flag help text (-y, -q, -v, -h) is not machine-checked.
     - title: Minor phase-1 review leftovers
       id: WSwH
