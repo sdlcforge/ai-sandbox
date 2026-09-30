@@ -27,6 +27,15 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Three stale strings remain because the task scope allowed only specific edits: (1) sandbox-volumes ~line 357 comment still says ''roughly 2-3x faster''; (2) README ~line 298 (~/.config limitations) still says ''no metacopy at all on today''s shipping configuration''; (3) PLAYGROUND_RECREATE_HINT (sandbox-volumes ~line 39) uses the temporal phrase ''created before that mount option was supported''. Also the ~/.config section of docs/architecture.md does not mention the overlayfs directory-listing-cache caveat, which applies there too (Gd3I was scoped to the playground).'
+    - title: 'Reown/overlay docs: three inaccuracies'
+      id: 7yit
+      date: "2026-09-30"
+      tags:
+        - type:documentation
+        - priority:low
+        - plan/phase:doc-updates
+        - effort:unspecified
+      text: '[phase-review, phase 4 docs accuracy] (1) docs/architecture.md ~l.1382-1390 (Vanished origins bullet) maps EIO to ''a cold mount'' and ESTALE to ''once the cache has aged''; that ordering came from one synthetic run (plan/notes/playground-persisted-upper-metacopy.md Q3 says the ordering differed from the live tree; the phase-3 live run saw only EIO cold and never ESTALE; the design note''s 36 ESTALE cold / 91,456 EIO warm evidence is the opposite). The doc already says the errno depends on cache state rather than the operation: drop the cold/aged mapping or say it is not stable across setups. Behaviour is unaffected (the reducer regex accepts both). (2) README.md ~l.430 says the playground overlay upper is ''discarded with the container'', contradicting docs/architecture.md ~l.1480 and ~1545-1552 and 06-overlay-playground l.6-8/l.73: the upper lives on the persisted `playground-overlay` named volume and only `delete`/`clean` remove it; the marker semantics and recreate-the-container advice in the same section depend on that persistence. Suggested wording: ''persists across stop/start and is removed by delete/clean''. (3) The exit-contract prose (README ~l.408-411, docs/architecture.md ~l.1400-1403, sandbox-volumes usage()) lists ''bad <path>, non-qualifying named volume, unusable sudo'' as the only non-zero causes, but cmd_reown also dies on an unknown flag (~l.451), more than one <path> (~l.456), no registered volumes when a path is given (~l.466) and an unreadable diagnostics block (~l.403): add ''usage errors'' or list them.'
 closed:
     - id: WyQl
       title: 06-overlay-playground unmounts :ro base bind
