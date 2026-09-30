@@ -48,7 +48,8 @@ phases:
           digest: 'Replaced both sudo chown -Rh call sites in sandbox-volumes reown with a shared tolerant find/chown -h engine (_reown_walk): -xdev, ESTALE/EIO classified by errno substring as skipped, one summary line plus capped sanitized sample of other errors, always exit 0. Added --owner-only (! -perm /077), no-path form skips the playground volume with a message, volume-root path prints a cost warning, extended playground gate message. New 22-example shellspec (19 fail against old cmd_reown); make lint and make test.unit green (1168 examples). Live verification (scoped reown timing, zero-block stubs, vanished-stub repeat run, no-path ~/.config ~2s) NOT run.'
           git:
             branch: plan/static-playground-uid-fix-02-001
-            commit: []
+            commit:
+                - bcbbd7c
             merge: null
     - number: 3
       slug: coverage-and-docs
