@@ -60,7 +60,7 @@ phases:
           slug: playground-ownership-integration-coverage
           title: Playground Ownership Integration Coverage
           path: phase-03-coverage-and-docs/001-playground-ownership-integration-coverage.md
-          done: false
+          done: true
           tier: sonnet-med
           digest: 'Delivered a 28-example dedicated live integration spec for playground ownership (green 3 runs on the real image; 16/28 fail when the overlay is mounted without metacopy=on). It exposed and fixed a production defect: stacked findmnt rows (virtiofs :ro bind then overlay) made _overlay_is_metacopy refuse the metacopy playground overlay; same class of bug fixed in 06-overlay-playground''s post-umount FSTYPE check (both now use the topmost row) with unit coverage. Timings on real uutils userland: scoped reown ~9.3s cold for 20k entries, --owner-only ~1.9x faster, no-path config ~2.5s, cold reown after restart with 1000 vanished origins 2.3s with 1000 skipped 0 other exit 0; real cold wording is ''Input/output error'' (no os error suffix); find -exec chown -h {} + continues past failures. make lint and make test.unit (1191 examples) green.'
           git:
