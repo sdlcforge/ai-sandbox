@@ -1,14 +1,5 @@
 version: 2
 items:
-    - title: dc_firewall_marker lacks future-date bound
-      id: jgP4
-      date: "2026-09-30"
-      tags:
-        - type:style
-        - priority:low
-        - effort:small
-        - plan/phase:firewall-test-hardening
-      text: '[phase review, suggestion, high confidence] test/integration/drift_consent_regression_spec.sh (dc_firewall_marker_is_current): the header comment says it mirrors _boot_complete_marker_is_current() in src/utils.sh, but it omits the marker_epoch <= now_epoch future-date bound and hard-codes the marker path instead of honouring AI_SANDBOX_FIREWALL_MARKER_DIR. Either add the bound (one command) or reword the comment to say it mirrors the product helper minus the future-date bound.'
     - title: rn deny probe may flake on shared IPs
       id: ryWU
       date: "2026-09-30"
@@ -32,4 +23,9 @@ closed:
       title: Firewall deny probes can pass vacuously
       disposition: promoted
       ref: hktT
+      date: "2026-09-30"
+    - id: jgP4
+      title: dc_firewall_marker lacks future-date bound
+      disposition: promoted
+      ref: jgP4
       date: "2026-09-30"
