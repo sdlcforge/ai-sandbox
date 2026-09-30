@@ -45,16 +45,6 @@ items:
         - effort:small
         - plan/phase:firewall-enforcement
       text: '[phase-01-firewall-enforcement/001-author-failing-egress-test.md] Design note: only the disallowed-host probe in the new firewall test is gated by AI_SANDBOX_SKIP_EGRESS_NET; the new allowed-host-reachable probe is also network-dependent but has no opt-out, unlike the existing SSH-auth test''s pattern. Worth reconsidering if a genuinely network-isolated CI runner is ever used. (test/integration/container_spec.sh)'
-    - title: help_parity_spec covers long flags only; shor
-      id: 8rIb
-      date: "2026-09-28"
-      tags:
-        - type:enhancement
-        - plan/phase:cli-sanity
-        - plan/slug:cli-sanity
-        - priority:low
-        - effort:small
-      text: help_parity_spec covers long flags only; short-flag help text (-y, -q, -v, -h) is not machine-checked.
     - title: Minor phase-1 review leftovers
       id: WSwH
       date: "2026-09-28"
