@@ -293,6 +293,7 @@ Describe 'Container internals' integration
     End
 
     It 'still allows egress to a default-allow-listed host'
+      Skip if 'network probe opted out via AI_SANDBOX_SKIP_EGRESS_NET' [ -n "${AI_SANDBOX_SKIP_EGRESS_NET:-}" ]
       # Guards against an overly-broad default-deny that would also break
       # the documented default allow-list.
       When call user_exec zsh -c "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' https://github.com"
@@ -301,6 +302,7 @@ Describe 'Container internals' integration
     End
 
     It 'still allows egress to api.anthropic.com (5bMD CIDR fix)'
+      Skip if 'network probe opted out via AI_SANDBOX_SKIP_EGRESS_NET' [ -n "${AI_SANDBOX_SKIP_EGRESS_NET:-}" ]
       # Regression test for followup 5bMD: docker/init-firewall.sh's
       # Anthropic ACCEPT rule is now a CIDR (160.79.104.0/23), not a
       # single-hostname resolution of anthropic.com, so api.anthropic.com's
@@ -316,6 +318,7 @@ Describe 'Container internals' integration
     End
 
     It 'still allows egress to proxy.golang.org (phase-01 task 003)'
+      Skip if 'network probe opted out via AI_SANDBOX_SKIP_EGRESS_NET' [ -n "${AI_SANDBOX_SKIP_EGRESS_NET:-}" ]
       # Regression test for phase-01 task 003: docker/init-firewall.sh
       # resolves proxy.golang.org via `getent ahostsv4` on every boot
       # (unconditionally, not capability-gated) and allow-lists the

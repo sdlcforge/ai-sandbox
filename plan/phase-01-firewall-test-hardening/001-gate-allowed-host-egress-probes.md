@@ -41,3 +41,24 @@ This task resolves project followup **Qp8z**. Close it when the task lands.
 
 - `test/integration/github_egress_spec.sh`: an allowed-host probe already gated by the same guard. It is the precedent this task follows.
 - Project followup Qp8z (`plan/followups.yaml`): the source item.
+
+## Status
+
+**Implementation outcome:** succeeded
+
+**Date:** 2026-09-30
+
+**Validation summary:**
+- ✓ Grep count: 5 occurrences of the skip guard (previously 2, added 3)
+- ✓ Git diff: Exactly one changed file with 3 insertions and 0 deletions
+- ✓ `make lint`: Passed
+- ✓ `shellspec --syntax-check`: Passed
+- ✓ `shellspec --dry-run --example '*egress*'`: Lists 6 examples as expected
+- ✓ Live-Docker with `AI_SANDBOX_SKIP_EGRESS_NET=1`: 6 examples, 0 failures, 5 skipped (3 allowed-host + 2 disallowed-host), cannot-flush example runs and warns as expected
+- ✓ Live-Docker without skip flag: 6 examples, 0 failures, 3 warnings (on cannot-flush and disallowed-host tests), all 3 allowed-host tests passed successfully
+
+**Files modified:**
+- `test/integration/container_spec.sh` — Added `Skip if 'network probe opted out via AI_SANDBOX_SKIP_EGRESS_NET' [ -n "${AI_SANDBOX_SKIP_EGRESS_NET:-}" ]` guard to three allowed-host egress probe examples as the first statement in each test block, matching the existing pattern used by disallowed-host probes.
+
+**Decisions made:**
+- None; the implementation followed the task requirements exactly as specified.
