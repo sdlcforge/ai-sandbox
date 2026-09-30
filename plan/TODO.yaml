@@ -40,5 +40,6 @@ phases:
           digest: 'Hardened playground_overlay_ownership_spec: per-run fixture names, explicit stub pre-check, 30s poll bound, split persisted-read and checked-delete examples, write-probe cleanup in nested AfterAll; AfterAll verified to run after failed BeforeAll on ShellSpec 0.28.1; no INT trap (documented). Lint, unit (1195) and live whole-file run (32 examples, 0 failures, no leftovers) pass. Resolves duGr.'
           git:
             branch: plan/static-playground-overlay-hardening-01-003
-            commit: []
+            commit:
+                - 8f29e61
             merge: null
