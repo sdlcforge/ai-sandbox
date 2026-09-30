@@ -27,4 +27,13 @@ items:
         - effort:small
         - plan/phase:firewall-test-hardening
       text: '[phase review, minor, low confidence] test/integration/drift_consent_regression_spec.sh rn block: example.com is allow-listed by resolved IP and example.org is expected to be blocked. If the two hostnames ever resolve to overlapping addresses (shared CDN or anycast IPs) the deny probe fails for reasons unrelated to the firewall. Use a deny host clearly outside the allowed set, assert the deny against the pre-drift state, or note the assumption in a comment.'
+    - title: Deny examples copy-pasted four times
+      id: bVJ6
+      date: "2026-09-30"
+      tags:
+        - type:optimization
+        - priority:low
+        - effort:small
+        - plan/phase:firewall-test-hardening
+      text: '[phase review, suggestion] test/integration/drift_consent_regression_spec.sh: the three-line default-deny example body is copy-pasted in four blocks and adds roughly 20-25 s of curl timeouts to an integration run. Optionally fold it into a shared helper. Cold path; no action required.'
 closed: []
