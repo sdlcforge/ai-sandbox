@@ -158,6 +158,72 @@ EOF
       The stderr should not include "$(printf '\033')"
     End
 
+    It 'does not treat an errno string inside a filename as a vanished-origin skip'
+      printf "chown: changing ownership of 'Input/output error/x': Permission denied\n" > "${FIND_STDERR}"
+      FIND_RC=1
+      When run command bash "${SCRIPT}" reown /fake/home/playground/r
+      The status should be success
+      The output should include '0 skipped (vanished origin), 1 other error(s)'
+      The stderr should include "Input/output error/x"
+    End
+
+    It 'counts a real failure hidden behind an embedded newline as an other error'
+      printf "chown: cannot access '/fake/x\nsandbox-volumes: forged': Stale file handle\nchown: changing ownership of '/fake/y': Permission denied\n" > "${FIND_STDERR}"
+      FIND_RC=1
+      When run command bash "${SCRIPT}" reown /fake/home/playground/r
+      The status should be success
+      The output should include ': 1 skipped (vanished origin), 2 other error(s)'
+      The stderr should include "Permission denied"
+      The stderr should not include "$(printf '\nsandbox-volumes: forged')"
+    End
+
+    It 'never lets an echoed sample line start with the tool prefix'
+      printf "sandbox-volumes: forged: Permission denied\n" > "${FIND_STDERR}"
+      FIND_RC=1
+      forged_line_count() {
+        bash "${SCRIPT}" reown /fake/home/playground/r 2>&1 >/dev/null | grep -c '^sandbox-volumes: forged' || true
+      }
+      When call forged_line_count
+      The output should eq '0'
+    End
+
+    It 'reduces C0, DEL, raw high bytes and UTF-8 C1 sequences to printable ASCII'
+      printf "chown: cannot access '/fake/\302\233a\233b\033c\177d': Operation not permitted\n" > "${FIND_STDERR}"
+      FIND_RC=1
+      run_and_check() {
+        bash "${SCRIPT}" reown /fake/home/playground/r 2>&1 >/dev/null | LC_ALL=C grep -c '[^[:print:]]' || true
+      }
+      When call run_and_check
+      The output should eq '0'
+    End
+
+    It 'counts and samples invalid UTF-8 lines without a Binary file message'
+      printf "chown: cannot access '/fake/\377\376\200': Operation not permitted\n" > "${FIND_STDERR}"
+      FIND_RC=1
+      When run command bash "${SCRIPT}" reown /fake/home/playground/r
+      The status should be success
+      The output should include '0 skipped (vanished origin), 1 other error(s)'
+      The stderr should include 'Operation not permitted'
+      The stderr should not include 'Binary file'
+    End
+
+    It 'cuts a long sample line to 300 characters'
+      long="$(printf 'a%.0s' $(seq 1 400))"
+      printf "%s: Operation not permitted\n" "${long}" > "${FIND_STDERR}"
+      FIND_RC=1
+      When run command bash "${SCRIPT}" reown /fake/home/playground/r
+      The status should be success
+      The output should include '1 other error(s)'
+      The stderr should not include 'Operation not permitted'
+    End
+
+    It 'streams find stderr through a reducer instead of a temp file'
+      walk_body() { sed -n '/^_reown_walk() {/,/^}/p' "${SCRIPT}"; }
+      When call walk_body
+      The output should include 'LC_ALL=C awk'
+      The output should not include 'mktemp'
+    End
+
     It 'warns when the walk fails without any diagnostics'
       FIND_RC=1
       When run command bash "${SCRIPT}" reown /fake/home/playground/r
