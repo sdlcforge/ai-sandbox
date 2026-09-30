@@ -1,14 +1,5 @@
 version: 2
-items:
-    - title: Ownership spec manual cleanup rm is too broad
-      id: URvW
-      date: "2026-09-30"
-      tags:
-        - type:documentation
-        - priority:low
-        - effort:small
-        - plan/phase:overlay-hardening
-      text: '[phase review, suggestion, high confidence] test/integration/playground_overlay_ownership_spec.sh ~lines 31-36: the manual-cleanup instruction `rm -rf ~/playground/ai-sandbox-pg-ownership-*` runs against the real $HOME/playground when the spec ran standalone and also matches the fixtures of any concurrent run, the collision the per-run ${instance_name} naming exists to avoid. Scope it to the interrupted run''s instance (e.g. ai-sandbox-<instance>-{probe,outside,write-probe}) or add "only when no other run is active".'
+items: []
 closed:
     - id: 8DUO
       title: Unmount check assumes findmnt upperdir format
@@ -39,4 +30,9 @@ closed:
       title: _strip_ctl leaves C1 bytes and other sinks
       disposition: promoted
       ref: SuTw
+      date: "2026-09-30"
+    - id: URvW
+      title: Ownership spec manual cleanup rm is too broad
+      disposition: promoted
+      ref: URvW
       date: "2026-09-30"
