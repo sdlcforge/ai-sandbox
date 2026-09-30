@@ -34,7 +34,8 @@ Describe 'sandbox-volumes reown (docker/rootfs/usr/local/bin/sandbox-volumes)'
     SUDO_N_LOG="${WORK_DIR}/sudo_n_calls.log"
     : > "${SUDO_N_LOG}"
     SUDO_USABLE=true
-    export FIND_CALL_LOG SUDO_CALL_LOG SUDO_N_LOG SUDO_USABLE FIND_STDERR FIND_RC NONMETACOPY_CP
+    STACKED_BASE=""
+    export STACKED_BASE FIND_CALL_LOG SUDO_CALL_LOG SUDO_N_LOG SUDO_USABLE FIND_STDERR FIND_RC NONMETACOPY_CP
 
     # Fake registry: name, container path, host RO, host src, host RW.
     SANDBOX_VOLUMES_REGISTRY="${WORK_DIR}/overlay-volumes.conf"
@@ -56,6 +57,9 @@ for a in "$@"; do
   prev="$a"
 done
 [ -n "$target" ] || exit 0
+# STACKED_BASE=1: a real playground has the compose ':ro' virtiofs base bind
+# stacked under the overlay at the same mount point; --target lists both rows.
+[ "${STACKED_BASE:-}" = "1" ] && echo "virtiofs ro,nosuid,nodev,relatime"
 if [ -n "${NONMETACOPY_CP}" ] && [ "$target" = "${NONMETACOPY_CP}" ]; then
   echo "overlay rw,relatime,lowerdir=/x"
 else
@@ -423,6 +427,23 @@ EOF
       The status should be failure
       The stderr should include "volume 'playground' (/fake/home/playground) is not mounted metacopy=on; refusing to chown"
       The stderr should include 'recreate the container so the playground overlay is mounted metacopy=on'
+      The contents of file "${FIND_CALL_LOG}" should eq ''
+    End
+
+    It 'qualifies a metacopy overlay stacked on a virtiofs base bind (two findmnt rows)'
+      STACKED_BASE=1
+      When run command bash "${SCRIPT}" reown /fake/home/playground/repo
+      The status should be success
+      The output should include 'sandbox-volumes: reown playground (/fake/home/playground/repo)'
+      The contents of file "${FIND_CALL_LOG}" should not eq ''
+    End
+
+    It 'still refuses when the topmost of two stacked rows is an overlay without metacopy'
+      STACKED_BASE=1
+      NONMETACOPY_CP=/fake/home/playground
+      When run command bash "${SCRIPT}" reown /fake/home/playground/repo
+      The status should be failure
+      The stderr should include "volume 'playground' (/fake/home/playground) is not mounted metacopy=on; refusing to chown"
       The contents of file "${FIND_CALL_LOG}" should eq ''
     End
 

@@ -85,7 +85,9 @@ if [ -e "${MARKER}" ]; then
     # mount(8) exiting zero only proves the option string was accepted, not that
     # metacopy=on took effect; confirm via findmnt (same pattern as
     # 02-overlay-config and sandbox-volumes' _overlay_is_metacopy()).
-    MOUNT_OPTS="$(findmnt -n -o OPTIONS --target "${TARGET}" 2>/dev/null)"
+    # `findmnt --target` lists every mount stacked at TARGET (the compose `:ro`
+    # base bind first, our overlay last); only the topmost row counts.
+    MOUNT_OPTS="$(findmnt -n -o OPTIONS --target "${TARGET}" 2>/dev/null | tail -n1)"
     case ",${MOUNT_OPTS}," in
       *,metacopy=on,*) METACOPY_OK=1 ;;
       *)
@@ -95,7 +97,7 @@ if [ -e "${MARKER}" ]; then
           umount "${TARGET}" 2>/dev/null || true
           MOUNTED=0
         fi
-        if [ "$(findmnt -n -o FSTYPE --target "${TARGET}" 2>/dev/null)" = "overlay" ]; then
+        if [ "$(findmnt -n -o FSTYPE --target "${TARGET}" 2>/dev/null | tail -n1)" = "overlay" ]; then
           echo "warn: could not unmount the playground overlay at ${TARGET}; leaving it as is" >&2
           exit 0
         fi

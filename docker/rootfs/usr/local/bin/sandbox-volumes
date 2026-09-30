@@ -258,7 +258,11 @@ cmd_diff() {
 # mount) qualifies later, and stays a refusal for one that never does.
 _overlay_is_metacopy() {
     local target="$1" fstype opts
-    read -r fstype opts < <(findmnt -n --raw -o FSTYPE,OPTIONS --target "$target" 2>/dev/null) || return 1
+    # `findmnt --target` lists every mount stacked at the mount point, oldest
+    # first: the playground overlay sits on top of the compose `:ro` virtiofs
+    # base bind at the same point, so the first row is the bind. Only the
+    # topmost (last) row is what a chown actually goes through.
+    read -r fstype opts < <(findmnt -n --raw -o FSTYPE,OPTIONS --target "$target" 2>/dev/null | tail -n1) || return 1
     [ "$fstype" = "overlay" ] || return 1
     case ",${opts}," in
         *,metacopy=on,*) return 0 ;;
