@@ -121,6 +121,11 @@
 #     declared_mounts_spec.sh.
 #   - `delete --quiet --yes` in AfterAll (Requirement 5).
 #
+# Firewall re-apply coverage (followup Ssa5): each running-instance confirmed
+# block also checks that the firewall-init sidecar re-applied the rules into
+# the recreated container (fresh `applied` marker, default-deny egress, and --
+# for the rn group -- the drifted network.allow entry reachable).
+#
 # Measured runtime (Requirement 6): reported in this task's own Status
 # section, not duplicated here.
 
@@ -134,6 +139,27 @@ Describe 'Host-state drift now goes through the consent gate (phase-03/003 regre
   }
   dc_container_status() {
     docker inspect -f '{{.State.Status}}' "$1" 2>/dev/null
+  }
+  # dc_firewall_marker_is_current CONTAINER -- 0 only when the firewall-init
+  # sidecar's `applied` marker exists in CONTAINER as a regular (non-symlink)
+  # file and its mtime is at or after CONTAINER's current .State.StartedAt;
+  # 1 otherwise (including an empty/unreadable StartedAt). Mirrors
+  # _boot_complete_marker_is_current() (src/utils.sh), reimplemented here
+  # because integration specs do not source bin/ai-sandbox.sh. Root exec: the
+  # marker directory is root-owned mode 700.
+  dc_firewall_marker_is_current() {
+    local container="$1" started_at
+    started_at="$(docker inspect -f '{{.State.StartedAt}}' "${container}" 2>/dev/null)"
+    [ -n "${started_at}" ] || return 1
+    # shellcheck disable=SC2016 # $1/$2 are expanded by the container's sh, not here
+    docker exec -u root "${container}" sh -c \
+      'test -f "$1" && [ ! -L "$1" ] && marker_epoch=$(stat -c %Y "$1" 2>/dev/null) && started_epoch=$(date -d "$2" +%s 2>/dev/null) && [ "${marker_epoch}" -ge "${started_epoch}" ]' \
+      sh /var/lib/ai-sandbox-firewall/applied "${started_at}" >/dev/null 2>&1
+  }
+  # dc_egress_probe CONTAINER URL -- prints curl's HTTP status code; the exit
+  # status is curl's own (non-zero when the connection is blocked).
+  dc_egress_probe() {
+    docker exec "$1" curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "$2"
   }
   dc_ssh_label() {
     docker inspect -f '{{index .Config.Labels "ai.sandbox.ssh-auth-sock-host"}}' "$1" 2>/dev/null
@@ -269,6 +295,22 @@ Describe 'Host-state drift now goes through the consent gate (phase-03/003 regre
         It 'recreates the container (drift applied)'
           The value "$(dc_container_id "${ra_container_name}")" should not eq "$(cat "${ra_akey_id_before_file}")"
         End
+
+        It 're-applied the firewall for the recreated container (fresh sidecar marker)'
+          When call dc_firewall_marker_is_current "${ra_container_name}"
+          The status should be success
+        End
+
+        It 'firewall enforces default-deny egress after the recreate'
+          Skip if 'network probe opted out via AI_SANDBOX_SKIP_EGRESS_NET' [ -n "${AI_SANDBOX_SKIP_EGRESS_NET:-}" ]
+          When call dc_egress_probe "${ra_container_name}" https://example.org
+          The status should not be success
+          # curl's blocked-connection diagnostics (http_code 000 on stdout, the
+          # timeout message on stderr); asserted loosely so ShellSpec does not
+          # warn about unchecked output.
+          The output should eq '000'
+          The stderr should be present
+        End
       End
     End
 
@@ -339,6 +381,22 @@ Describe 'Host-state drift now goes through the consent gate (phase-03/003 regre
         It 'recreates the container (drift applied)'
           The value "$(dc_container_id "${ra_container_name}")" should not eq "$(cat "${ra_plugin_id_before_file}")"
         End
+
+        It 're-applied the firewall for the recreated container (fresh sidecar marker)'
+          When call dc_firewall_marker_is_current "${ra_container_name}"
+          The status should be success
+        End
+
+        It 'firewall enforces default-deny egress after the recreate'
+          Skip if 'network probe opted out via AI_SANDBOX_SKIP_EGRESS_NET' [ -n "${AI_SANDBOX_SKIP_EGRESS_NET:-}" ]
+          When call dc_egress_probe "${ra_container_name}" https://example.org
+          The status should not be success
+          # curl's blocked-connection diagnostics (http_code 000 on stdout, the
+          # timeout message on stderr); asserted loosely so ShellSpec does not
+          # warn about unchecked output.
+          The output should eq '000'
+          The stderr should be present
+        End
       End
     End
 
@@ -401,6 +459,22 @@ Describe 'Host-state drift now goes through the consent gate (phase-03/003 regre
 
         It 'recreates the container (drift applied)'
           The value "$(dc_container_id "${ra_container_name}")" should not eq "$(cat "${ra_vm_id_before_file}")"
+        End
+
+        It 're-applied the firewall for the recreated container (fresh sidecar marker)'
+          When call dc_firewall_marker_is_current "${ra_container_name}"
+          The status should be success
+        End
+
+        It 'firewall enforces default-deny egress after the recreate'
+          Skip if 'network probe opted out via AI_SANDBOX_SKIP_EGRESS_NET' [ -n "${AI_SANDBOX_SKIP_EGRESS_NET:-}" ]
+          When call dc_egress_probe "${ra_container_name}" https://example.org
+          The status should not be success
+          # curl's blocked-connection diagnostics (http_code 000 on stdout, the
+          # timeout message on stderr); asserted loosely so ShellSpec does not
+          # warn about unchecked output.
+          The output should eq '000'
+          The stderr should be present
         End
       End
     End
@@ -857,6 +931,29 @@ PROFILE_V2
 
         It 'recreates the container (drift applied)'
           The value "$(dc_container_id "${rn_container_name}")" should not eq "$(cat "${rn_id_before_file}")"
+        End
+
+        It 're-applied the firewall for the recreated container (fresh sidecar marker)'
+          When call dc_firewall_marker_is_current "${rn_container_name}"
+          The status should be success
+        End
+
+        It 'firewall enforces default-deny egress after the recreate'
+          Skip if 'network probe opted out via AI_SANDBOX_SKIP_EGRESS_NET' [ -n "${AI_SANDBOX_SKIP_EGRESS_NET:-}" ]
+          When call dc_egress_probe "${rn_container_name}" https://example.org
+          The status should not be success
+          # curl's blocked-connection diagnostics (http_code 000 on stdout, the
+          # timeout message on stderr); asserted loosely so ShellSpec does not
+          # warn about unchecked output.
+          The output should eq '000'
+          The stderr should be present
+        End
+
+        It 'firewall allows the drifted network.allow entry (example.com now reachable)'
+          Skip if 'network probe opted out via AI_SANDBOX_SKIP_EGRESS_NET' [ -n "${AI_SANDBOX_SKIP_EGRESS_NET:-}" ]
+          When call dc_egress_probe "${rn_container_name}" https://example.com
+          The output should include '200'
+          The status should be success
         End
       End
     End
