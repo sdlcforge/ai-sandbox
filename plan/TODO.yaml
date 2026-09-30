@@ -3,7 +3,7 @@ version: 1
 title: ""
 remediation:
     rounds: 2
-    tasks_added: 3
+    tasks_added: 4
 phases:
     - number: 1
       slug: playground-metacopy-mount
@@ -143,6 +143,20 @@ phases:
             - dkna
             - UvoJ
             - cRXO
+          git:
+            branch: null
+            commit: []
+            merge: null
+        - number: 2
+          slug: settle-reown-exit-contract-and-polish
+          title: Fail Reown On Unusable Sudo, Record The Chown Race, And Polish Reown
+          path: phase-06-remediation-02/002-settle-reown-exit-contract-and-polish.md
+          done: false
+          tier: sonnet-med
+          findings:
+            - oOSX
+            - 0YUC
+            - MGjJ
           git:
             branch: null
             commit: []
