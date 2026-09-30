@@ -1,14 +1,5 @@
 version: 2
 items:
-    - title: reown chown-by-path TOCTOU not documented
-      id: 0YUC
-      date: "2026-09-29"
-      tags:
-        - type:security
-        - priority:low
-        - effort:small
-        - plan/phase:tolerant-scoped-reown
-      text: '[phase-review arch-review-001 + security-004, sandbox-volumes _reown_walk ~lines 326-328] The walk changed from `sudo chown -Rh <target>` (coreutils fts, fd-relative) to `sudo find ... -exec chown -h {} +`, which hands full path strings to chown; `chown -h` only guards the final component, so intermediate directories are re-resolved. A concurrent writer in the volume could swap a directory for a symlink between find''s visit and the chown, making root re-own an out-of-tree path to the host user. Impact is bounded (owner is fixed to the host user, who already has passwordless sudo in this sandbox; -xdev and -h cover static symlinks; entry path is readlink -f resolved and containment-checked) and the architecture does not record it either way. Recommendation: either use `find ... -execdir chown -h ... {} +` (check that the image''s uutils findutils supports it; it changes the argv shape the stubbed spec asserts on) or document the accepted residual race in the _reown_walk comment, plan/notes/static-playground-ownership-design.md and the phase-4 architecture update.'
     - title: 'reown polish: owner-only docs, hints, tests'
       id: MGjJ
       date: "2026-09-29"
@@ -76,6 +67,11 @@ closed:
       date: "2026-09-30"
     - id: oOSX
       title: reown exit 0 hides sudo/other failures
+      disposition: fixed
+      ref: phase-06-remediation-02/002-settle-reown-exit-contract-and-polish.md
+      date: "2026-09-30"
+    - id: 0YUC
+      title: reown chown-by-path TOCTOU not documented
       disposition: fixed
       ref: phase-06-remediation-02/002-settle-reown-exit-contract-and-polish.md
       date: "2026-09-30"
