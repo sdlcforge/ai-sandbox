@@ -94,7 +94,8 @@ phases:
           digest: docs/architecture.md reconciled with the shipped code (metacopy=on mount ladder and .metacopy-used marker, MOUNTED-tracked single umount with topmost-row findmnt confirmation, stacked-mount topmost-row fact, reown scoped/tolerant/exit contract/summary line/--owner-only ~1.9x measured/no-path playground skip/PLAYGROUND_VOLUME contract/accepted TOCTOU residual, Gd3I host-live-tree limitations); README --owner-only wording now roughly 2x with measurement and a checkable pre-metacopy instance check; usage() says roughly 2x with one added --help assertion. make lint and make test.unit (1191 examples) green; docs/ai-sandbox-profiles-spec.md reviewed and unchanged.
           git:
             branch: plan/static-playground-uid-fix-04-001
-            commit: []
+            commit:
+                - 85f34fd
             merge: null
     - number: 5
       slug: remediation-01
