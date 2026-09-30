@@ -41,8 +41,8 @@ items:
       date: "2026-07-10"
       tags:
         - type:enhancement
-        - priority:unspecified
-        - effort:unspecified
+        - priority:low
+        - effort:small
         - plan/phase:firewall-enforcement
       text: '[phase-review re-review, phase-01-firewall-enforcement, arch-review-002] Whether Compose reliably recreates the dependent firewall-init sidecar in lockstep whenever ai-sandbox is implicitly recreated via plain `docker compose up -d` on config drift (e.g. a new --add-marketplace value, per running_config_matches()) was never exercised — only the explicit --force-recreate --no-deps ai-sandbox firewall-init pair in fix_ssh() was validated. Low risk (marker''s clear-before-poll design fails loud on a timeout, never silently unprotected) but unverified. Add an integration test or manual verification: change a config-drift-triggering option on a running instance via plain enter/start and confirm the firewall re-applies (or confirm the fail-loud timeout path if it doesn''t).'
     - title: 'Design note: only the disallowed-host probe i'
