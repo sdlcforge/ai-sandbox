@@ -11,12 +11,14 @@ phases:
           slug: fix-shellspec-example-doc
           title: Fix Shellspec Example Doc
           path: phase-01-cli-sanity-leftovers/001-fix-shellspec-example-doc.md
-          done: false
+          done: true
           tier: haiku-med
+          digest: Fixed CLAUDE.md line 30 shellspec targeted-run form to --example '*pattern*'; only occurrence; validated.
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/cli-sanity-leftovers-01-001
+            commit:
+                - 594e347
+            merge: 4492499ede2c143b0f13c1be5880abde1c67162c
         - number: 2
           slug: resolve-name-kind-profile-fallback
           title: Resolve Name Kind Profile Fallback
@@ -31,11 +33,13 @@ phases:
           slug: help-parity-short-flags
           title: Help Parity Short Flags
           path: phase-01-cli-sanity-leftovers/003-help-parity-short-flags.md
-          done: false
+          done: true
           tier: haiku-med
+          digest: Added help_parity_spec short-flag example with token-bounded match for -h -q -v -y (excl. -D); lint and spec pass.
           git:
-            branch: null
-            commit: []
+            branch: plan/cli-sanity-leftovers-01-003
+            commit:
+                - "9284e21"
             merge: null
         - number: 4
           slug: clean-images-and-version-hardening
