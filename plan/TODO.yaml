@@ -16,7 +16,8 @@ phases:
           digest: Fixed CLAUDE.md line 30 shellspec targeted-run form to --example '*pattern*'; only occurrence; validated.
           git:
             branch: plan/cli-sanity-leftovers-01-001
-            commit: []
+            commit:
+                - 594e347
             merge: null
         - number: 2
           slug: resolve-name-kind-profile-fallback
