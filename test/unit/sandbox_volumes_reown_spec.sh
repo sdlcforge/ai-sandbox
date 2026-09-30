@@ -308,6 +308,7 @@ EOF
       The output should include 'is a stable, greppable format'
       The output should include 'It never chowns symlinks (their mode is'
       The output should include 'any group/other bit'
+      The output should include 'Roughly 2x faster on a large'
     End
 
     It 'accepts --owner-only given twice'
