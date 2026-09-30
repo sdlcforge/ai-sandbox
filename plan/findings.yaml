@@ -27,6 +27,15 @@ items:
         - plan/phase:tolerant-scoped-reown
         - effort:unspecified
       text: '[phase-review security-002, sandbox-volumes _reown_walk ~lines 339-346] The terminal sample of other-error lines strips only C0 controls and DEL (`tr -d ''\000-\010\013-\037\177''` under LC_ALL=C). High bytes are not stripped, including UTF-8 encoded C1 controls (0xC2 0x80-0x9F, e.g. CSI as 0xC2 0x9B) and raw 0x9B on 8-bit terminals, which some terminals honour as escape introducers; newline is preserved, so a filename containing a newline can inject a fake status-looking line (e.g. ''sandbox-volumes: warn: ...''). ESC is correctly removed and the 300-char cut precedes the strip. Recommendation: use an allowlist such as `LC_ALL=C tr -c ''[:print:]\n'' ''?''` (or `tr -cd ''[:print:]''`) and print each captured line with an explicit prefix so embedded newlines cannot fake a status line; add a unit example with a C1 byte and an embedded newline.'
+    - title: reown exit 0 hides sudo/other failures
+      id: oOSX
+      date: "2026-09-29"
+      tags:
+        - type:bug
+        - priority:medium
+        - plan/phase:tolerant-scoped-reown
+        - effort:unspecified
+      text: '[phase-review security-003 + correctness-004, sandbox-volumes _reown_walk ~lines 328-372] `reown` always exits 0 after argument validation (deliberate ''partial failure is normal against a live host tree'' contract). A failure of `sudo` itself (e.g. ''a password is required'') lands in the other-error count as one line and still exits 0 with a summary reading ''0 skipped, 1 other error(s)''; callers and scripts cannot detect a failed reown, and the mirrored-identity uid gate relies on this ownership fix. This is wider than before now that stale/EIO failures are classified and silenced. There is also an unreported case: a silent nonzero find_rc with skipped>0 warns nothing. Recommendation: keep exit 0 for vanished-origin only; return a distinct nonzero status or at least print a machine-greppable summary line/marker when other>0 or when sudo/find could not run at all (detect find_rc!=0 with a sudo-prefixed first line); also warn when find_rc!=0 and every stderr line was classified as skipped. Decide the contract explicitly and update usage() and the spec.'
 closed:
     - id: WyQl
       title: 06-overlay-playground unmounts :ro base bind
