@@ -45,16 +45,6 @@ items:
         - effort:small
         - plan/phase:firewall-enforcement
       text: '[phase-01-firewall-enforcement/001-author-failing-egress-test.md] Design note: only the disallowed-host probe in the new firewall test is gated by AI_SANDBOX_SKIP_EGRESS_NET; the new allowed-host-reachable probe is also network-dependent but has no opt-out, unlike the existing SSH-auth test''s pattern. Worth reconsidering if a genuinely network-isolated CI runner is ever used. (test/integration/container_spec.sh)'
-    - title: shellspec on this machine reads `-e` as an en
-      id: 10Xb
-      date: "2026-09-28"
-      tags:
-        - type:documentation
-        - plan/phase:cli-sanity
-        - plan/slug:cli-sanity
-        - priority:medium
-        - effort:small
-      text: shellspec on this machine reads `-e` as an environment option, so task docs' suggested `-e 'pattern'` runs the whole ~365s file; use `--example '*pattern*'` for a truly targeted run. Later task docs using `-e` (plan/phase-01-cli-sanity) will be equally slow.
     - title: With docker absent, parse_options -> resolve_
       id: 9zU3
       date: "2026-09-28"
