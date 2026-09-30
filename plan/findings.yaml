@@ -1,14 +1,5 @@
 version: 2
-items:
-    - title: Deny examples copy-pasted four times
-      id: bVJ6
-      date: "2026-09-30"
-      tags:
-        - type:optimization
-        - priority:low
-        - effort:small
-        - plan/phase:firewall-test-hardening
-      text: '[phase review, suggestion] test/integration/drift_consent_regression_spec.sh: the three-line default-deny example body is copy-pasted in four blocks and adds roughly 20-25 s of curl timeouts to an integration run. Optionally fold it into a shared helper. Cold path; no action required.'
+items: []
 closed:
     - id: hktT
       title: Firewall deny probes can pass vacuously
@@ -24,4 +15,9 @@ closed:
       title: rn deny probe may flake on shared IPs
       disposition: promoted
       ref: ryWU
+      date: "2026-09-30"
+    - id: bVJ6
+      title: Deny examples copy-pasted four times
+      disposition: dismissed
+      reason: Cold-path test duplication and ~20-25s of timeouts; reviewer stated no action required.
       date: "2026-09-30"
