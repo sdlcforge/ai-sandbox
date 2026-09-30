@@ -45,16 +45,6 @@ items:
         - effort:small
         - plan/phase:firewall-enforcement
       text: '[phase-01-firewall-enforcement/001-author-failing-egress-test.md] Design note: only the disallowed-host probe in the new firewall test is gated by AI_SANDBOX_SKIP_EGRESS_NET; the new allowed-host-reachable probe is also network-dependent but has no opt-out, unlike the existing SSH-auth test''s pattern. Worth reconsidering if a genuinely network-isolated CI runner is ever used. (test/integration/container_spec.sh)'
-    - title: With docker absent, parse_options -> resolve_
-      id: 9zU3
-      date: "2026-09-28"
-      tags:
-        - type:bug
-        - plan/phase:cli-sanity
-        - plan/slug:cli-sanity
-        - priority:low
-        - effort:small
-      text: With docker absent, parse_options -> resolve_name_kind classes a profile name as an instance (instance_exists returns 2), so `ai-sandbox <profile-name> detail` reports missing docker instead of using the profile-kind short-circuit; pre-existing, could be avoided by not depending on docker in resolve_name_kind when the docker CLI is absent.
     - title: help_parity_spec covers long flags only; shor
       id: 8rIb
       date: "2026-09-28"
