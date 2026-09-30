@@ -1,14 +1,5 @@
 version: 2
 items:
-    - title: reown error sample leaks C1/newline bytes
-      id: UvoJ
-      date: "2026-09-29"
-      tags:
-        - type:security
-        - priority:low
-        - effort:small
-        - plan/phase:tolerant-scoped-reown
-      text: '[phase-review security-002, sandbox-volumes _reown_walk ~lines 339-346] The terminal sample of other-error lines strips only C0 controls and DEL (`tr -d ''\000-\010\013-\037\177''` under LC_ALL=C). High bytes are not stripped, including UTF-8 encoded C1 controls (0xC2 0x80-0x9F, e.g. CSI as 0xC2 0x9B) and raw 0x9B on 8-bit terminals, which some terminals honour as escape introducers; newline is preserved, so a filename containing a newline can inject a fake status-looking line (e.g. ''sandbox-volumes: warn: ...''). ESC is correctly removed and the 300-char cut precedes the strip. Recommendation: use an allowlist such as `LC_ALL=C tr -c ''[:print:]\n'' ''?''` (or `tr -cd ''[:print:]''`) and print each captured line with an explicit prefix so embedded newlines cannot fake a status line; add a unit example with a C1 byte and an embedded newline.'
     - title: reown exit 0 hides sudo/other failures
       id: oOSX
       date: "2026-09-29"
@@ -88,6 +79,11 @@ closed:
       date: "2026-09-30"
     - id: dkna
       title: reown errno match unanchored; hides failures
+      disposition: fixed
+      ref: phase-06-remediation-02/001-harden-reown-stderr-reducer.md
+      date: "2026-09-30"
+    - id: UvoJ
+      title: reown error sample leaks C1/newline bytes
       disposition: fixed
       ref: phase-06-remediation-02/001-harden-reown-stderr-reducer.md
       date: "2026-09-30"
