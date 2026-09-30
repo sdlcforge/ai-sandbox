@@ -55,3 +55,10 @@ Resolves followup: **`WSwH` items (d), (e)**. Together with task 004, this close
 - `make/97-test.destructive.mk`, the project's interactive confirmation gate for destructive specs.
 - `src/utils.sh`, `confirm_stop_running()` and `confirm_clean_all_images()`
 - `src/kill-local.sh`, the confirmation flow in `kill_local_ai()`
+
+## Status
+
+- Outcome: succeeded (2026-09-30).
+- (d) `README.md`: added a "Confirmation without a TTY" paragraph under the Flags table. Verbs named match the `confirm_stop_running()` call sites (`src/index.sh` stop/delete/clean; `src/utils.sh` start consent gate for config-changing restart/recreate).
+- (e) User approved the destructive run in the dispatch prompt. `make build && shellspec test/destructive/clean_spec.sh`: `2 examples, 0 failures`; `docker images ai-sandbox` count afterwards: 0. Log: `.flow/validation-logs/03-destructive-clean.log`.
+- No code or spec changes; lint/unit not re-run (README-only).
