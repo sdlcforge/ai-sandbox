@@ -46,3 +46,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 5
+          slug: document-confirmation-asymmetry-and-run-destructive-clean
+          title: Document Confirmation Asymmetry And Run Destructive Clean
+          path: phase-01-cli-sanity-leftovers/005-document-confirmation-asymmetry-and-run-destructive-clean.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
