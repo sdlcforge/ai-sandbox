@@ -399,7 +399,9 @@ summary line, not the exit status); non-zero for a usage error (an
 unknown flag, more than one `<path>`, or a `<path>` given when no volumes are
 registered), a bad `<path>`, an explicitly named volume that does not
 qualify, passwordless `sudo` being unusable, or the walk's diagnostics being
-unreadable.
+unreadable. The diagnostics check runs after the chown walk has already run;
+in the no-path form it exits `1` and the remaining volumes are not walked (the
+mount-parent pass has already run by then).
 
 From the host you can reach the same tool through the launcher:
 
