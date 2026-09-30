@@ -18,7 +18,7 @@ phases:
             branch: plan/static-playground-overlay-hardening-01-001
             commit:
                 - a1a0648
-            merge: null
+            merge: 4981a7f6cba8f2082c0df92f974f069e58d152f9
         - number: 2
           slug: reown-residuals
           title: Close Sandbox Volumes Reown Residuals
