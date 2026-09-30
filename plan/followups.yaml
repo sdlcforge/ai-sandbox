@@ -81,16 +81,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: shellspec on this machine reads `-e` as an environment option, so task docs' suggested `-e 'pattern'` runs the whole ~365s file; use `--example '*pattern*'` for a truly targeted run. Later task docs using `-e` (plan/phase-01-cli-sanity) will be equally slow.
-    - title: Non-usage `exit 1` sites (e.g. src/index.sh ~
-      id: TIdT
-      date: "2026-09-28"
-      tags:
-        - type:ambiguity
-        - plan/phase:cli-sanity
-        - plan/slug:cli-sanity
-        - priority:unspecified
-        - effort:unspecified
-      text: Non-usage `exit 1` sites (e.g. src/index.sh ~line 88 `kill_local_ai || exit 1`) intentionally left at 1 as general runtime failure or declined confirmation per task scope.
     - title: With docker absent, parse_options -> resolve_
       id: 9zU3
       date: "2026-09-28"
