@@ -18,7 +18,7 @@ phases:
             branch: plan/cli-sanity-leftovers-01-001
             commit:
                 - 594e347
-            merge: null
+            merge: 4492499ede2c143b0f13c1be5880abde1c67162c
         - number: 2
           slug: resolve-name-kind-profile-fallback
           title: Resolve Name Kind Profile Fallback
