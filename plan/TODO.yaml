@@ -67,7 +67,7 @@ phases:
             branch: plan/static-playground-uid-fix-03-001
             commit:
                 - 4aeeafc
-            merge: null
+            merge: 16b81218a1adb18f7d76ddead5758cf89cf5cc2a
         - number: 2
           slug: document-playground-reown
           title: Document Playground Reown In The README
