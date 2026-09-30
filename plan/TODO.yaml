@@ -147,7 +147,8 @@ phases:
             - cRXO
           git:
             branch: plan/static-playground-uid-fix-06-001
-            commit: []
+            commit:
+                - a4995b7
             merge: null
         - number: 2
           slug: settle-reown-exit-contract-and-polish
