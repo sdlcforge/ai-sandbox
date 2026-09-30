@@ -59,7 +59,7 @@ phases:
           slug: document-confirmation-asymmetry-and-run-destructive-clean
           title: Document Confirmation Asymmetry And Run Destructive Clean
           path: phase-01-cli-sanity-leftovers/005-document-confirmation-asymmetry-and-run-destructive-clean.md
-          done: false
+          done: true
           tier: sonnet-med
           digest: README paragraph documents no-TTY confirmation asymmetry; approved destructive clean_spec.sh run passed 2/2 and removed all 11 ai-sandbox:* images (rebuild needed on next start).
           git:
