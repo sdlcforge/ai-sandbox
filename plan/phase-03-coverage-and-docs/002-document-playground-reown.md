@@ -38,3 +38,10 @@ architectural_impact: false
 
 - [Design note](../notes/static-playground-ownership-design.md)
 - README sections "Config isolation", "Inspecting and syncing overlay volumes", "Playground isolation"
+
+## Status
+
+- Outcome: succeeded (2026-09-29).
+- `README.md` "Playground isolation" and `sandbox-volumes` sections rewritten against the shipped `usage()` text (exit contract, summary line, `--owner-only`, no-path form skipping playground, scoped playground form, recreate requirement, caveats). Stale `XZgW` / "unfixed" / "refuses" text removed.
+- Validation: `grep XZgW README.md` empty; `make lint` clean.
+- Files: [README.md](../../README.md)

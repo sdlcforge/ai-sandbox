@@ -342,8 +342,10 @@ sandbox-volumes sync --match-container ~/.config/gh
 sandbox-volumes sync --match-container --delete --dry-run ~/.config/gh
 
 # Re-run the boot-time ownership pass on demand (uses passwordless sudo)
-sandbox-volumes reown                             # every qualifying overlay
+sandbox-volumes reown                             # every qualifying overlay except playground
 sandbox-volumes reown ~/.config/gh                # scope to one subpath
+sandbox-volumes reown ~/playground/my-repo        # scope to one playground subtree
+sandbox-volumes reown --owner-only ~/playground/my-repo   # only the unreadable entries
 ```
 
 There is no default bidirectional sync — you always pick a direction.
@@ -354,18 +356,47 @@ All paths can be a subpath within an overlay (not just the mount root), so
 you can scope operations tightly. Invalid paths (not under any registered
 volume) are rejected with a clear error.
 
-`reown [<path>]` re-runs the boot-time ownership pass described in
-[Config isolation](#config-isolation) on demand — for a host file created
-under a registered volume after the container already booted, without
-recreating the container. With no `<path>` it walks every registered
-volume; with one, it scopes to that subtree like `status`/`diff`/`sync` do.
-It requires the same passwordless `sudo` `sync --match-container` already
-uses, and it refuses — naming the volume and the reason — on any overlay
-not mounted `metacopy=on`, since chowning one would copy file data into the
-upper and freeze read-through instead of fixing ownership. That gate is
-also why `reown` never touches the `playground` overlay from
-[Playground isolation](#playground-isolation): that overlay isn't mounted
-`metacopy=on`, deliberately (tracked as `ai-sandbox` followup `XZgW`).
+`reown [--owner-only] [<path>]` re-runs the boot-time ownership pass
+described in [Config isolation](#config-isolation) on demand — for a host
+file created under a registered volume after the container already booted,
+without recreating the container. It requires the same passwordless `sudo`
+`sync --match-container` already uses, and it only acts on an overlay
+mounted `metacopy=on`, since chowning one mounted otherwise would copy file
+data into the upper and freeze read-through instead of fixing ownership.
+The walk uses `find` with `chown -h`, so symlinks are never followed.
+
+- **No `<path>`**: reowns every registered volume whose overlay is mounted
+  `metacopy=on` and skips the rest. The `playground` volume is always
+  skipped in this form, because an unscoped walk over it is very slow (see
+  [Playground isolation](#playground-isolation)). The no-path form also
+  reowns any root-owned parent directory Docker auto-created under `$HOME`
+  for a bind mount landing two or more path segments below it (never the
+  mount destination itself).
+- **With a `<path>`**: scopes to that subtree like `status`/`diff`/`sync`
+  do. This is how you reown the playground:
+  `sandbox-volumes reown ~/playground/<repo>`. A `<path>` equal to the
+  playground root is allowed but prints a cost warning.
+- **`--owner-only`**: only chowns entries whose mode grants nothing to
+  group/other — the entries that are unreadable, not merely wrongly owned.
+  It is roughly 2-3x faster on a large tree (measured on a synthetic tree),
+  not an order of magnitude, because every entry is still stat'ed. It never
+  chowns symlinks (their mode is always `0777`) or directories that grant
+  any group/other bit. Without the flag, everything under `<path>` is
+  chowned.
+- **Vanished origins**: an overlay entry whose origin no longer exists on
+  the host (`ESTALE` / `EIO`, typical for a git worktree created and removed
+  since) is skipped and counted, not reported one by one.
+
+Each run ends with one stable, greppable summary line:
+
+```text
+sandbox-volumes: reown <name> (<path>) -> owner <u>[ [owner-only]]: N skipped (vanished origin), M other error(s)
+```
+
+Exit status: `0` when the walk ran (per-entry failures are reported in the
+summary line, not the exit status); non-zero for a bad `<path>`, an
+explicitly named volume that does not qualify, or passwordless `sudo` being
+unusable.
 
 From the host you can reach the same tool through the launcher:
 
@@ -408,17 +439,39 @@ overlay upper layer that's discarded with the container. Host
 - Reads pass through to the host for files the container hasn't touched, so
   host edits during a session are still visible for untouched files.
 
-**Known limitation:** the same host-ownership defect
-[Config isolation](#config-isolation) fixes for `~/.config` remains
-**unfixed** here — no boot-time ownership pass runs for
-`--static-playground`, so a host file under `~/playground` can still
-present as `uid=0` inside the container. This is deliberate: a full
-recursive `chown` over a typical `~/playground` tree measured ~11 min cold
-/ ~3.5 min warm over a 25 GB / 2.1M-file tree, with 1.3 GB of overlay
-metadata and tens of thousands of `EIO`/`ESTALE` failures against a live
-tree — disqualifying for an unconditional boot-time pass. Tracked as
-`ai-sandbox` followup `XZgW`; `sandbox-volumes reown` also refuses against
-this overlay, by the same `metacopy=on` gate described above.
+**Host ownership.** The same host-ownership defect
+[Config isolation](#config-isolation) fixes for `~/.config` applies here: a
+host file under `~/playground` can present as `uid=0` inside the container,
+so a `0600` file is unreadable. The playground overlay is mounted
+`metacopy=on`, which makes a later chown metadata-only, but **no boot-time
+ownership pass runs** for `--static-playground`. A full recursive `chown`
+over a typical `~/playground` tree measured ~11 min cold / ~3.5 min warm
+over a 25 GB / 2.1M-file tree, with 1.3 GB of overlay metadata and tens of
+thousands of `EIO`/`ESTALE` failures against a live tree — disqualifying for
+an unconditional boot-time pass.
+
+The remedy is explicit and path-scoped. Inside the container, reown just the
+subtree you are about to work in:
+
+```sh
+sandbox-volumes reown ~/playground/<repo>
+sandbox-volumes reown --owner-only ~/playground/<repo>   # only unreadable entries
+```
+
+Scope it to the subtree you need; the whole-playground walk measured ~11
+minutes cold, so reowning the whole tree is not recommended, and the no-path
+form `sandbox-volumes reown` deliberately skips the `playground` volume.
+`--owner-only` narrows the chown to entries a group/other mode does not
+cover, roughly 2-3x faster on a synthetic tree. See
+[`sandbox-volumes`](#inspecting-and-syncing-overlay-volumes-sandbox-volumes)
+for the exit status and summary line. Caveats:
+
+- An instance created before this change was mounted without `metacopy=on`;
+  recreate the container so the playground overlay mounts with it (`reown`
+  has nothing to act on until then).
+- A host file created after a `reown` needs another `reown`.
+- The atomic rename-replace and stale-cached-size caveats listed under
+  [Config isolation](#config-isolation) apply to the playground overlay too.
 
 ```sh
 ai-sandbox enter --static-playground
