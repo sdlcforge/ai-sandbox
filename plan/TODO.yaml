@@ -23,11 +23,13 @@ phases:
           slug: reown-residuals
           title: Close Sandbox Volumes Reown Residuals
           path: phase-01-overlay-hardening/002-reown-residuals.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: 'Anchored reown reducer awk skip rule to find:/chown: prefixes (verified against real stderr in an ubuntu container); reducer comment and docs corrected; diagnostics-guard consequence documented; sudo -n check moved to just before first sudo use; control bytes stripped from printed name/target; unit spec extended (46 examples); full unit suite passes (1199). Integration ownership spec run deferred to manager. Resolves 83yl.'
           git:
-            branch: null
-            commit: []
+            branch: plan/static-playground-overlay-hardening-01-002
+            commit:
+                - a84667d
             merge: null
         - number: 3
           slug: ownership-spec-robustness
