@@ -1373,9 +1373,13 @@ The design points:
 - **Owner and privilege.** The owner (`HOST_USER`, falling back to
   `id -un`) is computed before escalating with `sudo`, since evaluating it
   on the `sudo` side would resolve to `root` and silently reown the tree to
-  root. `sudo -n true` is checked first: without usable passwordless sudo
-  every chown would fail and, given the exit contract below, the run would
-  look like a success, so it is a hard failure instead.
+  root. `sudo -n true` is checked just before the first sudo use on each
+  path, after argument and path validation and the metacopy gate (scoped
+  form, immediately before `_reown_walk`) or immediately before the
+  mount-parent pass (no-path form), so a bad `<path>` or a non-qualifying
+  volume reports its own error rather than a sudo one. Without usable
+  passwordless sudo every chown would fail and, given the exit contract
+  below, the run would look like a success, so it is a hard failure instead.
 - **Walk (`_reown_walk()`).** `find <target> -xdev -exec chown -h
   <owner>:<owner> {} +`, not `chown -Rh`: the recursive form gives no way to
   keep going quietly past a vanished-origin stub and emits one stderr line
@@ -1390,14 +1394,23 @@ The design points:
   cache state and is not stable across setups: `EIO` ("Input/output
   error"), `ESTALE` ("Stale file handle"), or, on a data read, `ENOENT`.
   The reducer accepts both chown-time errno texts (`EIO` and `ESTALE`) and
-  counts a line as a skip only when one of the two is its exact
-  trailing message (optionally followed by uutils' ` (os error N)`), so a
-  filename that merely contains the text, or a continuation line from a
-  name with an embedded newline, is an *other* error. Everything else is
+  counts a line as a skip only when it starts with a known tool prefix
+  (`find: ` or `chown: `) and ends with one of the two as its exact trailing
+  message (optionally followed by uutils' ` (os error N)`), so a filename
+  that merely contains the text, or a bare continuation fragment (no tool
+  prefix) of a name with an embedded newline, is an *other* error, and the
+  fragments of the real diagnostic still count as other errors. The reducer
+  is line-oriented, however, so a host filename with embedded newlines can
+  still carry an interior line that looks like a complete
+  `chown: ...: Stale file handle` diagnostic and counts as a skip: the
+  skipped/other counts and the sample are **advisory** under adversarial
+  filenames. Everything else is
   counted as an other error; up to five sample lines are kept, each cut to
   300 bytes and reduced to printable ASCII (entry names come from the host
   tree and the sample goes to a terminal), then printed behind a fixed
-  two-space prefix with `... and N more`.
+  two-space prefix with `... and N more`. The volume name and target printed
+  in the summary line and warnings have C0 control bytes and DEL replaced with
+  `?` (not the printable-ASCII allowlist, so UTF-8 names stay intact).
 - **Exit contract and summary line.** Per-entry failures, skipped or
   other, exit 0, matching the boot pass's "a partial failure against a live
   host tree is normal" contract; the outcome is reported in one stable,
@@ -1407,7 +1420,10 @@ The design points:
   a usage error (an unknown flag, more than one `<path>`, or a `<path>`
   given when no volumes are registered), a bad `<path>`, an explicitly named
   volume that does not qualify (not `metacopy=on`), unusable passwordless
-  sudo, or unreadable walk diagnostics.
+  sudo, or unreadable walk diagnostics. The diagnostics guard is a hard
+  failure that fires after the chown walk has already run; in the no-path
+  form it exits 1 and the remaining volumes are not walked (the mount-parent
+  pass precedes the volume loop, so it has already run).
 - **`--owner-only`.** Adds `! -perm /077`, so only entries whose mode grants
   nothing to group/other are chowned — the ones that are unreadable, not
   merely wrongly owned. It never chowns symlinks (their mode is always
@@ -1492,9 +1508,11 @@ the stage keeps an exact O(1) marker, `.metacopy-used`, a sibling of
 2. After `metacopy=on` is accepted, the topmost `findmnt --target` row must
    report `metacopy=on`. Otherwise the stage unmounts its own overlay —
    once, tracked by a `MOUNTED` flag so the umount can never run after a
-   rejected mount and strip the compose `:ro` base bind — and confirms the
-   target no longer reports an `overlay` fstype (if it still does, it leaves
-   it alone and exits 0 rather than mount over it).
+   rejected mount and strip the compose `:ro` base bind — and confirms it is
+   gone only if `umount` exited 0, `findmnt` reports a non-empty topmost row,
+   and that row is not this stage's own overlay (an `overlay` fstype carrying
+   its `upperdir=`); otherwise it leaves the target alone and exits 0 rather
+   than mount over it.
 3. If `metacopy=on` did not take effect and the marker **pre-existed**, the
    upper may hold stubs, so the plain retry is refused: the stage warns,
    mounts nothing, and `~/playground` stays the read-only host view.
@@ -1509,7 +1527,7 @@ carries the compose `:ro` virtiofs base bind when the stage runs, so after
 the overlay mounts, two mounts are stacked at `~/playground`, and
 `findmnt --target` lists both, oldest first. Both `_overlay_is_metacopy()`
 and this stage's checks therefore read the topmost row (`| tail -n1`) — the
-options check and the post-umount fstype check alike; reading the first row
+options check and the post-umount confirmation alike; reading the first row
 would see `virtiofs` and make `reown` refuse the playground on every real
 instance.
 
