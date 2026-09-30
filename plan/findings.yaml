@@ -1,14 +1,5 @@
 version: 2
 items:
-    - title: architecture.md cites removed MOUNTED flag
-      id: A84c
-      date: "2026-09-30"
-      tags:
-        - type:documentation
-        - priority:low
-        - effort:small
-        - plan/phase:overlay-hardening
-      text: '[phase review, minor, high confidence] docs/architecture.md ~lines 1508-1511: mount-ladder item 2 still says the umount runs "once, tracked by a MOUNTED flag so the umount can never run after a rejected mount". The guard was removed; MOUNTED=0 is now write-only (with a shellcheck SC2034 disable) and the script comment says the arm''s structure enforces the invariant. Reword to say the umount sits inside the arm reached only after this stage''s own mount succeeded, and make the matching tweak to the "(MOUNTED=1)" parenthetical in the script''s header comment (06-overlay-playground ~lines 61-63).'
     - title: ESC-byte reown spec can pass vacuously
       id: tuml
       date: "2026-09-30"
@@ -59,4 +50,9 @@ closed:
       title: Unmount check assumes findmnt upperdir format
       disposition: promoted
       ref: 8DUO
+      date: "2026-09-30"
+    - id: A84c
+      title: architecture.md cites removed MOUNTED flag
+      disposition: promoted
+      ref: A84c
       date: "2026-09-30"
