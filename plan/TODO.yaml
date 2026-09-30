@@ -138,15 +138,17 @@ phases:
           slug: harden-reown-stderr-reducer
           title: Classify And Sanitize Reown Stderr In One Bounded Pass
           path: phase-06-remediation-02/001-harden-reown-stderr-reducer.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: '_reown_walk now streams find stderr through a single LC_ALL=C awk reducer (no temp file, O(1) storage, status via PIPESTATUS): a line is a vanished-origin skip only if it ends in '': (Stale file handle|Input/output error)( (os error N))?'', everything else is an other error; first 5 other lines kept, cut to 300 bytes, every byte outside printable ASCII becomes ''?'', printed with a fixed prefix so no sample line can start with ''sandbox-volumes:''. Summary line and exit-0 behaviour unchanged. Reown spec now 29 examples, green on bash 5 and 3.2; make lint and make test.unit green (1175 examples).'
           findings:
             - dkna
             - UvoJ
             - cRXO
           git:
-            branch: null
-            commit: []
+            branch: plan/static-playground-uid-fix-06-001
+            commit:
+                - a4995b7
             merge: null
         - number: 2
           slug: settle-reown-exit-contract-and-polish
