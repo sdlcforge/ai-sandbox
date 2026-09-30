@@ -5,4 +5,14 @@ phases:
     - number: 1
       slug: overlay-hardening
       title: Static Playground Overlay Hardening
-      tasks: []
+      tasks:
+        - number: 1
+          slug: overlay-unmount-confirmation
+          title: Tighten Overlay Unmount Confirmation And Metacopy Spec
+          path: phase-01-overlay-hardening/001-overlay-unmount-confirmation.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
