@@ -4,3 +4,5 @@ plans:
       status: working
     - slug: cli-sanity-leftovers
       status: working
+    - slug: firewall-integration-test-hardening
+      status: working
