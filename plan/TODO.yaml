@@ -5,4 +5,14 @@ phases:
     - number: 1
       slug: firewall-test-hardening
       title: Firewall Integration Test Hardening
-      tasks: []
+      tasks:
+        - number: 1
+          slug: gate-allowed-host-egress-probes
+          title: Gate Allowed-Host Egress Probes
+          path: phase-01-firewall-test-hardening/001-gate-allowed-host-egress-probes.md
+          done: false
+          tier: haiku-med
+          git:
+            branch: null
+            commit: []
+            merge: null
