@@ -184,7 +184,7 @@ phases:
           slug: fix-reown-doc-and-string-inaccuracies
           title: Fix False And Stale Reown Doc And Hint Wording
           path: phase-07-remediation-03/001-fix-reown-doc-and-string-inaccuracies.md
-          done: false
+          done: true
           tier: sonnet-med
           digest: 'Fixed doc and string inaccuracies: README says the playground overlay upper persists on the playground-overlay named volume (removed by delete/clean); architecture.md vanished-origin errno wording is cache-state dependent (not a fixed cold/aged mapping); exit-contract prose in README, architecture.md and usage() now lists usage errors, bad path, non-qualifying volume, unusable sudo and unreadable diagnostics; stale ''2-3x'', ''no metacopy at all'' and temporal ''before that mount option'' phrases removed; ~/.config limitations list gained the directory-listing-cache bullet. Wording only, no behaviour change; reown spec 42/0, make lint and make test.unit (1191 examples) green.'
           findings:
