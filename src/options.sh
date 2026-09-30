@@ -192,15 +192,19 @@ function compute_reserved_names() {
 #
 # instance_exists() returns 2 (rather than the falsy 1) when the underlying
 # `docker ps` query itself failed -- i.e. Docker is unreachable, not "no such
-# container". When that happens we cannot tell instance from unknown, so we
-# do NOT fall through to profile_exists()/"unknown": doing so would let a
-# perfectly ordinary instance name get hard-rejected by parse_options()'s
+# container". When that happens we cannot confirm an instance, but
+# profile_exists() is filesystem-only and therefore safe to consult without
+# Docker: a name matching a profile resolves to "profile", so that
+# `<profile> detail`/`delete` reach src/index.sh's Docker-free profile-kind
+# short-circuit instead of failing the Docker preflight. Anything else still
+# falls back to "instance" rather than "unknown": returning "unknown" would let
+# a perfectly ordinary instance name get hard-rejected by parse_options()'s
 # Phase 3.5 verb-gating before the pre-existing Docker-preflight/auto-start
 # logic in src/index.sh (or `detail`'s documented tolerance of a down daemon)
-# ever gets a chance to run. Instead, treat the name as a plausible instance
-# -- matching this function's pre-verb-gating behavior, where any name was
-# simply assumed to be an instance and let downstream Docker calls sort it
-# out. See Bug 1 in the phase-02-profiles-resource follow-up review.
+# ever gets a chance to run. Treating it as a plausible instance matches this
+# function's pre-verb-gating behavior, where any name was simply assumed to be
+# an instance and let downstream Docker calls sort it out. See Bug 1 in the
+# phase-02-profiles-resource follow-up review.
 function resolve_name_kind() {
     local name="${1:-}"
     local instance_rc
@@ -211,7 +215,11 @@ function resolve_name_kind() {
         return 0
     fi
     if [ "${instance_rc}" -eq 2 ]; then
-        echo "instance"
+        if profile_exists "${name}"; then
+            echo "profile"
+        else
+            echo "instance"
+        fi
         return 0
     fi
     if profile_exists "${name}"; then
@@ -961,14 +969,14 @@ function parse_options() {
     # global / bare per-instance command word). Runs after Phase 3 so CMD
     # reflects any promotion of a command word pushed past a leading flag.
     #
-    # Note: SANDBOX_NAME_KIND = "instance" here also covers the "Docker was
-    # unreachable" case (resolve_name_kind() falls back to "instance" rather
-    # than "unknown" when it can't ask docker -- see Bug 1 in the
-    # phase-02-profiles-resource follow-up review), so no special-casing is
-    # needed in this gate: an unreachable-docker name is simply allowed
-    # through unrestricted, same as a confirmed instance, and the downstream
-    # Docker-preflight/auto-start logic in src/index.sh decides what happens
-    # next.
+    # Note: when Docker was unreachable, resolve_name_kind() returns "profile"
+    # for a name matching a profile (profile_exists() is filesystem-only) and
+    # otherwise falls back to "instance" rather than "unknown" (see Bug 1 in
+    # the phase-02-profiles-resource follow-up review). So no special-casing is
+    # needed in this gate: an unreachable-docker profile name is gated like any
+    # profile, and any other name is allowed through unrestricted, same as a
+    # confirmed instance, with the downstream Docker-preflight/auto-start logic
+    # in src/index.sh deciding what happens next.
     if [ -n "${SANDBOX_NAME_KIND}" ]; then
         if [ "${SANDBOX_NAME_KIND}" = "unknown" ]; then
             echo "Error: '${SANDBOX_NAME}' is not a known instance or profile" 1>&2
