@@ -46,3 +46,11 @@ Resolves followup: **`9zU3`**.
 - `src/profiles.sh`, `profile_exists()`
 - `src/utils.sh`, `instance_exists()`, for the rc 0/1/2 contract
 - `src/index.sh`, the profile-kind short-circuit
+
+## Status
+
+- Outcome: succeeded (2026-09-30).
+- `resolve_name_kind()` rc-2 branch now echoes `profile` when `profile_exists` succeeds, else `instance`; comments updated in `src/options.sh` (function header and Phase 3.5 note). Tests added in `test/unit/ai_sandbox_spec.sh` (5 examples, Docker unreachable).
+- Validation: `make lint` passed; `make test.unit` 1196 examples, 0 failures; targeted `--example '*Docker unreachable*'` 5 examples, 0 failures; grep shows rc-2 branch calls `profile_exists`.
+- Reasoning check: Docker-down `ai-sandbox base detail` resolves `SANDBOX_NAME_KIND=profile` in parse_options, before `require_tools docker`/`check_docker`, reaching the index.sh profile-kind short-circuit.
+- No unstubbed existing example was affected (full unit suite passes).

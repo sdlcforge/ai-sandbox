@@ -4983,6 +4983,49 @@ MOCK_DOCKER
       The status should be failure
       The stderr should include 'is not a known instance or profile'
     End
+
+    # Docker unreachable: instance_exists() returns 2 (docker ps failed).
+    stub_docker_down_profile() {
+      docker() { return 1; }
+      profile_exists() { return 0; }
+    }
+    stub_docker_down_not_profile() {
+      docker() { return 1; }
+      profile_exists() { return 1; }
+    }
+
+    It 'resolves a profile name to profile with Docker unreachable, allowing detail'
+      stub_docker_down_profile
+      When call parse_options myprofile detail
+      The variable SANDBOX_NAME_KIND should eq profile
+      The variable CMD should eq detail
+    End
+
+    It 'falls back to instance with Docker unreachable when the name is not a profile'
+      stub_docker_down_not_profile
+      When run parse_options someinstance detail
+      The status should be success
+      The stderr should not include 'is not a known instance or profile'
+    End
+
+    It 'sets SANDBOX_NAME_KIND=instance with Docker unreachable when the name is not a profile'
+      stub_docker_down_not_profile
+      When call parse_options someinstance detail
+      The variable SANDBOX_NAME_KIND should eq instance
+      The variable CMD should eq detail
+    End
+
+    It 'resolve_name_kind echoes profile with Docker unreachable and a matching profile'
+      stub_docker_down_profile
+      When call resolve_name_kind myprofile
+      The output should eq profile
+    End
+
+    It 'resolve_name_kind echoes instance with Docker unreachable and no matching profile'
+      stub_docker_down_not_profile
+      When call resolve_name_kind someinstance
+      The output should eq instance
+    End
   End
 
   Describe 'do_status() — Configuration: display (ai.sandbox.config label decode)'

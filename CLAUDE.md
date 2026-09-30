@@ -27,7 +27,7 @@ make test.integration   # gated by `detail --test-check`
 make qa             # lint + tests
 
 shellspec test/unit/ai_sandbox_spec.sh             # one spec file
-shellspec test/unit/ai_sandbox_spec.sh -e 'pattern' # one example
+shellspec test/unit/ai_sandbox_spec.sh --example '*pattern*' # one example
 ```
 
 `package.json` scripts proxy to `make` targets — note the typo `test.intgeration`; use the Makefile target directly.

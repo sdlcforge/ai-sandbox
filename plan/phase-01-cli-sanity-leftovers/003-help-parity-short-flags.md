@@ -28,3 +28,27 @@ Resolves followup: **`8rIb`**.
 
 - [code grounding notes](../notes/code-grounding.md), "help_parity_spec" section.
 - `src/help.sh`, `print_help()`, where the short flags are documented.
+
+## Status
+
+**Implementation succeeded** — 2026-09-30
+
+**Validation summary:**
+- `make build`: passed
+- `shellspec test/unit/help_parity_spec.sh`: 4 examples, 0 failures
+- `shellspec test/unit/help_parity_spec.sh --example '*short flag*'`: 1 example, 0 failures
+- `make lint`: passed (shellcheck clean)
+- Negative check: confirmed that removing `-y` from help output causes the test to correctly identify it as missing; removing `-v` also correctly detected as missing
+- Diff scope: only `test/unit/help_parity_spec.sh` modified (plus task document status)
+
+**Files modified:**
+- `test/unit/help_parity_spec.sh`
+- `plan/phase-01-cli-sanity-leftovers/003-help-parity-short-flags.md` (status)
+
+**Notes:**
+- Added new `It 'documents every short flag accepted by src/options.sh'` example that mirrors the existing long-flag test
+- Used boundary-aware `grep -Eq` regex to match flags as standalone tokens, avoiding false positives like `-y` matching as a substring in `--yes`
+- Excludes `-D` (removed flag) via case statement, as required
+- Expected checked set verified: `-h`, `-q`, `-v`, `-y` (extracted from options.sh Phase 1/3 case arms)
+- All four short flags are correctly documented in help.sh output
+- Parity comment updated to cover both long and short flags
