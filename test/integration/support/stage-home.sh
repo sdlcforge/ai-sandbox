@@ -104,6 +104,28 @@ set -euo pipefail
 _tmpdir="${TMPDIR:-/tmp}"
 STAGED_HOME="${_tmpdir%/}/ai-sandbox-test-home"
 
+# Guard the fixed, predictable path before any mkdir/write touches it: on a
+# shared host with a world-writable temp dir, another user could pre-create a
+# symlink (or their own directory) here and redirect the fixture -- which is
+# later bind-mounted as the isolated $HOME -- into a location they control.
+# Refuse if the path is a symlink, or exists but is not owned by the invoking
+# user. Owner uid via `stat -c %u` (GNU) with a fallback to `stat -f %u`
+# (BSD/macOS). Residual TOCTOU: the check and the later mkdir/writes are not
+# atomic, so a racing attacker could still swap the path after the check; this
+# guards against pre-planted paths only (see also the concurrency caveat).
+if [ -L "${STAGED_HOME}" ]; then
+  printf 'stage-home.sh: refusing to use %s: it is a symlink\n' "${STAGED_HOME}" >&2
+  exit 1
+fi
+if [ -e "${STAGED_HOME}" ]; then
+  _owner_uid="$(stat -c %u "${STAGED_HOME}" 2>/dev/null || stat -f %u "${STAGED_HOME}" 2>/dev/null || true)"
+  if [ -z "${_owner_uid}" ] || [ "${_owner_uid}" != "$(id -u)" ]; then
+    printf 'stage-home.sh: refusing to use %s: not owned by the invoking user (owner uid: %s)\n' \
+      "${STAGED_HOME}" "${_owner_uid:-unknown}" >&2
+    exit 1
+  fi
+fi
+
 mkdir -p "${STAGED_HOME}/playground/ai-sandbox"
 mkdir -p "${STAGED_HOME}/.claude"
 
