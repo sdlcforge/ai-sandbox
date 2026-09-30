@@ -309,16 +309,23 @@ cmd_sync() {
 # form gives no way to keep going quietly past a vanished-origin stub, and on
 # the playground overlay it emits one stderr line per stub (tens of thousands
 # on a live multi-repo tree). find/chown continue past every failing entry
-# (find exits 1 at the end), so stderr is captured and classified afterwards;
-# the exit status is deliberately ignored, matching the long-standing
-# "partial failure is normal against a live host tree" contract.
+# (find exits 1 at the end), so stderr is streamed through a single-pass awk
+# reducer rather than captured: no temp file to leak on an interrupt, O(1)
+# storage on a tree with tens of thousands of stubs. find's status is taken
+# from PIPESTATUS and, matching the long-standing "partial failure is normal
+# against a live host tree" contract, never fails the walk.
 #
 # Vanished-origin stubs (a metacopy stub whose lower file was deleted on the
 # host, e.g. a git worktree removed by another agent) surface as
 # "Stale file handle" (ESTALE) or "Input/output error" (EIO) depending on
-# kernel/virtiofs cache state. Classify by errno substring, never by
-# full-line match: the image's coreutils are uutils builds that append
-# " (os error N)" to some messages and word others differently.
+# kernel/virtiofs cache state. A line is a skip only when that errno text is
+# its exact trailing message, optionally followed by uutils' " (os error N)"
+# suffix: a filename that merely contains the text, or a continuation line from
+# a name with an embedded newline, is an other error. The reducer runs in the C
+# locale so arbitrary bytes (invalid UTF-8 included) are handled as text, and
+# each kept sample line is cut to 300 bytes then allowlisted to printable ASCII
+# (everything else becomes '?'): entry names come from the host tree and the
+# sample is a terminal sink.
 #
 # Every entry is stat'ed even under --owner-only, so that flag skips the
 # chown (~90% of entries on a typical repo tree) but not the traversal: it
@@ -329,28 +336,54 @@ _reown_walk() {
     local name="$1" target="$2" owner="$3" owner_only="$4"
     local -a perm_filter=()
     [ "$owner_only" = "true" ] && perm_filter=(! -perm /077)
-    local errfile find_rc=0
-    errfile="$(mktemp)" || die "reown: cannot create a temporary file"
+    # Reducer output: line 1 "<skipped> <other>", then up to 5 sanitized
+    # sample lines, then "rc=<find status>" from the subshell.
+    local reduced
     # -xdev: never cross into a nested mount under the target.
-    sudo find "$target" -xdev ${perm_filter[@]+"${perm_filter[@]}"} \
-        -exec chown -h "${owner}:${owner}" {} + 2>"$errfile" || find_rc=$?
+    reduced="$(
+        set +e
+        sudo find "$target" -xdev ${perm_filter[@]+"${perm_filter[@]}"} \
+            -exec chown -h "${owner}:${owner}" {} + 2>&1 >/dev/null |
+            LC_ALL=C awk '
+                length($0) == 0 { next }
+                /: (Stale file handle|Input\/output error)( \(os error [0-9]+\))?$/ { skipped++; next }
+                { other++
+                  if (kept < 5) {
+                      kept++
+                      line = substr($0, 1, 300)
+                      gsub(/[^ -~]/, "?", line)
+                      sample[kept] = line
+                  } }
+                END {
+                    printf "%d %d\n", skipped, other
+                    for (i = 1; i <= kept; i++) print sample[i]
+                }'
+        echo "rc=${PIPESTATUS[0]}"
+    )"
 
-    local total=0 skipped=0 other=0
-    total="$(grep -c . "$errfile" || true)"
-    skipped="$(grep -c -e 'Stale file handle' -e 'Input/output error' "$errfile" || true)"
-    other=$((total - skipped))
+    local counts find_rc skipped other
+    counts="${reduced%%$'\n'*}"
+    skipped="${counts%% *}"
+    other="${counts##* }"
+    find_rc="${reduced##*rc=}"
+    case "$skipped$other$find_rc" in
+        '' | *[!0-9]*) die "reown: could not read the walk's diagnostics" ;;
+    esac
 
     local mode_note=""
     [ "$owner_only" = "true" ] && mode_note=" [owner-only]"
     printf 'sandbox-volumes: reown %s (%s) -> owner %s%s: %s skipped (vanished origin), %s other error(s)\n' \
         "$name" "$target" "$owner" "$mode_note" "$skipped" "$other"
     if [ "$other" -gt 0 ]; then
-        # Bounded sample, control characters stripped: entry names come from
-        # the host tree and this is a terminal sink.
-        local sample
-        sample="$(grep -v -e 'Stale file handle' -e 'Input/output error' "$errfile" |
-            grep . | head -n 5 | cut -c1-300 | LC_ALL=C tr -d '\000-\010\013-\037\177' || true)"
-        printf '%s\n' "$sample" | sed 's/^/  /' >&2
+        # Sample lines were sanitized by the reducer; each is printed on its
+        # own behind a fixed two-space prefix, so none can start a line
+        # `sandbox-volumes:`.
+        local sample_line rest
+        rest="${reduced#*$'\n'}"
+        rest="${rest%$'\n'rc=*}"
+        while IFS= read -r sample_line; do
+            printf '  %s\n' "$sample_line" >&2
+        done <<<"$rest"
         if [ "$other" -gt 5 ]; then
             printf '  ... and %s more\n' "$((other - 5))" >&2
         fi
@@ -358,7 +391,6 @@ _reown_walk() {
     elif [ "$find_rc" -ne 0 ] && [ "$skipped" -eq 0 ]; then
         echo "sandbox-volumes: warn: walk of $target exited $find_rc without diagnostics; continuing" >&2
     fi
-    rm -f "$errfile"
     return 0
 }
 

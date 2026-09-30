@@ -27,3 +27,9 @@ Fixes findings dkna, UvoJ and cRXO from this plan's `plan/findings.yaml`. The wo
 - UvoJ: finding in this plan's `plan/findings.yaml` (C1/newline bytes in the error sample).
 - cRXO: finding in this plan's `plan/findings.yaml` (temp file leak and unbounded capture).
 - `docker/rootfs/usr/local/bin/sandbox-volumes`, `test/unit/sandbox_volumes_reown_spec.sh`
+
+## Status
+
+Outcome: succeeded (2026-09-29). `_reown_walk` now streams find stderr through a single `LC_ALL=C awk` reducer (exact trailing-errno skip match, first 5 other lines cut to 300 bytes and allowlisted to printable ASCII, fixed two-space prefix); no temp file, find status from PIPESTATUS. Added 7 examples (29 total in the spec). Validation: reown spec 29/0 on bash 5.3 and /bin/bash 3.2; `make lint` pass; `make test.unit` 1175 examples, 0 failures.
+
+Files: `docker/rootfs/usr/local/bin/sandbox-volumes`, `test/unit/sandbox_volumes_reown_spec.sh`.
