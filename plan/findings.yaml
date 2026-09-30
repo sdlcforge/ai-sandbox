@@ -18,15 +18,6 @@ items:
         - effort:small
         - plan/phase:overlay-hardening
       text: '[phase review, suggestion, high confidence] test/integration/playground_overlay_ownership_spec.sh ~lines 31-36: the manual-cleanup instruction `rm -rf ~/playground/ai-sandbox-pg-ownership-*` runs against the real $HOME/playground when the spec ran standalone and also matches the fixtures of any concurrent run, the collision the per-run ${instance_name} naming exists to avoid. Scope it to the interrupted run''s instance (e.g. ai-sandbox-<instance>-{probe,outside,write-probe}) or add "only when no other run is active".'
-    - title: PLAYGROUND_VOLUME spec misses unquoted forms
-      id: 6f0V
-      date: "2026-09-30"
-      tags:
-        - type:enhancement
-        - priority:low
-        - effort:small
-        - plan/phase:overlay-hardening
-      text: '[phase review, suggestion, medium confidence] test/unit/sandbox_volumes_reown_spec.sh ~lines 250-261: the reworked ''uses a single PLAYGROUND_VOLUME constant'' example detects only the double-quoted literal "playground" in non-comment lines; an unquoted case arm (`playground)`), an unquoted `= playground` or a single-quoted ''playground'' comparison would pass. Add a second non-comment-line grep for those forms (allowing message strings) or note the limitation in the example''s comment. Not a regression versus the old check.'
 closed:
     - id: 8DUO
       title: Unmount check assumes findmnt upperdir format
@@ -47,4 +38,9 @@ closed:
       title: ESC-byte reown spec can pass vacuously
       disposition: promoted
       ref: tuml
+      date: "2026-09-30"
+    - id: 6f0V
+      title: PLAYGROUND_VOLUME spec misses unquoted forms
+      disposition: promoted
+      ref: 6f0V
       date: "2026-09-30"
