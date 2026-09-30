@@ -22,10 +22,10 @@ items:
       id: 1LFz
       date: "2026-09-30"
       tags:
-        - type:ambiguity
+        - type:documentation
+        - priority:low
+        - effort:small
         - plan/phase:doc-updates
-        - priority:unspecified
-        - effort:unspecified
       text: 'Three stale strings remain because the task scope allowed only specific edits: (1) sandbox-volumes ~line 357 comment still says ''roughly 2-3x faster''; (2) README ~line 298 (~/.config limitations) still says ''no metacopy at all on today''s shipping configuration''; (3) PLAYGROUND_RECREATE_HINT (sandbox-volumes ~line 39) uses the temporal phrase ''created before that mount option was supported''. Also the ~/.config section of docs/architecture.md does not mention the overlayfs directory-listing-cache caveat, which applies there too (Gd3I was scoped to the playground).'
     - title: 'Reown/overlay docs: three inaccuracies'
       id: 7yit
