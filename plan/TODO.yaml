@@ -74,7 +74,7 @@ phases:
           tier: sonnet-med
           digest: 'README rewritten against the shipped usage() text: playground scoped reown, --owner-only (2-3x on a synthetic tree, never chowns symlinks or group/other-accessible dirs), no-path form skips playground, stable summary line, exit contract, recreate-for-pre-change-instances caveat; stale ''never touches playground'' / ''refuses'' / XZgW text removed; only measured timing (~11 min cold whole-playground walk) stated. make lint clean.'
           git:
-            branch: null
+            branch: plan/static-playground-uid-fix-03-002
             commit: []
             merge: null
     - number: 4
