@@ -1,14 +1,5 @@
 version: 2
 items:
-    - title: Unmount confirmation FSTYPE check imprecise
-      id: SxLC
-      date: "2026-09-29"
-      tags:
-        - type:bug
-        - priority:low
-        - effort:medium
-        - plan/phase:remediation-01
-      text: '[phase-review correctness-002 + security-001, docker/rootfs/etc/cont-init.d/06-overlay-playground ~lines 94-101] The post-umount confirmation uses `findmnt -n -o FSTYPE --target ${TARGET}`: (a) if findmnt errors or returns empty, that is not equal to "overlay", so the script proceeds as if the unmount succeeded and could rm the marker and mount plain over a still-mounted metacopy overlay (needs a failed umount plus a failing findmnt; unlikely; never exposes host RW); (b) if the :ro base bind is itself backed by overlayfs (e.g. a Linux host whose home is on overlayfs), FSTYPE reads "overlay" even after a successful umount, so the script exits 0 with a ''could not unmount'' warning, wrongly blocks the plain fallback and leaves a marker written this run (fails closed; the primary macOS/virtiofs target is unaffected). Recommendation: require a non-empty FSTYPE that is not overlay to confirm, and/or compare findmnt''s source/options against the overlay options this script passed (upperdir=${UPPER}) instead of FSTYPE alone; otherwise document the limitation next to the check. Also, on that arm the script exits before the registry row and RW_PARENT hardening (acceptable degraded state, worth a comment).'
     - title: Dead MOUNTED guard; exact chown count in spec
       id: P8SK
       date: "2026-09-29"
@@ -43,4 +34,9 @@ closed:
       title: Confirm no CAP_SYS_ADMIN with metacopy=on
       disposition: fixed
       ref: phase-05-remediation-01/002-record-playground-metacopy-trust-assumption.md
+      date: "2026-09-30"
+    - id: SxLC
+      title: Unmount confirmation FSTYPE check imprecise
+      disposition: promoted
+      ref: SxLC
       date: "2026-09-30"
