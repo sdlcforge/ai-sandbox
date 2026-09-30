@@ -16,3 +16,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 2
+          slug: assert-firewall-reapply-on-drift-recreate
+          title: Assert Firewall Re-Apply On Drift Recreate
+          path: phase-01-firewall-test-hardening/002-assert-firewall-reapply-on-drift-recreate.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
