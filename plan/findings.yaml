@@ -9,4 +9,13 @@ items:
         - effort:small
         - plan/phase:firewall-test-hardening
       text: '[phase review, minor, medium confidence] test/integration/drift_consent_regression_spec.sh: the new default-deny examples (ra akey, plugin, volume-maps, rn blocks; helper dc_egress_probe) assert only a non-success status, output ''000'' and non-empty stderr, so any curl failure (DNS failure, no route, broken container network) satisfies them. Only the rn block has a positive control (example.com reachable). Tighten the deny assertion to the failure modes a DROP/REJECT firewall produces (curl exit 28 or 7) and/or add a positive control proving the network path works while example.org is blocked. The back-dated-marker negative control for the freshness example was also never run, so its ability to fail is unproven. The pre-existing deny probe in test/integration/container_spec.sh has the same weakness.'
+    - title: dc_firewall_marker lacks future-date bound
+      id: jgP4
+      date: "2026-09-30"
+      tags:
+        - type:style
+        - priority:low
+        - effort:small
+        - plan/phase:firewall-test-hardening
+      text: '[phase review, suggestion, high confidence] test/integration/drift_consent_regression_spec.sh (dc_firewall_marker_is_current): the header comment says it mirrors _boot_complete_marker_is_current() in src/utils.sh, but it omits the marker_epoch <= now_epoch future-date bound and hard-codes the marker path instead of honouring AI_SANDBOX_FIREWALL_MARKER_DIR. Either add the bound (one command) or reword the comment to say it mirrors the product helper minus the future-date bound.'
 closed: []
