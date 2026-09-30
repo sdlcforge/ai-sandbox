@@ -11,7 +11,7 @@ phases:
           slug: gate-allowed-host-egress-probes
           title: Gate Allowed-Host Egress Probes
           path: phase-01-firewall-test-hardening/001-gate-allowed-host-egress-probes.md
-          done: false
+          done: true
           tier: haiku-med
           digest: Added AI_SANDBOX_SKIP_EGRESS_NET Skip guards to the three allowed-host egress probes in container_spec.sh; lint, syntax check and live-Docker runs (with and without the flag) pass.
           git:
