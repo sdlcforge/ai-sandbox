@@ -3,7 +3,7 @@ version: 1
 title: ""
 remediation:
     rounds: 3
-    tasks_added: 4
+    tasks_added: 5
 phases:
     - number: 1
       slug: playground-metacopy-mount
@@ -178,4 +178,17 @@ phases:
       slug: remediation-03
       title: Remediation Round 3
       kind: remediation
-      tasks: []
+      tasks:
+        - number: 1
+          slug: fix-reown-doc-and-string-inaccuracies
+          title: Fix False And Stale Reown Doc And Hint Wording
+          path: phase-07-remediation-03/001-fix-reown-doc-and-string-inaccuracies.md
+          done: false
+          tier: sonnet-med
+          findings:
+            - 7yit
+            - 1LFz
+          git:
+            branch: null
+            commit: []
+            merge: null
