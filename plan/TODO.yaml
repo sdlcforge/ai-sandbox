@@ -38,7 +38,8 @@ phases:
           digest: Added help_parity_spec short-flag example with token-bounded match for -h -q -v -y (excl. -D); lint and spec pass.
           git:
             branch: plan/cli-sanity-leftovers-01-003
-            commit: []
+            commit:
+                - "9284e21"
             merge: null
         - number: 4
           slug: clean-images-and-version-hardening
