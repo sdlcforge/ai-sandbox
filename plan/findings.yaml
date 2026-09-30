@@ -1,14 +1,5 @@
 version: 2
 items:
-    - title: _strip_ctl leaves C1 bytes and other sinks
-      id: SuTw
-      date: "2026-09-30"
-      tags:
-        - type:enhancement
-        - priority:low
-        - effort:small
-        - plan/phase:overlay-hardening
-      text: '[phase review, suggestion, medium confidence] docker/rootfs/usr/local/bin/sandbox-volumes ~lines 336-340: _strip_ctl replaces only C0 and DEL; 8-bit C1 bytes (0x9B is CSI in terminals honouring 8-bit controls) pass through, and a C1-aware filter must be UTF-8-aware since 0x80-0x9F also occur as UTF-8 continuation bytes. Raw user input also still reaches other terminal sinks unsanitised: resolve_path''s `die "path ''$input'' is not under any registered overlay volume"` (~line 161) and the metacopy refusal''s $cp (both pre-existing, low impact since the input is the caller''s own argument or registry content). Optionally route the resolve_path die message through _strip_ctl.'
     - title: Ownership spec manual cleanup rm is too broad
       id: URvW
       date: "2026-09-30"
@@ -43,4 +34,9 @@ closed:
       title: PLAYGROUND_VOLUME spec misses unquoted forms
       disposition: promoted
       ref: 6f0V
+      date: "2026-09-30"
+    - id: SuTw
+      title: _strip_ctl leaves C1 bytes and other sinks
+      disposition: promoted
+      ref: SuTw
       date: "2026-09-30"
