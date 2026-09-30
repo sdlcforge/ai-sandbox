@@ -18,4 +18,13 @@ items:
         - effort:small
         - plan/phase:overlay-hardening
       text: '[phase review, minor, high confidence] docs/architecture.md ~lines 1508-1511: mount-ladder item 2 still says the umount runs "once, tracked by a MOUNTED flag so the umount can never run after a rejected mount". The guard was removed; MOUNTED=0 is now write-only (with a shellcheck SC2034 disable) and the script comment says the arm''s structure enforces the invariant. Reword to say the umount sits inside the arm reached only after this stage''s own mount succeeded, and make the matching tweak to the "(MOUNTED=1)" parenthetical in the script''s header comment (06-overlay-playground ~lines 61-63).'
+    - title: ESC-byte reown spec can pass vacuously
+      id: tuml
+      date: "2026-09-30"
+      tags:
+        - type:bug
+        - priority:low
+        - effort:small
+        - plan/phase:overlay-hardening
+      text: '[phase review, suggestion, high confidence] test/unit/sandbox_volumes_reown_spec.sh ~lines 448-455: the example ''prints no raw ESC byte in the summary line for a path containing one'' counts ESC bytes on stdout only, so it passes vacuously if the script prints nothing (path rejected or walk died) and never checks stderr, where the `some paths under ...` / `walk of ... exited` warnings go. Also assert the summary line was printed (which pins the `?` substitution) and add a variant with FIND_RC=1 plus an other-error line that checks stderr has no ESC byte.'
 closed: []
