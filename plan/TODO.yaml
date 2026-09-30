@@ -75,7 +75,8 @@ phases:
           digest: 'README rewritten against the shipped usage() text: playground scoped reown, --owner-only (2-3x on a synthetic tree, never chowns symlinks or group/other-accessible dirs), no-path form skips playground, stable summary line, exit contract, recreate-for-pre-change-instances caveat; stale ''never touches playground'' / ''refuses'' / XZgW text removed; only measured timing (~11 min cold whole-playground walk) stated. make lint clean.'
           git:
             branch: plan/static-playground-uid-fix-03-002
-            commit: []
+            commit:
+                - 96a7dc3
             merge: null
     - number: 4
       slug: doc-updates
