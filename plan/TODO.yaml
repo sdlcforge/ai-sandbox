@@ -30,7 +30,7 @@ phases:
             branch: plan/cli-sanity-leftovers-01-002
             commit:
                 - ad5d00a
-            merge: null
+            merge: b21bd820ae1b32c38c4ee67c31e19bc852ad7c35
         - number: 3
           slug: help-parity-short-flags
           title: Help Parity Short Flags
