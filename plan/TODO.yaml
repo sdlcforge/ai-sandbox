@@ -25,6 +25,7 @@ phases:
           path: phase-01-firewall-test-hardening/002-assert-firewall-reapply-on-drift-recreate.md
           done: false
           tier: sonnet-med
+          digest: Added dc_firewall_marker_is_current and dc_egress_probe helpers and fresh-marker + default-deny examples (plus an example.com allow probe in the rn block) to the four running-instance confirmed-drift recreates; live whole-file run 66 examples 0 failures, skip-flag run passes; no product bug surfaced; negative control not run.
           git:
             branch: null
             commit: []
