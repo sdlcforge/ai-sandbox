@@ -45,4 +45,13 @@ items:
         - effort:small
         - plan/phase:overlay-hardening
       text: '[phase review, suggestion, high confidence] test/integration/playground_overlay_ownership_spec.sh ~lines 31-36: the manual-cleanup instruction `rm -rf ~/playground/ai-sandbox-pg-ownership-*` runs against the real $HOME/playground when the spec ran standalone and also matches the fixtures of any concurrent run, the collision the per-run ${instance_name} naming exists to avoid. Scope it to the interrupted run''s instance (e.g. ai-sandbox-<instance>-{probe,outside,write-probe}) or add "only when no other run is active".'
+    - title: chown-target assertion can pass vacuously
+      id: Su1L
+      date: "2026-09-30"
+      tags:
+        - type:bug
+        - priority:medium
+        - effort:small
+        - plan/phase:overlay-hardening
+      text: '[phase review, minor, high confidence] test/unit/overlay_playground_metacopy_spec.sh ~lines 99-101: the path-based chown assertion uses `grep -vcE ''<expected1>|<expected2>''` and requires 0 non-matching lines, so it passes when the chown log is empty; a regression dropping the host-user chown of UPPER/TARGET or the root:root chown of RW_PARENT goes undetected (the old count-of-2 check caught it). The ERE also splices unescaped temp paths. Keep the unexpected-count == 0 assertion and add positive assertions that both expected chown calls are present (e.g. the contents of CHOWN_CALL_LOG should include each expected line, or grep -cxF per expected line).'
 closed: []
