@@ -33,8 +33,8 @@ items:
       tags:
         - type:bug
         - priority:medium
+        - effort:small
         - plan/phase:tolerant-scoped-reown
-        - effort:unspecified
       text: '[phase-review security-003 + correctness-004, sandbox-volumes _reown_walk ~lines 328-372] `reown` always exits 0 after argument validation (deliberate ''partial failure is normal against a live host tree'' contract). A failure of `sudo` itself (e.g. ''a password is required'') lands in the other-error count as one line and still exits 0 with a summary reading ''0 skipped, 1 other error(s)''; callers and scripts cannot detect a failed reown, and the mirrored-identity uid gate relies on this ownership fix. This is wider than before now that stale/EIO failures are classified and silenced. There is also an unreported case: a silent nonzero find_rc with skipped>0 warns nothing. Recommendation: keep exit 0 for vanished-origin only; return a distinct nonzero status or at least print a machine-greppable summary line/marker when other>0 or when sudo/find could not run at all (detect find_rc!=0 with a sudo-prefixed first line); also warn when find_rc!=0 and every stderr line was classified as skipped. Decide the contract explicitly and update usage() and the spec.'
     - title: reown temp file leaked on Ctrl-C; unbounded
       id: cRXO
