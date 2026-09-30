@@ -18,7 +18,7 @@ phases:
             branch: plan/firewall-integration-test-hardening-01-001
             commit:
                 - 90cdba9
-            merge: null
+            merge: 9a750c78e8bbf59d9d994514e8150b09d09ecce2
         - number: 2
           slug: assert-firewall-reapply-on-drift-recreate
           title: Assert Firewall Re-Apply On Drift Recreate
