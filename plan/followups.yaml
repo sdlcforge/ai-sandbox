@@ -151,3 +151,13 @@ items:
         - plan/phase:remediation-01
         - plan/slug:static-playground-uid-fix
       text: '[phase-review correctness-001 + correctness-003] (1) docker/rootfs/etc/cont-init.d/06-overlay-playground ~lines 94-97: `if [ "${MOUNTED}" = "1" ]` guards the umount inside the arm that set MOUNTED=1 a few lines earlier, so the condition is always true and the guard is dead; it reads as a protection but only the arm''s structure enforces the invariant. Drop the redundant `if` or comment it as defensive. No behaviour change. (2) test/unit/overlay_playground_metacopy_spec.sh ~lines 97-98: the happy-path example asserts an exact chown count of 2, coupled to the two unrelated chown call sites (UPPER/TARGET and RW_PARENT); adding or removing a legitimate non-recursive chown breaks it even though the never-recursive intent still holds. Keep the recursive-count 0 and find-count 0 assertions and replace `eq 2` with a check that every logged chown is on an expected non-walk target, or comment the 2.'
+    - title: Live --static-playground verification of the
+      id: Pj48
+      date: "2026-09-30"
+      tags:
+        - type:bug
+        - priority:medium
+        - effort:medium
+        - plan/phase:tolerant-scoped-reown
+        - plan/slug:static-playground-uid-fix
+      text: 'Live --static-playground verification of the reown engine was not run: on a throwaway staged-HOME instance with phase 1 landed, confirm a scoped reown finishes in seconds, produces zero-block stubs, a repeat run after deleting a stubbed host file completes with a skipped summary, and no-path reown of ~/.config completes in about 2s (phase 2 task 001 validation bullets 3 and 4).'
