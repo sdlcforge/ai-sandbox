@@ -35,6 +35,7 @@ phases:
           path: phase-01-cli-sanity-leftovers/003-help-parity-short-flags.md
           done: false
           tier: haiku-med
+          digest: Added help_parity_spec short-flag example with token-bounded match for -h -q -v -y (excl. -D); lint and spec pass.
           git:
             branch: null
             commit: []
