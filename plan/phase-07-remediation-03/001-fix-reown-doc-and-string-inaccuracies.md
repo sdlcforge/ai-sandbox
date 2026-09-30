@@ -25,3 +25,9 @@ Fixes findings 7yit and 1LFz from this plan's `plan/findings.yaml`. The work tar
 - 7yit: finding in this plan's `plan/findings.yaml` (three doc inaccuracies).
 - 1LFz: finding in this plan's `plan/findings.yaml` (three stale strings).
 - `README.md`, `docs/architecture.md`, `docker/rootfs/usr/local/bin/sandbox-volumes`, `test/unit/sandbox_volumes_reown_spec.sh`
+
+## Status
+
+- Outcome: succeeded (2026-09-29). Wording only, no behaviour change.
+- Validation: grep clean (only README l.257, the separate `~/.config` tmpfs upper, still says "discarded with the container"); `make lint` passed; `test/unit/sandbox_volumes_reown_spec.sh` 42 examples, 0 failures; `make test.unit` 1191 examples, 0 failures.
+- Files: [README.md](../../README.md), [docs/architecture.md](../../docs/architecture.md), [sandbox-volumes](../../docker/rootfs/usr/local/bin/sandbox-volumes). Hint leading text unchanged, so the spec needed no edit.

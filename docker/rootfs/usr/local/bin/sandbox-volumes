@@ -35,8 +35,8 @@ die() { printf 'sandbox-volumes: %s\n' "$*" >&2; exit 1; }
 PLAYGROUND_VOLUME="playground"
 
 # Appended to the metacopy refusal / skip messages for the playground: the
-# usual cause is an instance created before its overlay supported metacopy=on.
-PLAYGROUND_RECREATE_HINT="; recreate the container so the playground overlay is mounted metacopy=on (an instance created before that mount option was supported)"
+# usual cause is an overlay that was mounted without metacopy=on.
+PLAYGROUND_RECREATE_HINT="; recreate the container so the playground overlay is mounted metacopy=on"
 
 usage() {
     cat <<'EOF'
@@ -62,13 +62,17 @@ Commands:
                                      boot pass never saw. Walks with find and
                                      chown -h (symlinks are never followed);
                                      entries whose overlay origin vanished
-                                     (ESTALE / EIO) are skipped and counted,
+                                     (typically ESTALE or EIO) are skipped and counted,
                                      not reported one by one.
                                      Exit status: 0 when the walk ran
                                      (per-entry failures are reported in the
                                      summary line, not the exit status);
-                                     non-zero for a bad <path>, an explicitly
-                                     named volume that does not qualify, or
+                                     non-zero for a usage error (unknown
+                                     flag, more than one <path>, or a <path>
+                                     given with no registered volumes), a
+                                     bad <path>, an explicitly named volume
+                                     that does not qualify, the walk's
+                                     diagnostics being unreadable, or
                                      passwordless sudo being unusable. The
                                      summary line
                                        sandbox-volumes: reown <name> (<path>) -> owner <u>[ [owner-only]]: N skipped (vanished origin), M other error(s)
@@ -354,7 +358,7 @@ cmd_sync() {
 #
 # Every entry is stat'ed even under --owner-only, so that flag skips the
 # chown (~90% of entries on a typical repo tree) but not the traversal: it
-# is roughly 2-3x faster, not an order of magnitude.
+# is roughly 2x faster, not an order of magnitude.
 #
 # Accepted residual (TOCTOU): `find -exec chown -h {} +` hands chown the
 # paths find already visited, and chown resolves the intermediate path
