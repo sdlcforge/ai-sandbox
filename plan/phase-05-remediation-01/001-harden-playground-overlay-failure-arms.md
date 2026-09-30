@@ -28,3 +28,10 @@ Fixes findings WyQl, fztX, 6o9d and nGNO from this plan's `plan/findings.yaml`. 
 - 6o9d: finding in this plan's `plan/findings.yaml` (weak never-chowns assertion).
 - nGNO: finding in this plan's `plan/findings.yaml` (live static-playground checks not run).
 - `plan/notes/playground-persisted-upper-metacopy.md`
+
+## Status
+
+- Outcome: succeeded (2026-09-29).
+- `docker/rootfs/etc/cont-init.d/06-overlay-playground`: `MOUNTED` tracks this script's own mount; `umount` runs only after that mount succeeded, once, never after a rejected mount; unmount is confirmed via `findmnt -o FSTYPE` (still `overlay` means warn, exit 0, no plain retry, marker kept); metacopy=on is skipped when the marker is not on disk after the write (plain arm if the marker never preexisted). Comments updated.
+- `test/unit/overlay_playground_metacopy_spec.sh`: strengthened never-chowns example (exactly 2 non-recursive chowns, `find` stubbed and never called, no umount) plus new umount/marker examples. 5 examples fail against the old script and pass now.
+- Validation: `make lint` and `make test.unit` (1146 examples, 0 failures) pass; the grep check finds nothing. Live checks (staged HOME, instance `liveovl05001`): `metacopy=on` reported before and after stop/start, still readable; `static_playground_spec.sh` 7 examples, 0 failures; instance and volume removed.
