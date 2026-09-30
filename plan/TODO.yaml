@@ -16,7 +16,8 @@ phases:
           digest: Post-umount check now fails closed (umount status, non-empty topmost findmnt row, not our upperdir); dead MOUNTED guard removed; chown-count assertion made path-based; 4 unit examples and 2 architecture.md passages added/updated; lint and full unit suite pass (1195). Resolves SxLC and P8SK.
           git:
             branch: plan/static-playground-overlay-hardening-01-001
-            commit: []
+            commit:
+                - a1a0648
             merge: null
         - number: 2
           slug: reown-residuals
