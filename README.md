@@ -95,6 +95,8 @@ The image is rebuilt automatically when any file under `docker/` (Dockerfile, co
 | `--all` | `clean` | Also delete every `ai-sandbox:*` image (see `clean --all` above). Rejected for other verbs. |
 | `--dry-run` | `kill-local-ai` | List targets only; signal nothing. |
 
+**Confirmation without a TTY.** The two kinds of confirmation gate behave differently when there is no TTY (scripts, agents, CI). `stop`, `delete`, `clean`, and a config-changing `start`/`enter`/`up` restart or recreate prompt before stopping a running container when a TTY is present; **without a TTY they auto-confirm and proceed**, with no `-y` needed. `clean --all` and `kill-local-ai` are the exception: **without a TTY they refuse with exit 3 unless `-y` is given.**
+
 The former `--docker`, `--no-docker`, and `--no-chromium` flags were removed; use `--profile docker` / `--profile chromium` instead.
 
 ### Exit codes

@@ -1077,7 +1077,8 @@ elif [ "${CMD}" == "clean" ]; then
     # See the `delete` arm above for the followup 5bp3(a) rationale.
     remove_instance_cache_dir
     if [ "${CLEAN_ALL:-false}" = "true" ]; then
-        do_clean_images
+        # shellcheck disable=SC2086 # tags contain no whitespace; intentional word-splitting of the confirmed list
+        do_clean_images ${CLEAN_ALL_IMAGES:-}
     else
         do_clean_instance_images "${_clean_container_image}" "${AI_SANDBOX_IMAGE_TAG}"
     fi
