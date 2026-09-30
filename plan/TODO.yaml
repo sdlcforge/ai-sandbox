@@ -40,7 +40,7 @@ phases:
             branch: plan/cli-sanity-leftovers-01-003
             commit:
                 - "9284e21"
-            merge: null
+            merge: 883cd334a620844b612d3780fb2de9acf1dd82f9
         - number: 4
           slug: clean-images-and-version-hardening
           title: Clean Images And Version Hardening
