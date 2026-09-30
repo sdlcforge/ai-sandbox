@@ -1,17 +1,13 @@
 version: 2
-items:
-    - title: Unify the three stdin TTY probes
-      id: XcZ6
-      date: "2026-09-30"
-      tags:
-        - type:style
-        - priority:low
-        - effort:small
-        - plan/phase:cli-sanity-leftovers
-      text: '[phase review, suggestion, high confidence] There are three independent stdin-TTY probes: stdin_is_tty (src/utils.sh, new), _kill_local_stdin_is_tty (src/kill-local.sh ~29-31) and the inline `[ ! -t 0 ]` in confirm_stop_running (src/utils.sh ~1748-1759). The stop/delete/clean/start confirmation gates therefore remain un-stubbable in unit tests. Have confirm_stop_running and kill-local reuse stdin_is_tty.'
+items: []
 closed:
     - id: 3zN5
       title: get_version hard-codes two-space indent
       disposition: promoted
       ref: 3zN5
+      date: "2026-09-30"
+    - id: XcZ6
+      title: Unify the three stdin TTY probes
+      disposition: promoted
+      ref: XcZ6
       date: "2026-09-30"
