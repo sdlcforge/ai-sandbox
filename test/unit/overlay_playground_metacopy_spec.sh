@@ -192,6 +192,38 @@ MOCK
     The variable umount_call_count should eq 0
   End
 
+  It 'reads only the topmost row of two stacked findmnt rows (virtiofs base bind, then the overlay)'
+    export FINDMNT_OPTIONS_OUTPUT=$'ro,nosuid,nodev,relatime\nrw,relatime,lowerdir=/lower,upperdir=/upper,workdir=/work,metacopy=on'
+    When run command bash "${SCRIPT_COPY}"
+    The status should be success
+    The output should include 'playground overlay mounted'
+    The stderr should not include 'warn: overlay mount'
+    umount_call_count="$(grep -c '' "${UMOUNT_CALL_LOG}" || true)"
+    The variable umount_call_count should eq 0
+  End
+
+  It 'does not take a two-row listing whose topmost overlay lacks metacopy as confirmed'
+    export FINDMNT_OPTIONS_OUTPUT=$'ro,nosuid,nodev,relatime\nrw,relatime,lowerdir=/lower,upperdir=/upper,workdir=/work'
+    When run command bash "${SCRIPT_COPY}"
+    The output should include 'playground overlay mounted'
+    The stderr should include 'findmnt does not report it in effect'
+    The stderr should include 'without metacopy=on'
+    umount_call_count="$(grep -c '' "${UMOUNT_CALL_LOG}" || true)"
+    The variable umount_call_count should eq 1
+  End
+
+  It 'blocks the plain retry when the unmount fails and the overlay is still the topmost of two stacked rows'
+    export FINDMNT_OPTIONS_OUTPUT='rw,relatime'
+    export FINDMNT_FSTYPE_OUTPUT=$'virtiofs\noverlay'
+    export UMOUNT_EXIT=1
+    When run command bash "${SCRIPT_COPY}"
+    The status should be success
+    The output should not include 'playground overlay mounted'
+    The stderr should include 'could not unmount'
+    mount_call_count="$(grep -c '' "${MOUNT_CALL_LOG}" || true)"
+    The variable mount_call_count should eq 1
+  End
+
   It 'blocks the plain retry and keeps the marker when the unmount fails'
     export FINDMNT_OPTIONS_OUTPUT='rw,relatime'
     export FINDMNT_FSTYPE_OUTPUT='overlay'

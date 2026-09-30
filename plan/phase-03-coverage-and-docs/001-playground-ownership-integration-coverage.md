@@ -49,20 +49,26 @@ architectural_impact: false
 
 ## Status
 
-Outcome: **blocked (spec delivered; passes only with a production fix that is out of scope here)**, 2026-09-29.
+Outcome: **succeeded**, 2026-09-29 (scope expanded by the manager to include the production fix below).
 
-- Added `test/integration/playground_overlay_ownership_spec.sh` (29 examples, 0 production files touched, `make lint` clean).
-  Covers all seven requirements plus a teardown group (overlay volume removed, host probes gone).
-- The spec exposed a real production defect (finding `uJvv`): `_overlay_is_metacopy()` in `docker/rootfs/usr/local/bin/sandbox-volumes`
-  reads only the first `findmnt --target` row, which for the stacked `:ro` virtiofs bind + overlay at `~/playground` is the virtiofs row, so
-  `reown <path>` always refuses the playground on a real instance. Against unmodified production: 27 examples, 14 failures (log
-  `01-spec-run1.log`). With the one-line `| tail -n1` fix applied temporarily (reverted before commit): 29 examples, 0 failures, repeated 3 times.
-- Non-vacuity: with `06-overlay-playground` temporarily mounting without `metacopy=on` (and the temp sandbox-volumes fix): 27 examples, 16 failures
-  (`02-spec-nonvacuous-reverted.log`); restored afterwards.
-- Design notes for the spec: post-boot fixture directories are created together with their files just before the first reown that lists them,
-  because overlayfs caches a merged directory's listing and never sees later host additions (finding `Gd3I`); the read-through example polls
-  (bounded) and uses a same-length edit because a file the container already read can show stale content for a few seconds (virtiofs keep_cache).
+- Added `test/integration/playground_overlay_ownership_spec.sh` (28 examples) covering all seven requirements plus a teardown group.
+- Production fix (found by this spec, finding `uJvv`): `_overlay_is_metacopy()` in `docker/rootfs/usr/local/bin/sandbox-volumes` read only the first
+  `findmnt --target` row; at `~/playground` the `:ro` virtiofs base bind is stacked under the overlay, so `reown <path>` always refused the playground
+  on a real instance. It now inspects the topmost (last) row (`| tail -n1`); the single-row `~/.config` case is unchanged.
+- `docker/rootfs/etc/cont-init.d/06-overlay-playground`: the OPTIONS check happened to work with two rows (the overlay row is last and carries
+  `metacopy=on`), but the post-umount FSTYPE check compared `virtiofs\noverlay` to `overlay`, so a failed unmount would have been missed and a plain
+  mount retried over our own overlay. Both checks now use the topmost row.
+- Unit coverage added: `test/unit/sandbox_volumes_reown_spec.sh` (two-row stub qualifies; two-row stub with a non-metacopy overlay on top refuses) and
+  `test/unit/overlay_playground_metacopy_spec.sh` (two-row OPTIONS confirmed; two-row without metacopy on top rejected; two-row FSTYPE with a failed unmount blocks the plain retry).
+- Spec design notes: negative ownership assertions ("not chowned") check for an absent upper entry, not `stat` uid, because the uid an untouched lower file
+  presents varies with the virtiofs attribute cache (observed 0 in some runs and the host uid in others); post-boot fixture directories are created with
+  their files just before the first reown that lists them (overlayfs caches merged directory listings and never sees later host additions, finding `Gd3I`);
+  the read-through example edits a never-read, same-length file and polls (a file the container already read served stale content for over 15 s once).
   The warm-cache tolerance example asserts only the summary shape; the cold-remount example (after stop/start) asserts `skipped >= 1`.
+
+Validation (no temporary patch): `shellspec test/integration/playground_overlay_ownership_spec.sh` 28 examples, 0 failures, three consecutive runs on the
+real image; non-vacuity (06 mounting without `metacopy=on`): 28 examples, 16 failures, then restored; `make lint` clean; `make test.unit` 1191 examples, 0 failures.
+Teardown: instance and `playground-overlay` volume removed, host probes removed.
 
 Measured on the real image (Docker Desktop, uutils find/chown, staged HOME, synthetic host trees; indicative only, not asserted in the spec):
 
@@ -77,8 +83,5 @@ Measured on the real image (Docker Desktop, uutils find/chown, staged HOME, synt
 | cold reown after `stop`/`start` with those 1,000 origins deleted (+50 new 0600 files in a fresh dir) | 20,251 | 2.32 s, `1000 skipped (vanished origin), 0 other error(s)`, exit 0, all 50 new files chowned |
 
 Real wording observed cold: `chown: cannot access '<path>': Input/output error` (no `(os error N)` suffix from chown); classified as skipped.
-ESTALE was not observed in this environment (cache-state dependent); the reducer's regex covers it. `find -exec chown -h {} +` continued past all
-1,000 failing entries on the real userland (later entries were still chowned).
-
-Validation summary: shellspec (temp fix) passed; non-vacuity run failed as required; `make lint` clean; teardown: instance and `playground-overlay`
-volume removed, host probes removed. Assumptions: none beyond the task doc.
+ESTALE was not observed here (cache-state dependent); the reducer regex covers it. `find -exec chown -h {} +` continued past all 1,000 failing entries on the
+real userland (later entries were still chowned). Timings are indicative only and are not asserted in the spec.

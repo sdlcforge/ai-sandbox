@@ -37,8 +37,11 @@ Describe 'Static playground overlay ownership (sandbox-volumes reown)' integrati
 
   f600="probe600.txt"
   f600_content="pg-ownership-probe-600"
-  # Same length as f600_content (see the read-through example).
-  f600_edited="pg-ownership-edit--600"
+  # A second 0600 fixture the container never reads before the read-through
+  # example edits it on the host (see that example); the edit has the same length.
+  frt="readthrough600.txt"
+  frt_content="pg-ownership-rt-orig-1"
+  frt_edited="pg-ownership-rt-edit-2"
   d700="probedir700"
   f700="inside.txt"
   f700_content="pg-ownership-probe-dir-file"
@@ -64,6 +67,8 @@ Describe 'Static playground overlay ownership (sandbox-volumes reown)' integrati
 
     printf '%s\n' "${f600_content}" >"${host_probe_dir}/${f600}"
     chmod 0600 "${host_probe_dir}/${f600}"
+    printf '%s\n' "${frt_content}" >"${host_probe_dir}/${frt}"
+    chmod 0600 "${host_probe_dir}/${frt}"
 
     mkdir -p "${host_probe_dir}/${d700}"
     printf '%s\n' "${f700_content}" >"${host_probe_dir}/${d700}/${f700}"
@@ -119,6 +124,16 @@ Describe 'Static playground overlay ownership (sandbox-volumes reown)' integrati
   stat_pg() {
     user_exec zsh -c "stat -c '%u:%g' \"\$HOME/playground/$1\""
   }
+  # "Was this path chowned?" is asserted through the overlay upper, not through
+  # `stat` uid: the uid a not-yet-chowned lower file presents is whichever the
+  # virtiofs attribute cache last saw (0, or the host uid when a user process
+  # revalidated it), so it is not a stable negative signal. A chown through
+  # metacopy=on leaves a stub in the upper; an untouched path has no upper entry.
+  # Relative to ~/playground; use with `When call in_upper ...` + status.
+  in_upper() {
+    root_exec test -e "${upper_dir}/$1"
+  }
+
   # Bare (outside a `When`) exec calls need </dev/null: ShellSpec's executor
   # reads test code from a pipe on stdin that `docker compose exec` would
   # otherwise inherit and consume.
@@ -126,12 +141,12 @@ Describe 'Static playground overlay ownership (sandbox-volumes reown)' integrati
     user_exec zsh -c "sandbox-volumes reown $1 \"\$HOME/playground/$2\"" </dev/null
   }
 
-  # Poll (15 x 1s) until the 0600 fixture reads back $1; echo what was last read.
-  wait_for_f600_content() {
+  # Poll (15 x 1s) until probe file $1 reads back $2; echo what was last read.
+  wait_for_file_content() {
     local _attempt _got=''
     for _attempt in $(seq 1 15); do
-      _got="$(user_exec zsh -c "cat \"\$HOME/playground/${probe_name}/${f600}\"" 2>/dev/null </dev/null)"
-      [ "${_got}" = "$1" ] && break
+      _got="$(user_exec zsh -c "cat \"\$HOME/playground/${probe_name}/$1\"" 2>/dev/null </dev/null)"
+      [ "${_got}" = "$2" ] && break
       sleep 1
     done
     printf '%s\n' "${_got}"
@@ -166,15 +181,9 @@ Describe 'Static playground overlay ownership (sandbox-volumes reown)' integrati
       The output should include 'metacopy=on'
     End
 
-    It 'did not chown the tree at boot: the 0600 fixture still stats as uid 0'
-      When call stat_pg "${probe_name}/${f600}"
-      The output should start with '0:'
-    End
-
-    It 'leaves the 0600 fixture unreadable to the mirrored user before any reown'
-      When call user_exec zsh -c "cat \"\$HOME/playground/${probe_name}/${f600}\""
+    It 'did not chown the tree at boot: no upper entry exists for the 0600 fixture'
+      When call in_upper "${probe_name}/${f600}"
       The status should be failure
-      The stderr should include 'Permission denied'
     End
   End
 
@@ -213,9 +222,9 @@ Describe 'Static playground overlay ownership (sandbox-volumes reown)' integrati
       The output should eq "${host_uid}:${host_gid}"
     End
 
-    It 'did not dereference the symlink: its outside target is still uid 0'
-      When call stat_pg "${outside_name}/${outside_file}"
-      The output should start with '0:'
+    It 'did not dereference the symlink: its outside target was never chowned (no upper entry)'
+      When call in_upper "${outside_name}/${outside_file}"
+      The status should be failure
     End
 
     It 'left the symlink pointing at its original target'
@@ -232,16 +241,17 @@ Describe 'Static playground overlay ownership (sandbox-volumes reown)' integrati
       The output should eq '0'
     End
 
-    It 'still sees a host in-place edit of the reowned 0600 file (read-through)'
+    It 'still sees a host in-place edit of a reowned 0600 file (read-through)'
       # In-place, same-length edit (printf >), never write-temp-then-mv: an
       # atomic rename-replace on the host makes the file vanish in the
       # container, and a length change meets the stale cached size; both are
-      # documented pre-existing caveats unrelated to ownership. The container
-      # has already read this file, so its cached copy can outlive the edit by
-      # a few seconds (virtiofs keep_cache): poll, bounded.
-      printf '%s\n' "${f600_edited}" >"${host_probe_dir}/${f600}"
-      When call wait_for_f600_content "${f600_edited}"
-      The output should eq "${f600_edited}"
+      # documented pre-existing caveats unrelated to ownership. The file is one
+      # the container has stat'ed (by reown) but never read: a file it already
+      # read can keep serving cached content for many seconds (virtiofs
+      # keep_cache). Poll, bounded, for the remaining cache latency.
+      printf '%s\n' "${frt_edited}" >"${host_probe_dir}/${frt}"
+      When call wait_for_file_content "${frt}" "${frt_edited}"
+      The output should eq "${frt_edited}"
     End
 
     It 'lets the container write under ~/playground'
@@ -276,18 +286,18 @@ Describe 'Static playground overlay ownership (sandbox-volumes reown)' integrati
       The output should eq "${host_uid}:${host_gid}"
     End
 
-    It 'left the 0644 fixture at uid 0'
-      When call stat_pg "${probe_name}/${owner_only_dir}/oo644.txt"
-      The output should start with '0:'
+    It 'left the 0644 fixture alone (no upper entry)'
+      When call in_upper "${probe_name}/${owner_only_dir}/oo644.txt"
+      The status should be failure
     End
   End
 
   Describe 'no-path reown skips the playground'
-    It 'creates a post-boot 0600 host file that stats as uid 0'
+    It 'creates a post-boot 0600 host file that has no upper entry yet'
       printf 'nopath\n' >"${host_probe_dir}/${nopath_file}"
       chmod 0600 "${host_probe_dir}/${nopath_file}"
-      When call stat_pg "${probe_name}/${nopath_file}"
-      The output should start with '0:'
+      When call in_upper "${probe_name}/${nopath_file}"
+      The status should be failure
     End
 
     It 'exits 0 and says it skipped playground'
@@ -297,9 +307,9 @@ Describe 'Static playground overlay ownership (sandbox-volumes reown)' integrati
       The output should not include 'reown playground'
     End
 
-    It 'did not walk the playground: the post-boot file is still uid 0'
-      When call stat_pg "${probe_name}/${nopath_file}"
-      The output should start with '0:'
+    It 'did not walk the playground: the post-boot file still has no upper entry'
+      When call in_upper "${probe_name}/${nopath_file}"
+      The status should be failure
     End
   End
 
@@ -348,9 +358,10 @@ Describe 'Static playground overlay ownership (sandbox-volumes reown)' integrati
       The output should include 'metacopy=on'
     End
 
-    It 'still reads the previously reowned 0600 fixture'
-      When call user_exec zsh -c "cat \"\$HOME/playground/${probe_name}/${f600}\""
-      The output should eq "${f600_edited}"
+    It 'still reads the previously reowned 0600 fixtures'
+      When call user_exec zsh -c "cat \"\$HOME/playground/${probe_name}/${f600}\" \"\$HOME/playground/${probe_name}/${frt}\""
+      The output should eq "${f600_content}
+${frt_edited}"
     End
 
     It 'still stats the previously reowned 0600 fixture as the host uid'
