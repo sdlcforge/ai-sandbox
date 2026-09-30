@@ -189,9 +189,18 @@ EOF
       FIND_RC=1
       When run command bash "${SCRIPT}" reown /fake/home/playground/r
       The status should be success
-      The output should include ': 1 skipped (vanished origin), 2 other error(s)'
+      The output should include ': 0 skipped (vanished origin), 3 other error(s)'
       The stderr should include "Permission denied"
       The stderr should not include "$(printf '\nsandbox-volumes: forged')"
+    End
+
+    It 'counts an unprefixed line ending in a vanished-origin errno text as an other error'
+      printf "some random text: Stale file handle\n" > "${FIND_STDERR}"
+      FIND_RC=1
+      When run command bash "${SCRIPT}" reown /fake/home/playground/r
+      The status should be success
+      The output should include ': 0 skipped (vanished origin), 1 other error(s)'
+      The stderr should include 'some random text'
     End
 
     It 'never lets an echoed sample line start with the tool prefix'
@@ -228,16 +237,27 @@ EOF
       long="$(printf 'a%.0s' $(seq 1 400))"
       printf "%s: Operation not permitted\n" "${long}" > "${FIND_STDERR}"
       FIND_RC=1
-      When run command bash "${SCRIPT}" reown /fake/home/playground/r
-      The status should be success
-      The output should include '1 other error(s)'
-      The stderr should not include 'Operation not permitted'
+      # The printed sample line is the two-space prefix plus exactly 300
+      # characters, so the tail (and the errno text) is cut off.
+      sample_len() {
+        bash "${SCRIPT}" reown /fake/home/playground/r 2>&1 >/dev/null | head -n1 | awk '{ print length($0) }'
+      }
+      When call sample_len
+      The output should eq '302'
     End
 
     It 'uses a single PLAYGROUND_VOLUME constant instead of quoted playground literals'
-      literal_count() { grep -c '"playground"' "${SCRIPT}" || true; }
-      When call literal_count
-      The output should eq '1'
+      # Exactly one definition, and no quoted "playground" literal in any
+      # other non-comment line (a hard-coded comparison or case arm); comments
+      # and message text may mention the name unquoted-in-code freely.
+      literal_counts() {
+        local defs uses
+        defs="$(grep -c '^PLAYGROUND_VOLUME="playground"$' "${SCRIPT}" || true)"
+        uses="$(grep -v '^[[:space:]]*#' "${SCRIPT}" | grep -v '^PLAYGROUND_VOLUME=' | grep -c '"playground"' || true)"
+        echo "${defs} ${uses}"
+      }
+      When call literal_counts
+      The output should eq '1 0'
     End
 
     It 'streams find stderr through a reducer instead of a temp file'
@@ -389,6 +409,23 @@ EOF
       The contents of file "${SUDO_CALL_LOG}" should eq ''
     End
 
+    It 'reports a bad path, not the sudo error, when both are wrong'
+      SUDO_USABLE=false
+      When run command bash "${SCRIPT}" reown /fake/elsewhere
+      The status should be failure
+      The stderr should include 'is not under any registered overlay volume'
+      The stderr should not include 'passwordless sudo'
+    End
+
+    It 'reports the metacopy refusal, not the sudo error, when both are wrong'
+      SUDO_USABLE=false
+      NONMETACOPY_CP=/fake/home/.config
+      When run command bash "${SCRIPT}" reown /fake/home/.config/gh
+      The status should be failure
+      The stderr should include 'is not mounted metacopy=on; refusing to chown'
+      The stderr should not include 'passwordless sudo'
+    End
+
     It 'still exits 0 when find reports only other errors and sudo is usable'
       printf "chown: changing ownership of '/fake/x': Operation not permitted\n" > "${FIND_STDERR}"
       FIND_RC=1
@@ -406,6 +443,14 @@ EOF
       The output should include 'reown playground (/fake/home/playground)'
       The stderr should include "reowning the whole 'playground' volume root"
       The contents of file "${FIND_CALL_LOG}" should include '/fake/home/playground -xdev'
+    End
+
+    It 'prints no raw ESC byte in the summary line for a path containing one'
+      esc_count() {
+        bash "${SCRIPT}" reown "$(printf '/fake/home/playground/a\033[31mb')" 2>/dev/null | LC_ALL=C grep -c "$(printf '\033')" || true
+      }
+      When call esc_count
+      The output should eq '0'
     End
 
     It 'does not warn for a subpath of the playground'
