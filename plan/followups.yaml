@@ -27,15 +27,6 @@ items:
         - effort:medium
         - plan/phase:fix-orphaned-sidecar-teardown
       text: '[phase-review round 4, efficiency-001/002/003] (1) For stop/delete/clean/fix-ssh, a single invocation can now issue up to three separate docker inspect calls against the same container (existence check, ai.sandbox.config label via restore_saved_config(), ai.sandbox.docker-proxy label via is_docker_proxy_label_true()) where the codebase''s own running_config_matches() precedent (followup 4DzF) consolidates exactly this kind of same-container multi-label lookup into one multi-field `docker inspect -f` call. Recommend consolidating into a shared helper. (2) Minor: restore_saved_config()''s profile re-validation loop re-derives _profiles_project_root() per iteration (loop-invariant, negligible at typical list sizes but worth hoisting if profile lists ever grow). (3) Minor: docker_proxy_teardown_spec.sh''s ''stop'' and ''fix-ssh'' Describe blocks each run independent full create/delete cycles for a docker-capable instance despite having no structural need to be separate (fix-ssh could reuse the stopped instance from the stop scenario) — could merge to remove one docker-capable create/delete cycle from the suite''s critical path.'
-    - title: 'Design note: only the disallowed-host probe i'
-      id: Qp8z
-      date: "2026-07-10"
-      tags:
-        - type:style
-        - priority:low
-        - effort:small
-        - plan/phase:firewall-enforcement
-      text: '[phase-01-firewall-enforcement/001-author-failing-egress-test.md] Design note: only the disallowed-host probe in the new firewall test is gated by AI_SANDBOX_SKIP_EGRESS_NET; the new allowed-host-reachable probe is also network-dependent but has no opt-out, unlike the existing SSH-auth test''s pattern. Worth reconsidering if a genuinely network-isolated CI runner is ever used. (test/integration/container_spec.sh)'
     - title: Unmount confirmation FSTYPE check imprecise
       id: SxLC
       date: "2026-09-29"
