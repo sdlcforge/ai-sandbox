@@ -378,8 +378,9 @@ The walk uses `find` with `chown -h`, so symlinks are never followed.
   playground root is allowed but prints a cost warning.
 - **`--owner-only`**: only chowns entries whose mode grants nothing to
   group/other — the entries that are unreadable, not merely wrongly owned.
-  It is roughly 2-3x faster on a large tree (measured on a synthetic tree),
-  not an order of magnitude, because every entry is still stat'ed. It never
+  It is roughly 2x faster on a large tree (measured on the real image: 4.78 s
+  versus 9.29 s over 20,201 entries, about 1.9x), not an order of
+  magnitude, because every entry is still stat'ed. It never
   chowns symlinks (their mode is always `0777`) or directories that grant
   any group/other bit. Without the flag, everything under `<path>` is
   chowned.
@@ -462,16 +463,32 @@ Scope it to the subtree you need; the whole-playground walk measured ~11
 minutes cold, so reowning the whole tree is not recommended, and the no-path
 form `sandbox-volumes reown` deliberately skips the `playground` volume.
 `--owner-only` narrows the chown to entries a group/other mode does not
-cover, roughly 2-3x faster on a synthetic tree. See
+cover, roughly 2x faster (measured: 4.78 s versus 9.29 s over 20,201
+entries on the real image). See
 [`sandbox-volumes`](#inspecting-and-syncing-overlay-volumes-sandbox-volumes)
 for the exit status and summary line. Caveats:
 
-- An instance created before this change was mounted without `metacopy=on`;
-  recreate the container so the playground overlay mounts with it (`reown`
-  has nothing to act on until then).
-- A host file created after a `reown` needs another `reown`.
+- An instance whose playground overlay was mounted without `metacopy=on`
+  gives `reown` nothing to act on; recreate the container so the overlay
+  mounts with it. Check with
+  `findmnt -n -o OPTIONS --target ~/playground | tail -n1` and look for
+  `metacopy=on` (`tail -n1` because the read-only base bind is stacked under
+  the overlay at that path).
+- A host file created after a `reown` needs another `reown`. Beware that
+  overlayfs caches a merged directory's listing the first time the
+  container reads it: a host file added to a directory the container has
+  already listed (for example by an earlier `reown` walk) stays `uid=0` and
+  is reachable by name but invisible to `find`, so `reown` silently skips
+  it. Recreate the container to drop the cache, or scope `reown` to a
+  directory that was first listed after the file was created.
+- A file the container has already read can keep showing its old content
+  for seconds, in one measurement more than 15 s, after a host in-place edit
+  (virtiofs `keep_cache`); a never-read file shows the edit promptly.
 - The atomic rename-replace and stale-cached-size caveats listed under
-  [Config isolation](#config-isolation) apply to the playground overlay too.
+  [Config isolation](#config-isolation) apply to the playground overlay too
+  (after a host in-place edit that changes a file's length, the overlay's
+  cached size can stay frozen, so `sandbox-volumes status`/`diff` may report
+  spurious drift).
 
 ```sh
 ai-sandbox enter --static-playground

@@ -76,7 +76,7 @@ Commands:
       --owner-only                   Only chown entries whose mode grants
                                      nothing to group/other (these are the
                                      entries unreadable, not just wrongly
-                                     owned). Roughly 2-3x faster on a large
+                                     owned). Roughly 2x faster on a large
                                      tree, not an order of magnitude: every
                                      entry is still stat'ed. Without it,
                                      everything under <path> is chowned.
