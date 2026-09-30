@@ -33,3 +33,20 @@ Resolves followup: **`10Xb`**.
 ## References
 
 - [code grounding notes](../notes/code-grounding.md), "shellspec flags" section.
+
+## Status
+
+**Implementation outcome:** succeeded
+
+**Date:** 2026-09-30
+
+**Summary:** Fixed the documented shellspec command in CLAUDE.md by replacing the incorrect `-e 'pattern'` flag with the correct `--example '*pattern*'` form. The sweep found and fixed one instance (line 30 of CLAUDE.md), which was the only occurrence in project documentation as noted in the code grounding notes.
+
+**Validation results:**
+- No instances of `shellspec ... -e '` remain in project docs (CLAUDE.md, README.md, docs/, test/, make/)
+- The corrected `--example '*pattern*'` line is present in CLAUDE.md line 30
+- The documented shellspec command works correctly (confirmed with help_parity_spec.sh, showing 1 example run)
+- Only CLAUDE.md was modified; the diff scope is correct
+
+**Files modified:**
+- CLAUDE.md
