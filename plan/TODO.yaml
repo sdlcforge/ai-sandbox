@@ -1,0 +1,8 @@
+slug: static-playground-overlay-hardening
+version: 1
+title: ""
+phases:
+    - number: 1
+      slug: overlay-hardening
+      title: Static Playground Overlay Hardening
+      tasks: []
