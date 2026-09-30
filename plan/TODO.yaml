@@ -16,3 +16,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 2
+          slug: reown-residuals
+          title: Close Sandbox Volumes Reown Residuals
+          path: phase-01-overlay-hardening/002-reown-residuals.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
