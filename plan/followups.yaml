@@ -85,11 +85,11 @@ items:
       id: 9zU3
       date: "2026-09-28"
       tags:
-        - type:ambiguity
+        - type:bug
         - plan/phase:cli-sanity
         - plan/slug:cli-sanity
-        - priority:unspecified
-        - effort:unspecified
+        - priority:low
+        - effort:small
       text: With docker absent, parse_options -> resolve_name_kind classes a profile name as an instance (instance_exists returns 2), so `ai-sandbox <profile-name> detail` reports missing docker instead of using the profile-kind short-circuit; pre-existing, could be avoided by not depending on docker in resolve_name_kind when the docker CLI is absent.
     - title: help_parity_spec covers long flags only; shor
       id: 8rIb
