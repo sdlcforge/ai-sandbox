@@ -9,6 +9,15 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'Live --static-playground verification of the reown engine was not run: on a throwaway staged-HOME instance with phase 1 landed, confirm a scoped reown finishes in seconds, produces zero-block stubs, a repeat run after deleting a stubbed host file completes with a skipped summary, and no-path reown of ~/.config completes in about 2s (phase 2 task 001 validation bullets 3 and 4).'
+    - title: reown errno match unanchored; hides failures
+      id: dkna
+      date: "2026-09-29"
+      tags:
+        - type:security
+        - priority:medium
+        - plan/phase:tolerant-scoped-reown
+        - effort:unspecified
+      text: '[phase-review security-001 + correctness-002, docker/rootfs/usr/local/bin/sandbox-volumes _reown_walk ~lines 331-356] stderr is classified line by line with `grep -e ''Stale file handle'' -e ''Input/output error''` matching anywhere in the line. Filenames come from the untrusted host tree, so a file or dir named e.g. `Input/output error` makes a real failure such as `Permission denied` or `Operation not permitted` count as ''skipped (vanished origin)'', excluding it from the other-error count, the sample and the warning; a filename containing a newline yields a continuation line with no errno that inflates the other-error count or forges a sample line. `grep -c .` / `grep -v ... | grep .` can also treat invalid-UTF-8 names as non-matching or ''Binary file matches'' in a UTF-8 locale. Recommendation: anchor the errno as the trailing message, e.g. `grep -E '': (Stale file handle|Input/output error)( \(os error [0-9]+\))?$''`; treat any ambiguous line as ''other''; run the greps with LC_ALL=C and grep -a; add unit examples for a filename that contains the errno text and one with an embedded newline.'
 closed:
     - id: WyQl
       title: 06-overlay-playground unmounts :ro base bind
