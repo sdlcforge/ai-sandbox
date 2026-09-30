@@ -1,0 +1,295 @@
+# shellcheck shell=bash
+# shellcheck disable=SC2016,SC2034,SC2317,SC2329 # mock scripts + ShellSpec DSL invoke/check functions and variables indirectly
+
+# Unit coverage for the `reown` verb of docker/rootfs/usr/local/bin/
+# sandbox-volumes: the tolerant find/chown -h walk engine, its stderr
+# classification and one-line summary, the --owner-only flag, the playground
+# skip in the no-path form, the volume-root cost warning, and the metacopy
+# gate's refusal message.
+#
+# The real script is run as a subprocess (its own `set -euo pipefail` and
+# `exit` paths are part of what is under test). `sudo`, `find` and `findmnt`
+# are stubbed on PATH, and AI_SANDBOX_LIBEXEC_DIR / SANDBOX_VOLUMES_REGISTRY
+# point the script at the repo-checkout library and a fake registry, so no
+# root, real overlay mount, or real chown is involved. The stub `find` records
+# its argv and replays a canned stderr / exit status, which is what a live
+# tree with vanished-origin stubs produces (find exits 1 but keeps walking).
+Describe 'sandbox-volumes reown (docker/rootfs/usr/local/bin/sandbox-volumes)'
+  SCRIPT="$PWD/docker/rootfs/usr/local/bin/sandbox-volumes"
+  LIBEXEC="$PWD/docker/rootfs/usr/local/libexec/ai-sandbox"
+
+  setup() {
+    WORK_DIR="$(mktemp -d)"
+    MOCK_BIN="${WORK_DIR}/mockbin"
+    mkdir -p "${MOCK_BIN}" "${WORK_DIR}/home"
+
+    FIND_CALL_LOG="${WORK_DIR}/find_calls.log"
+    SUDO_CALL_LOG="${WORK_DIR}/sudo_calls.log"
+    FIND_STDERR="${WORK_DIR}/find_stderr.txt"
+    : > "${FIND_CALL_LOG}"
+    : > "${SUDO_CALL_LOG}"
+    : > "${FIND_STDERR}"
+    FIND_RC=0
+    NONMETACOPY_CP=""
+    export FIND_CALL_LOG SUDO_CALL_LOG FIND_STDERR FIND_RC NONMETACOPY_CP
+
+    # Fake registry: name, container path, host RO, host src, host RW.
+    SANDBOX_VOLUMES_REGISTRY="${WORK_DIR}/overlay-volumes.conf"
+    printf 'config\t/fake/home/.config\t/ro/config\t/src/config\t/rw/config\n' > "${SANDBOX_VOLUMES_REGISTRY}"
+    printf 'playground\t/fake/home/playground\t/ro/pg\t/src/pg\t/rw/pg\n' >> "${SANDBOX_VOLUMES_REGISTRY}"
+    export SANDBOX_VOLUMES_REGISTRY
+    export AI_SANDBOX_LIBEXEC_DIR="${LIBEXEC}"
+    export HOST_USER=hostuser
+    export HOME="${WORK_DIR}/home"
+
+    # --target query (the metacopy gate) answers per-path; the bare TARGET
+    # listing the mount-parent pass uses answers with no mounts at all.
+    cat > "${MOCK_BIN}/findmnt" <<'MOCK'
+#!/bin/bash
+target=""
+prev=""
+for a in "$@"; do
+  [ "$prev" = "--target" ] && target="$a"
+  prev="$a"
+done
+[ -n "$target" ] || exit 0
+if [ -n "${NONMETACOPY_CP}" ] && [ "$target" = "${NONMETACOPY_CP}" ]; then
+  echo "overlay rw,relatime,lowerdir=/x"
+else
+  echo "overlay rw,relatime,lowerdir=/x,metacopy=on"
+fi
+MOCK
+
+    # Records argv (one call per line) and replays the canned stderr/status.
+    cat > "${MOCK_BIN}/find" <<'MOCK'
+#!/bin/bash
+printf '%s\n' "$*" >> "${FIND_CALL_LOG}"
+cat "${FIND_STDERR}" >&2
+exit "${FIND_RC}"
+MOCK
+
+    cat > "${MOCK_BIN}/sudo" <<'MOCK'
+#!/bin/bash
+printf '%s\n' "$*" >> "${SUDO_CALL_LOG}"
+"$@"
+MOCK
+
+    chmod +x "${MOCK_BIN}"/*
+    export PATH="${MOCK_BIN}:${PATH}"
+  }
+  cleanup() { rm -rf "${WORK_DIR}"; }
+  Before 'setup'
+  After 'cleanup'
+
+  # A canned mix: 3 vanished-origin lines (kernel, uutils and find wordings),
+  # 2 unrelated ones.
+  mixed_stderr() {
+    cat > "${FIND_STDERR}" <<'EOF'
+chown: cannot access '/fake/home/playground/r/a': Input/output error
+chown: cannot access '/fake/home/playground/r/b': Stale file handle
+find: '/fake/home/playground/r/c': Input/output error (os error 5)
+chown: changing ownership of '/fake/home/playground/r/d': Operation not permitted
+chown: cannot access '/fake/home/playground/r/e': No such file or directory
+EOF
+  }
+
+  Describe 'walk engine and summary'
+    It 'classifies mixed stderr into one summary line, sampling only the other errors'
+      mixed_stderr
+      FIND_RC=1
+      When run command bash "${SCRIPT}" reown /fake/home/playground/r
+      The status should be success
+      The output should include '-> owner hostuser: 3 skipped (vanished origin), 2 other error(s)'
+      The stderr should include "Operation not permitted"
+      The stderr should include "No such file or directory"
+      The stderr should not include 'Input/output error'
+      The stderr should not include 'Stale file handle'
+    End
+
+    It 'exits 0 when find itself exits non-zero on tolerated errors'
+      mixed_stderr
+      FIND_RC=1
+      When run command bash "${SCRIPT}" reown /fake/home/playground/r
+      The status should be success
+      The output should include 'reown playground (/fake/home/playground/r)'
+      The stderr should be present
+    End
+
+    It 'reports zero skipped and zero other errors for a clean walk'
+      When run command bash "${SCRIPT}" reown /fake/home/playground/r
+      The status should be success
+      The output should include '0 skipped (vanished origin), 0 other error(s)'
+      The stderr should eq ''
+    End
+
+    It 'never prints one line per tolerated failure'
+      : > "${FIND_STDERR}"
+      for i in $(seq 1 500); do
+        echo "chown: cannot access '/fake/home/playground/r/f$i': Stale file handle" >> "${FIND_STDERR}"
+      done
+      FIND_RC=1
+      When run command bash "${SCRIPT}" reown /fake/home/playground/r
+      The status should be success
+      The output should include '500 skipped (vanished origin), 0 other error(s)'
+      The stderr should eq ''
+    End
+
+    It 'caps the sample of other errors and states how many were elided'
+      : > "${FIND_STDERR}"
+      for i in $(seq 1 12); do
+        echo "chown: changing ownership of '/fake/home/playground/r/f$i': Operation not permitted" >> "${FIND_STDERR}"
+      done
+      FIND_RC=1
+      When run command bash "${SCRIPT}" reown /fake/home/playground/r
+      The status should be success
+      The output should include '0 skipped (vanished origin), 12 other error(s)'
+      The stderr should include '... and 7 more'
+      The stderr should include "r/f5'"
+      The stderr should not include "r/f6'"
+    End
+
+    It 'strips control characters from echoed entry names'
+      printf "chown: cannot access '/fake/\033[31mred': Operation not permitted\n" > "${FIND_STDERR}"
+      FIND_RC=1
+      When run command bash "${SCRIPT}" reown /fake/home/playground/r
+      The status should be success
+      The output should include '1 other error(s)'
+      The stderr should include "[31mred"
+      The stderr should not include "$(printf '\033')"
+    End
+
+    It 'warns when the walk fails without any diagnostics'
+      FIND_RC=1
+      When run command bash "${SCRIPT}" reown /fake/home/playground/r
+      The status should be success
+      The output should include '0 other error(s)'
+      The stderr should include 'exited 1 without diagnostics'
+    End
+
+    It 'walks with find -xdev and chown -h through sudo, never chown -R nor following symlinks'
+      When run command bash "${SCRIPT}" reown /fake/home/playground/r
+      The status should be success
+      The output should be present
+      The contents of file "${SUDO_CALL_LOG}" should start with 'find /fake/home/playground/r -xdev -exec chown -h hostuser:hostuser {} +'
+      The contents of file "${SUDO_CALL_LOG}" should not include 'chown -Rh'
+      The contents of file "${FIND_CALL_LOG}" should not include ' -L'
+      The contents of file "${FIND_CALL_LOG}" should not include ' -H'
+      The contents of file "${FIND_CALL_LOG}" should not include ' -follow'
+      The contents of file "${FIND_CALL_LOG}" should not include '/077'
+    End
+  End
+
+  Describe '--owner-only'
+    It 'adds the perm predicate so only group/other-inaccessible entries are chowned'
+      When run command bash "${SCRIPT}" reown --owner-only /fake/home/playground/r
+      The status should be success
+      The output should include '[owner-only]'
+      The contents of file "${FIND_CALL_LOG}" should include '-xdev ! -perm /077 -exec chown -h hostuser:hostuser {} +'
+    End
+
+    It 'applies to the no-path form as well'
+      When run command bash "${SCRIPT}" reown --owner-only
+      The status should be success
+      The output should include 'reown config'
+      The stderr should include "skipping 'playground'"
+      The contents of file "${FIND_CALL_LOG}" should include '! -perm /077'
+    End
+
+    It 'rejects an unknown flag'
+      When run command bash "${SCRIPT}" reown --bogus /fake/home/playground/r
+      The status should be failure
+      The stderr should include 'unknown flag: --bogus'
+      The contents of file "${FIND_CALL_LOG}" should eq ''
+    End
+
+    It 'documents --owner-only and the playground skip in --help'
+      When run command bash "${SCRIPT}" --help
+      The status should be success
+      The output should include 'reown [--owner-only] [<path>]'
+      The output should include "'playground' volume is always"
+      The output should include 'skipped in this form'
+    End
+  End
+
+  Describe 'no-path form'
+    It 'reowns config but skips playground with a message naming the scoped form'
+      When run command bash "${SCRIPT}" reown
+      The status should be success
+      The output should include 'reown config (/fake/home/.config) -> owner hostuser'
+      The stderr should include "sandbox-volumes: reown: skipping 'playground' (unscoped walk is very slow); pass a path, e.g. reown ~/playground/<repo>"
+      The contents of file "${FIND_CALL_LOG}" should include '/fake/home/.config -xdev'
+      The contents of file "${FIND_CALL_LOG}" should not include 'playground'
+    End
+
+    It 'skips playground even when its overlay would pass the metacopy gate'
+      When run command bash "${SCRIPT}" reown
+      The status should be success
+      The output should be present
+      The stderr should include "skipping 'playground'"
+      call_count="$(grep -c '' "${FIND_CALL_LOG}" || true)"
+      The variable call_count should eq 1
+    End
+
+    It 'still skips a non-metacopy config volume rather than failing'
+      NONMETACOPY_CP=/fake/home/.config
+      When run command bash "${SCRIPT}" reown
+      The status should be success
+      The stderr should include "skipping 'config' (/fake/home/.config not mounted metacopy=on)"
+      The contents of file "${FIND_CALL_LOG}" should eq ''
+    End
+  End
+
+  Describe 'volume-root warning and metacopy gate'
+    It 'warns on cost, but proceeds, when the path is the playground volume root'
+      When run command bash "${SCRIPT}" reown /fake/home/playground
+      The status should be success
+      The output should include 'reown playground (/fake/home/playground)'
+      The stderr should include "reowning the whole 'playground' volume root"
+      The contents of file "${FIND_CALL_LOG}" should include '/fake/home/playground -xdev'
+    End
+
+    It 'does not warn for a subpath of the playground'
+      When run command bash "${SCRIPT}" reown /fake/home/playground/repo
+      The status should be success
+      The output should be present
+      The stderr should eq ''
+    End
+
+    It 'does not warn for the config volume root'
+      When run command bash "${SCRIPT}" reown /fake/home/.config
+      The status should be success
+      The output should be present
+      The stderr should eq ''
+    End
+
+    It 'refuses a non-metacopy playground with a recreate-the-container hint'
+      NONMETACOPY_CP=/fake/home/playground
+      When run command bash "${SCRIPT}" reown /fake/home/playground/repo
+      The status should be failure
+      The stderr should include "volume 'playground' (/fake/home/playground) is not mounted metacopy=on; refusing to chown"
+      The stderr should include 'recreate the container so the playground overlay is mounted metacopy=on'
+      The contents of file "${FIND_CALL_LOG}" should eq ''
+    End
+
+    It 'refuses a non-metacopy config volume without the playground hint'
+      NONMETACOPY_CP=/fake/home/.config
+      When run command bash "${SCRIPT}" reown /fake/home/.config/gh
+      The status should be failure
+      The stderr should include "volume 'config' (/fake/home/.config) is not mounted metacopy=on; refusing to chown"
+      The stderr should not include 'recreate the container'
+    End
+
+    It 'still hard-fails on a path outside every registered volume'
+      When run command bash "${SCRIPT}" reown /fake/elsewhere
+      The status should be failure
+      The stderr should include 'is not under any registered overlay volume'
+      The contents of file "${FIND_CALL_LOG}" should eq ''
+    End
+
+    It 'rejects more than one path'
+      When run command bash "${SCRIPT}" reown /fake/home/playground/a /fake/home/playground/b
+      The status should be failure
+      The stderr should include 'at most one <path>'
+    End
+  End
+End
