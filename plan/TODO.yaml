@@ -163,5 +163,6 @@ phases:
             - MGjJ
           git:
             branch: plan/static-playground-uid-fix-06-002
-            commit: []
+            commit:
+                - 4584b9a
             merge: null
