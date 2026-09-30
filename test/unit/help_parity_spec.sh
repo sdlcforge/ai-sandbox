@@ -18,9 +18,9 @@ Describe 'print_help() (src/help.sh)'
     The status should be success
   End
 
-  # Parity: every long flag in a src/options.sh Phase 1 / Phase 3 case-arm
-  # label must appear in the help text, so a new flag without help fails here.
-  # The removed-flag migration arms are excluded.
+  # Parity: every long flag and short flag in a src/options.sh Phase 1 / Phase 3
+  # case-arm label must appear in the help text, so a new flag without help fails
+  # here. The removed-flag migration arms are excluded.
   It 'documents every long flag accepted by src/options.sh'
     missing_flags() {
       local help flag missing=""
@@ -36,6 +36,29 @@ Describe 'print_help() (src/help.sh)'
       done < <(grep -E '^[[:space:]]+-[^)]*\)[[:space:]]*$' "$PWD/src/options.sh" \
         | sed -E 's/^[[:space:]]+//; s/\)[[:space:]]*$//' \
         | tr '|' '\n' | grep -E '^--[a-z]' | sort -u)
+      printf '%s' "${missing}"
+    }
+    When call missing_flags
+    The output should eq ''
+  End
+
+  It 'documents every short flag accepted by src/options.sh'
+    missing_flags() {
+      local help flag missing=""
+      help="$(print_help)"
+      while IFS= read -r flag; do
+        case "${flag}" in
+          -D) continue ;;
+        esac
+        # Match as standalone token (not substring like -y in --yes)
+        if grep -Eq -- "(^|[^-[:alnum:]])${flag}([^[:alnum:]-]|$)" <<< "${help}"; then
+          :
+        else
+          missing="${missing} ${flag}"
+        fi
+      done < <(grep -E '^[[:space:]]+-[^)]*\)[[:space:]]*$' "$PWD/src/options.sh" \
+        | sed -E 's/^[[:space:]]+//; s/\)[[:space:]]*$//' \
+        | tr '|' '\n' | grep -E '^-[a-zA-Z]$' | sort -u)
       printf '%s' "${missing}"
     }
     When call missing_flags

@@ -27,8 +27,9 @@ Describe 'do_clean_images()' destructive
   AfterAll 'unseed_images'
 
   It 'removes all ai-sandbox:* images from the local daemon'
-    QUIET=1
-    When call do_clean_images
+    QUIET=0
+    # shellcheck disable=SC2046 # tags contain no whitespace; intentional word-splitting
+    When call do_clean_images $(list_sandbox_images)
     The status should be success
     The output should include 'deleted images'
     The output should include 'ai-sandbox:'

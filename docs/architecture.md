@@ -222,7 +222,7 @@ keeps any image another container (running or stopped) still references,
 printing a "Kept image ... (in use by ...)" line per kept image. `clean --all`
 is the global sweep (`do_clean_images()`): it lists every `ai-sandbox:*` image,
 asks for confirmation before anything (including this instance's teardown) is
-removed, and without a TTY refuses with exit 3 unless `-y` is given.
+removed, deletes exactly the images it listed, and without a TTY refuses with exit 3 unless `-y` is given.
 
 ### Plugin mount generation
 
