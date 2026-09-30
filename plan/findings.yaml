@@ -18,6 +18,15 @@ items:
         - plan/phase:tolerant-scoped-reown
         - effort:unspecified
       text: '[phase-review security-001 + correctness-002, docker/rootfs/usr/local/bin/sandbox-volumes _reown_walk ~lines 331-356] stderr is classified line by line with `grep -e ''Stale file handle'' -e ''Input/output error''` matching anywhere in the line. Filenames come from the untrusted host tree, so a file or dir named e.g. `Input/output error` makes a real failure such as `Permission denied` or `Operation not permitted` count as ''skipped (vanished origin)'', excluding it from the other-error count, the sample and the warning; a filename containing a newline yields a continuation line with no errno that inflates the other-error count or forges a sample line. `grep -c .` / `grep -v ... | grep .` can also treat invalid-UTF-8 names as non-matching or ''Binary file matches'' in a UTF-8 locale. Recommendation: anchor the errno as the trailing message, e.g. `grep -E '': (Stale file handle|Input/output error)( \(os error [0-9]+\))?$''`; treat any ambiguous line as ''other''; run the greps with LC_ALL=C and grep -a; add unit examples for a filename that contains the errno text and one with an embedded newline.'
+    - title: reown error sample leaks C1/newline bytes
+      id: UvoJ
+      date: "2026-09-29"
+      tags:
+        - type:security
+        - priority:low
+        - plan/phase:tolerant-scoped-reown
+        - effort:unspecified
+      text: '[phase-review security-002, sandbox-volumes _reown_walk ~lines 339-346] The terminal sample of other-error lines strips only C0 controls and DEL (`tr -d ''\000-\010\013-\037\177''` under LC_ALL=C). High bytes are not stripped, including UTF-8 encoded C1 controls (0xC2 0x80-0x9F, e.g. CSI as 0xC2 0x9B) and raw 0x9B on 8-bit terminals, which some terminals honour as escape introducers; newline is preserved, so a filename containing a newline can inject a fake status-looking line (e.g. ''sandbox-volumes: warn: ...''). ESC is correctly removed and the 300-char cut precedes the strip. Recommendation: use an allowlist such as `LC_ALL=C tr -c ''[:print:]\n'' ''?''` (or `tr -cd ''[:print:]''`) and print each captured line with an explicit prefix so embedded newlines cannot fake a status line; add a unit example with a C1 byte and an embedded newline.'
 closed:
     - id: WyQl
       title: 06-overlay-playground unmounts :ro base bind
