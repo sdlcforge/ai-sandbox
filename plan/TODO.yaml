@@ -192,5 +192,6 @@ phases:
             - 1LFz
           git:
             branch: plan/static-playground-uid-fix-07-001
-            commit: []
+            commit:
+                - 969b538
             merge: null
