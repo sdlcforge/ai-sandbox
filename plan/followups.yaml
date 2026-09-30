@@ -146,7 +146,7 @@ items:
       date: "2026-09-30"
       tags:
         - type:bug
-        - priority:low
+        - priority:medium
         - effort:medium
         - plan/phase:coverage-and-docs
         - plan/slug:static-playground-uid-fix
