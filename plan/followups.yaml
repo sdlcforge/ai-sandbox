@@ -125,3 +125,13 @@ items:
         - plan/phase:coverage-and-docs
         - plan/slug:static-playground-uid-fix
       text: '[phase-review correctness-003/004/005, test/integration/playground_overlay_ownership_spec.sh] (1) The read-through example (~lines 554-565) depends on virtiofs cache latency: it polls at most 15s, and an earlier run saw a container-read file stay stale for >15s; the design avoids it by editing a file the container only stat''ed, so it is only as safe as that assumption, and the later persisted-upper example (~671-675) re-asserts the edited content so a failure cascades. The cold-remount example (~682-690) asserts skipped>=1 and is only sound if the earlier tolerance example really produced a stubbed a/t2.txt: add an explicit pre-check that a/t2.txt has an upper entry before the deletion, and consider raising the poll bound to ~30s or accepting the flake risk explicitly. (2) Lifecycle (~371-373, 480-485): teardown relies on ShellSpec running AfterAll after a failed BeforeAll (unverified) and there is no trap for an interrupt, so an aborted run can leak the compose project, the playground-overlay volume and host probe dirs; host fixtures use fixed non-unique names (ai-sandbox-pg-ownership-*) under the real $HOME/playground when run standalone, so two concurrent runs would collide and delete each other''s fixtures: fold the probe names into ${instance_name}, verify AfterAll runs on BeforeAll failure, optionally add a trap and rmdir an empty ~/playground the spec created. (3) The container-side write-probe rm -rf (~572-579, 693-708) runs as a bare statement after assertions and may not run if an expectation fails first; the teardown It blocks run the real delete as an unchecked bare statement: move marker cleanup into an AfterEach or group cleanup.'
+    - title: get_version hard-codes two-space indent
+      id: 3zN5
+      date: "2026-09-30"
+      tags:
+        - type:bug
+        - priority:low
+        - effort:small
+        - plan/phase:cli-sanity-leftovers
+        - plan/slug:cli-sanity-leftovers
+      text: '[phase review, minor, medium confidence] src/utils.sh ~line 84: get_version''s sed now matches only `^  "version":` (exactly two leading spaces). A package.json indented with tabs or 4 spaces fails with "version field not found in package.json", which help.sh turns into a hard failure; the old regex accepted any indentation. The repo''s own package.json and npm''s default are 2-space, so unlikely today. Either document the two-space contract in a comment next to the sed, or read the version with jq/node when available.'
