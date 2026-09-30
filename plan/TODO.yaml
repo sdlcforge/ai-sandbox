@@ -26,3 +26,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 3
+          slug: ownership-spec-robustness
+          title: Harden Playground Overlay Ownership Integration Spec
+          path: phase-01-overlay-hardening/003-ownership-spec-robustness.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
