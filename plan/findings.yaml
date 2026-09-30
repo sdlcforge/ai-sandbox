@@ -54,6 +54,15 @@ items:
         - plan/phase:tolerant-scoped-reown
         - effort:unspecified
       text: '[phase-review arch-review-001 + security-004, sandbox-volumes _reown_walk ~lines 326-328] The walk changed from `sudo chown -Rh <target>` (coreutils fts, fd-relative) to `sudo find ... -exec chown -h {} +`, which hands full path strings to chown; `chown -h` only guards the final component, so intermediate directories are re-resolved. A concurrent writer in the volume could swap a directory for a symlink between find''s visit and the chown, making root re-own an out-of-tree path to the host user. Impact is bounded (owner is fixed to the host user, who already has passwordless sudo in this sandbox; -xdev and -h cover static symlinks; entry path is readlink -f resolved and containment-checked) and the architecture does not record it either way. Recommendation: either use `find ... -execdir chown -h ... {} +` (check that the image''s uutils findutils supports it; it changes the argv shape the stubbed spec asserts on) or document the accepted residual race in the _reown_walk comment, plan/notes/static-playground-ownership-design.md and the phase-4 architecture update.'
+    - title: 'reown polish: owner-only docs, hints, tests'
+      id: MGjJ
+      date: "2026-09-29"
+      tags:
+        - type:enhancement
+        - priority:low
+        - plan/phase:tolerant-scoped-reown
+        - effort:unspecified
+      text: '[phase-review correctness-001/003/005 + arch-review-002/003, sandbox-volumes and test/unit/sandbox_volumes_reown_spec.sh] Minor polish: (1) `! -perm /077` never matches a symlink (mode always 0777) and skips wrongly-owned root-owned 0755 directories, so --owner-only never chowns symlinks or group/other-accessible dirs; either add `-o -type l` to the predicate or say so in --help. (2) -xdev is new (old chown -Rh crossed mounts): confirm no nested mount under ~/.config or another registered volume relied on the parent walk. (3) The literal volume name `playground` is hardcoded in the no-path skip, the scoped hint and the root warning: define one PLAYGROUND_VOLUME constant and record that the name is a contract with 06-overlay-playground''s registry row. (4) A pre-phase-1 instance running no-path reown only sees the ''skipping playground'' message and never learns the overlay is not metacopy=on; append the recreate hint when _overlay_is_metacopy fails. (5) Unit spec gaps: no test for a path with spaces or a leading dash after `--`, none for --owner-only given twice or after `--`, and the control-character test uses a fabricated message; real find/chown semantics on the metacopy overlay (-xdev, batch continuation under -exec + with uutils chown, real ESTALE/EIO wording) are unpinned. Also: the measured 2-3x --owner-only speedup and seconds-scale scoped reown are unverified until live checks run (finding on live verification is already open).'
 closed:
     - id: WyQl
       title: 06-overlay-playground unmounts :ro base bind
