@@ -28,7 +28,8 @@ phases:
           digest: resolve_name_kind returns profile for a profile name when Docker unreachable (rc 2); 5 unit examples added; lint and full unit suite pass (1196 examples).
           git:
             branch: plan/cli-sanity-leftovers-01-002
-            commit: []
+            commit:
+                - ad5d00a
             merge: null
         - number: 3
           slug: help-parity-short-flags
