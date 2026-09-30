@@ -135,7 +135,7 @@ items:
       id: 83yl
       date: "2026-09-30"
       tags:
-        - type:enhancement
+        - type:bug
         - priority:low
         - effort:medium
         - plan/phase:remediation-02
