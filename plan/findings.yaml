@@ -1,14 +1,5 @@
 version: 2
 items:
-    - title: reown errno match unanchored; hides failures
-      id: dkna
-      date: "2026-09-29"
-      tags:
-        - type:security
-        - priority:medium
-        - effort:small
-        - plan/phase:tolerant-scoped-reown
-      text: '[phase-review security-001 + correctness-002, docker/rootfs/usr/local/bin/sandbox-volumes _reown_walk ~lines 331-356] stderr is classified line by line with `grep -e ''Stale file handle'' -e ''Input/output error''` matching anywhere in the line. Filenames come from the untrusted host tree, so a file or dir named e.g. `Input/output error` makes a real failure such as `Permission denied` or `Operation not permitted` count as ''skipped (vanished origin)'', excluding it from the other-error count, the sample and the warning; a filename containing a newline yields a continuation line with no errno that inflates the other-error count or forges a sample line. `grep -c .` / `grep -v ... | grep .` can also treat invalid-UTF-8 names as non-matching or ''Binary file matches'' in a UTF-8 locale. Recommendation: anchor the errno as the trailing message, e.g. `grep -E '': (Stale file handle|Input/output error)( \(os error [0-9]+\))?$''`; treat any ambiguous line as ''other''; run the greps with LC_ALL=C and grep -a; add unit examples for a filename that contains the errno text and one with an embedded newline.'
     - title: reown error sample leaks C1/newline bytes
       id: UvoJ
       date: "2026-09-29"
@@ -94,4 +85,9 @@ closed:
       title: Live --static-playground verification of the
       disposition: promoted
       ref: Pj48
+      date: "2026-09-30"
+    - id: dkna
+      title: reown errno match unanchored; hides failures
+      disposition: fixed
+      ref: phase-06-remediation-02/001-harden-reown-stderr-reducer.md
       date: "2026-09-30"
