@@ -36,3 +36,13 @@ phases:
             branch: null
             commit: []
             merge: null
+        - number: 4
+          slug: clean-images-and-version-hardening
+          title: Clean Images And Version Hardening
+          path: phase-01-cli-sanity-leftovers/004-clean-images-and-version-hardening.md
+          done: false
+          tier: sonnet-med
+          git:
+            branch: null
+            commit: []
+            merge: null
