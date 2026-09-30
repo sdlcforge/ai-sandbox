@@ -27,6 +27,15 @@ items:
         - plan/phase:coverage-and-docs
         - effort:unspecified
       text: '[phase-review correctness-003/004/005, test/integration/playground_overlay_ownership_spec.sh] (1) The read-through example (~lines 554-565) depends on virtiofs cache latency: it polls at most 15s, and an earlier run saw a container-read file stay stale for >15s; the design avoids it by editing a file the container only stat''ed, so it is only as safe as that assumption, and the later persisted-upper example (~671-675) re-asserts the edited content so a failure cascades. The cold-remount example (~682-690) asserts skipped>=1 and is only sound if the earlier tolerance example really produced a stubbed a/t2.txt: add an explicit pre-check that a/t2.txt has an upper entry before the deletion, and consider raising the poll bound to ~30s or accepting the flake risk explicitly. (2) Lifecycle (~371-373, 480-485): teardown relies on ShellSpec running AfterAll after a failed BeforeAll (unverified) and there is no trap for an interrupt, so an aborted run can leak the compose project, the playground-overlay volume and host probe dirs; host fixtures use fixed non-unique names (ai-sandbox-pg-ownership-*) under the real $HOME/playground when run standalone, so two concurrent runs would collide and delete each other''s fixtures: fold the probe names into ${instance_name}, verify AfterAll runs on BeforeAll failure, optionally add a trap and rmdir an empty ~/playground the spec created. (3) The container-side write-probe rm -rf (~572-579, 693-708) runs as a bare statement after assertions and may not run if an expectation fails first; the teardown It blocks run the real delete as an unchecked bare statement: move marker cleanup into an AfterEach or group cleanup.'
+    - title: Three stale strings remain because the task s
+      id: 1LFz
+      date: "2026-09-30"
+      tags:
+        - type:ambiguity
+        - plan/phase:doc-updates
+        - priority:unspecified
+        - effort:unspecified
+      text: 'Three stale strings remain because the task scope allowed only specific edits: (1) sandbox-volumes ~line 357 comment still says ''roughly 2-3x faster''; (2) README ~line 298 (~/.config limitations) still says ''no metacopy at all on today''s shipping configuration''; (3) PLAYGROUND_RECREATE_HINT (sandbox-volumes ~line 39) uses the temporal phrase ''created before that mount option was supported''. Also the ~/.config section of docs/architecture.md does not mention the overlayfs directory-listing-cache caveat, which applies there too (Gd3I was scoped to the playground).'
 closed:
     - id: WyQl
       title: 06-overlay-playground unmounts :ro base bind
