@@ -54,6 +54,7 @@ phases:
     - number: 3
       slug: coverage-and-docs
       title: Coverage And Documentation
+      diff_base: 30e63965facc4515a393aaee06216ebf5176aabb
       tasks:
         - number: 1
           slug: playground-ownership-integration-coverage
