@@ -5,6 +5,7 @@ phases:
     - number: 1
       slug: overlay-hardening
       title: Static Playground Overlay Hardening
+      diff_base: c16db6f96874cae5e3d552309d3bf0655a2eef95
       tasks:
         - number: 1
           slug: overlay-unmount-confirmation
