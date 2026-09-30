@@ -26,11 +26,20 @@ Describe 'Static playground overlay ownership (sandbox-volumes reown)' integrati
   # under an existing repo. Under `make test.integration` $HOME is the staged
   # home; run standalone it is the real $HOME, so the subtree is cleaned up
   # before and after exactly like static_playground_spec.sh's write probe.
-  probe_name="ai-sandbox-pg-ownership-probe"
-  outside_name="ai-sandbox-pg-ownership-outside"
+  # Every fixture name embeds the per-run-unique ${instance_name}, so two
+  # concurrent runs never collide on (or delete) each other's fixtures.
+  #
+  # Interrupted runs: no INT/TERM trap is installed (see the header of
+  # support/unique-instance-name.sh for why traps are avoided in spec context),
+  # so an interrupted run can leak the compose project, the playground-overlay
+  # volume and the host fixture dirs. Manual cleanup:
+  #   ./bin/ai-sandbox.sh <instance> delete
+  #   rm -rf ~/playground/ai-sandbox-pg-ownership-*
+  probe_name="ai-sandbox-${instance_name}-probe"
+  outside_name="ai-sandbox-${instance_name}-outside"
   host_probe_dir="$HOME/playground/${probe_name}"
   host_outside_dir="$HOME/playground/${outside_name}"
-  write_probe_name="ai-sandbox-pg-ownership-write-probe"
+  write_probe_name="ai-sandbox-${instance_name}-write-probe"
   host_write_probe_dir="$HOME/playground/${write_probe_name}"
   # Overlay upper inside the container (root-owned; read via root-exec).
   upper_dir="/var/lib/ai-sandbox-overlay/playground/upper"
@@ -141,10 +150,13 @@ Describe 'Static playground overlay ownership (sandbox-volumes reown)' integrati
     user_exec zsh -c "sandbox-volumes reown $1 \"\$HOME/playground/$2\"" </dev/null
   }
 
-  # Poll (15 x 1s) until probe file $1 reads back $2; echo what was last read.
+  # Poll (30 x 1s) until probe file $1 reads back $2; echo what was last read.
+  # The bound is 30s because container-read content has been observed stale for
+  # more than 15s (docs/architecture.md, "Known limitations specific to a
+  # host-live tree"); the extra time is spent only on a slow or failing run.
   wait_for_file_content() {
     local _attempt _got=''
-    for _attempt in $(seq 1 15); do
+    for _attempt in $(seq 1 30); do
       _got="$(user_exec zsh -c "cat \"\$HOME/playground/${probe_name}/$1\"" 2>/dev/null </dev/null)"
       [ "${_got}" = "$2" ] && break
       sleep 1
@@ -167,6 +179,11 @@ Describe 'Static playground overlay ownership (sandbox-volumes reown)' integrati
     }
   }
 
+  # Verified on ShellSpec 0.28.1 with a throwaway spec (BeforeAll returning 1,
+  # AfterAll touching a file): AfterAll DOES still run after a failed BeforeAll
+  # (the examples are reported as errors, the hook still fires). So the
+  # AfterAlls below are the teardown for a failed setup too; no per-path
+  # cleanup is needed in create_instance / wait_for_playground_overlay.
   BeforeAll 'cleanup_host_fixtures'
   BeforeAll 'create_host_fixtures'
   BeforeAll 'create_instance'
@@ -248,24 +265,37 @@ Describe 'Static playground overlay ownership (sandbox-volumes reown)' integrati
       # documented pre-existing caveats unrelated to ownership. The file is one
       # the container has stat'ed (by reown) but never read: a file it already
       # read can keep serving cached content for many seconds (virtiofs
-      # keep_cache). Poll, bounded, for the remaining cache latency.
+      # keep_cache). Poll for the remaining cache latency, bounded at 30 x 1s
+      # (wait_for_file_content). Residual flake risk is accepted: stale content
+      # has been seen for >15s and could in principle outlast even 30s, in which
+      # case this example fails rather than hangs.
       printf '%s\n' "${frt_edited}" >"${host_probe_dir}/${frt}"
       When call wait_for_file_content "${frt}" "${frt_edited}"
       The output should eq "${frt_edited}"
     End
 
-    It 'lets the container write under ~/playground'
-      When call user_exec zsh -c "mkdir -p \$HOME/playground/${write_probe_name} && echo container-only > \$HOME/playground/${write_probe_name}/marker && cat \$HOME/playground/${write_probe_name}/marker"
-      The output should eq 'container-only'
-    End
-
-    It 'keeps that write out of the host ~/playground (write isolation)'
-      When call test -e "${host_write_probe_dir}/marker"
-      The status should be failure
-
+    Describe 'container write stays container-side'
       # Remove the container-side marker so it does not sit in the upper as a
-      # block-allocated file for the later upper checks.
-      user_exec zsh -c "rm -rf \"\$HOME/playground/${write_probe_name}\"" </dev/null
+      # block-allocated file for the later upper checks. Deliberately an
+      # AfterAll of this nested group (not a per-example After): it must run
+      # only once BOTH examples -- including the host-side `test -e` -- are
+      # done, otherwise a broken overlay that leaked the write to the host
+      # would be cleaned up before the check and the check would pass vacuously.
+      # Tolerates absence; </dev/null per the bare-exec note above.
+      remove_container_write_probe() {
+        user_exec zsh -c "rm -rf \"\$HOME/playground/${write_probe_name}\"" </dev/null || true
+      }
+      AfterAll 'remove_container_write_probe'
+
+      It 'lets the container write under ~/playground'
+        When call user_exec zsh -c "mkdir -p \$HOME/playground/${write_probe_name} && echo container-only > \$HOME/playground/${write_probe_name}/marker && cat \$HOME/playground/${write_probe_name}/marker"
+        The output should eq 'container-only'
+      End
+
+      It 'keeps that write out of the host ~/playground (write isolation)'
+        When call test -e "${host_write_probe_dir}/marker"
+        The status should be failure
+      End
     End
   End
 
@@ -314,13 +344,25 @@ Describe 'Static playground overlay ownership (sandbox-volumes reown)' integrati
   End
 
   Describe 'tolerance: a vanished-origin stub does not fail the run'
-    It 'survives reowning a subtree after one of its stubbed host files was deleted'
+    It 'stubs a/t1..t3 by reowning the subtree before any origin is deleted'
       mkdir -p "${host_probe_dir}/${tolerance_dir}/a"
       for n in 1 2 3; do
         printf 't%s\n' "${n}" >"${host_probe_dir}/${tolerance_dir}/a/t${n}.txt"
       done
-      # Turn a/t1..t3 into stubs, then delete one origin on the host.
-      reown_pg '' "${probe_name}/${tolerance_dir}/a" >/dev/null
+      When call reown_pg '' "${probe_name}/${tolerance_dir}/a"
+      The status should be success
+      The output should include 'sandbox-volumes: reown playground ('
+    End
+
+    # Pre-check for the cold-remount example below: its `skipped >= 1`
+    # assertion is only sound if a/t2.txt really was an upper stub before its
+    # host origin is deleted in the next example.
+    It 'has an upper stub for a/t2.txt before its host origin is deleted'
+      When call in_upper "${probe_name}/${tolerance_dir}/a/t2.txt"
+      The status should be success
+    End
+
+    It 'survives reowning a subtree after one of its stubbed host files was deleted'
       rm -f "${host_probe_dir}/${tolerance_dir}/a/t2.txt"
       # A sibling directory created only now, so the one walk below covers both
       # the failing entry and entries still needing a chown: continuing past
@@ -358,10 +400,14 @@ Describe 'Static playground overlay ownership (sandbox-volumes reown)' integrati
       The output should include 'metacopy=on'
     End
 
-    It 'still reads the previously reowned 0600 fixtures'
-      When call user_exec zsh -c "cat \"\$HOME/playground/${probe_name}/${f600}\" \"\$HOME/playground/${probe_name}/${frt}\""
-      The output should eq "${f600_content}
-${frt_edited}"
+    It 'still reads the previously reowned 0600 fixture'
+      When call user_exec zsh -c "cat \"\$HOME/playground/${probe_name}/${f600}\""
+      The output should eq "${f600_content}"
+    End
+
+    It 'still reads the previously reowned read-through fixture with its edited content'
+      When call user_exec zsh -c "cat \"\$HOME/playground/${probe_name}/${frt}\""
+      The output should eq "${frt_edited}"
     End
 
     It 'still stats the previously reowned 0600 fixture as the host uid'
@@ -370,6 +416,9 @@ ${frt_edited}"
     End
 
     It 'counts the deleted stub as a skipped vanished origin against the cold remounted overlay'
+      # Sound only because the tolerance group's pre-check example ('has an
+      # upper stub for a/t2.txt ...') proved a/t2.txt was an upper stub before
+      # its host origin was deleted.
       # After a remount nothing is cached, so the stub whose origin was deleted
       # on the host fails its lookup with the real ESTALE/EIO wording (measured:
       # "Input/output error"); it must be counted as skipped, not reported.
@@ -381,9 +430,17 @@ ${frt_edited}"
   End
 
   Describe 'teardown removes the overlay volume and the host probes'
+    # Output is discarded so ShellSpec does not flag unasserted stdout/stderr.
+    delete_instance_checked() {
+      ./bin/ai-sandbox.sh "${instance_name}" delete --quiet >/dev/null 2>&1 </dev/null
+    }
+
+    It 'deletes the instance successfully'
+      When call delete_instance_checked
+      The status should be success
+    End
+
     It 'removes the compose-scoped playground-overlay volume on delete'
-      # Bare setup statement, like static_playground_spec.sh's deletion check.
-      ./bin/ai-sandbox.sh "${instance_name}" delete --quiet 2>/dev/null </dev/null
       When call docker volume inspect "${overlay_volume}"
       The status should be failure
       The output should eq '[]'
