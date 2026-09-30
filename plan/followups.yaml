@@ -157,3 +157,13 @@ items:
         - plan/phase:overlay-hardening
         - plan/slug:static-playground-overlay-hardening
       text: '[phase review, suggestion, high confidence] test/unit/sandbox_volumes_reown_spec.sh ~lines 448-455: the example ''prints no raw ESC byte in the summary line for a path containing one'' counts ESC bytes on stdout only, so it passes vacuously if the script prints nothing (path rejected or walk died) and never checks stderr, where the `some paths under ...` / `walk of ... exited` warnings go. Also assert the summary line was printed (which pins the `?` substitution) and add a variant with FIND_RC=1 plus an other-error line that checks stderr has no ESC byte.'
+    - title: PLAYGROUND_VOLUME spec misses unquoted forms
+      id: 6f0V
+      date: "2026-09-30"
+      tags:
+        - type:enhancement
+        - priority:low
+        - effort:small
+        - plan/phase:overlay-hardening
+        - plan/slug:static-playground-overlay-hardening
+      text: '[phase review, suggestion, medium confidence] test/unit/sandbox_volumes_reown_spec.sh ~lines 250-261: the reworked ''uses a single PLAYGROUND_VOLUME constant'' example detects only the double-quoted literal "playground" in non-comment lines; an unquoted case arm (`playground)`), an unquoted `= playground` or a single-quoted ''playground'' comparison would pass. Add a second non-comment-line grep for those forms (allowing message strings) or note the limitation in the example''s comment. Not a regression versus the old check.'
