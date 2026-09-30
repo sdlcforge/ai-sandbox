@@ -37,6 +37,7 @@ phases:
     - number: 2
       slug: tolerant-scoped-reown
       title: Tolerant Scoped Reown
+      diff_base: 99d53ddf990a6943b6492c566861b91bc7dafccf
       tasks:
         - number: 1
           slug: tolerant-scoped-reown-engine
