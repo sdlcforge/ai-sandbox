@@ -70,7 +70,7 @@ phases:
           slug: document-playground-reown
           title: Document Playground Reown In The README
           path: phase-03-coverage-and-docs/002-document-playground-reown.md
-          done: false
+          done: true
           tier: sonnet-med
           digest: 'README rewritten against the shipped usage() text: playground scoped reown, --owner-only (2-3x on a synthetic tree, never chowns symlinks or group/other-accessible dirs), no-path form skips playground, stable summary line, exit contract, recreate-for-pre-change-instances caveat; stale ''never touches playground'' / ''refuses'' / XZgW text removed; only measured timing (~11 min cold whole-playground walk) stated. make lint clean.'
           git:
