@@ -9,4 +9,13 @@ items:
         - effort:small
         - plan/phase:overlay-hardening
       text: '[phase review, minor, medium confidence] docker/rootfs/etc/cont-init.d/06-overlay-playground ~lines 111-119: the "still ours" test compares the `upperdir=` token from `findmnt -n --raw -o FSTYPE,OPTIONS` byte-for-byte against ${UPPER}. Whether --raw renders upperdir= identically (hex-escaped spaces/non-printables, kernel path normalization, special characters in AI_SANDBOX_PLAYGROUND_OVERLAY_DIR) has never been observed against a real kernel; the unit mock cannot test it. A rendering mismatch silently yields STILL_OURS=0, leaving only the umount-exit-status gate; impact is bounded (umount must have exited 0, and our overlay can stay topmost only when double-stacked) and this is defense in depth, not directly exploitable. Verify once in-image (force the miss arm or dump findmnt --raw for a live overlay) and record the observed rendering in the script comment, or match more robustly (un-escape \xNN and also compare the readlink -f of ${UPPER}); at minimum include the post-umount row in the "could not unmount" warning so a mismatch is diagnosable.'
+    - title: architecture.md cites removed MOUNTED flag
+      id: A84c
+      date: "2026-09-30"
+      tags:
+        - type:documentation
+        - priority:low
+        - effort:small
+        - plan/phase:overlay-hardening
+      text: '[phase review, minor, high confidence] docs/architecture.md ~lines 1508-1511: mount-ladder item 2 still says the umount runs "once, tracked by a MOUNTED flag so the umount can never run after a rejected mount". The guard was removed; MOUNTED=0 is now write-only (with a shellcheck SC2034 disable) and the script comment says the arm''s structure enforces the invariant. Reword to say the umount sits inside the arm reached only after this stage''s own mount succeeded, and make the matching tweak to the "(MOUNTED=1)" parenthetical in the script''s header comment (06-overlay-playground ~lines 61-63).'
 closed: []
