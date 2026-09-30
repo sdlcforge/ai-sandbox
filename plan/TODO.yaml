@@ -23,7 +23,7 @@ phases:
           slug: resolve-name-kind-profile-fallback
           title: Resolve Name Kind Profile Fallback
           path: phase-01-cli-sanity-leftovers/002-resolve-name-kind-profile-fallback.md
-          done: false
+          done: true
           tier: sonnet-med
           digest: resolve_name_kind returns profile for a profile name when Docker unreachable (rc 2); 5 unit examples added; lint and full unit suite pass (1196 examples).
           git:
