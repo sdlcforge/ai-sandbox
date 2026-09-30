@@ -75,11 +75,11 @@ items:
       id: 10Xb
       date: "2026-09-28"
       tags:
-        - type:ambiguity
+        - type:documentation
         - plan/phase:cli-sanity
         - plan/slug:cli-sanity
-        - priority:unspecified
-        - effort:unspecified
+        - priority:medium
+        - effort:small
       text: shellspec on this machine reads `-e` as an environment option, so task docs' suggested `-e 'pattern'` runs the whole ~365s file; use `--example '*pattern*'` for a truly targeted run. Later task docs using `-e` (plan/phase-01-cli-sanity) will be equally slow.
     - title: With docker absent, parse_options -> resolve_
       id: 9zU3
