@@ -135,3 +135,13 @@ items:
         - plan/phase:cli-sanity-leftovers
         - plan/slug:cli-sanity-leftovers
       text: '[phase review, minor, medium confidence] src/utils.sh ~line 84: get_version''s sed now matches only `^  "version":` (exactly two leading spaces). A package.json indented with tabs or 4 spaces fails with "version field not found in package.json", which help.sh turns into a hard failure; the old regex accepted any indentation. The repo''s own package.json and npm''s default are 2-space, so unlikely today. Either document the two-space contract in a comment next to the sed, or read the version with jq/node when available.'
+    - title: Unify the three stdin TTY probes
+      id: XcZ6
+      date: "2026-09-30"
+      tags:
+        - type:style
+        - priority:low
+        - effort:small
+        - plan/phase:cli-sanity-leftovers
+        - plan/slug:cli-sanity-leftovers
+      text: '[phase review, suggestion, high confidence] There are three independent stdin-TTY probes: stdin_is_tty (src/utils.sh, new), _kill_local_stdin_is_tty (src/kill-local.sh ~29-31) and the inline `[ ! -t 0 ]` in confirm_stop_running (src/utils.sh ~1748-1759). The stop/delete/clean/start confirmation gates therefore remain un-stubbable in unit tests. Have confirm_stop_running and kill-local reuse stdin_is_tty.'
