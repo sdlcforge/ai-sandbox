@@ -81,7 +81,15 @@ explicitly decided by the user and are surfaced for confirmation in the plan rep
    `Stale file handle` / `Input/output error` as a vanished-origin skip, count them, print one
    summary line, and exit 0. Other errors are counted and warned, also exit 0, matching the
    existing "partial failure is normal against a live host tree" contract. Never print one line
-   per failure (91,456 lines is a flood).
+   per failure (91,456 lines is a flood). Precondition: `reown` first checks that sudo can run
+   non-interactively (`sudo -n true`) and dies with exit 1 if not, before any walk or mount-parent
+   pass; otherwise every chown would fail and the run would look like a success. Per-entry
+   failures, vanished-origin and other, keep exit 0 with the summary and warning.
+   Accepted residual (TOCTOU): `find -exec chown -h {} +` resolves intermediate path components
+   again when chown runs, so a concurrent directory-to-symlink swap under the target could redirect
+   a chown. Accepted because the owner is fixed to the host user, who already has passwordless
+   sudo, and `-xdev`, `-h` and the `readlink -f` containment of `<path>` bound it. `-execdir` would
+   close the window but was rejected for its per-directory batching cost.
 6. **Mount ladder for the playground overlay.** `06-overlay-playground` mounts with `metacopy=on`,
    verifies via `findmnt` that the option took effect, and otherwise retries plain, mirroring
    `02-overlay-config` minus the chown. No walk at boot. Registry row unchanged.

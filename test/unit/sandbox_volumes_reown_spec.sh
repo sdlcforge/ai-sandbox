@@ -31,7 +31,10 @@ Describe 'sandbox-volumes reown (docker/rootfs/usr/local/bin/sandbox-volumes)'
     : > "${FIND_STDERR}"
     FIND_RC=0
     NONMETACOPY_CP=""
-    export FIND_CALL_LOG SUDO_CALL_LOG FIND_STDERR FIND_RC NONMETACOPY_CP
+    SUDO_N_LOG="${WORK_DIR}/sudo_n_calls.log"
+    : > "${SUDO_N_LOG}"
+    SUDO_USABLE=true
+    export FIND_CALL_LOG SUDO_CALL_LOG SUDO_N_LOG SUDO_USABLE FIND_STDERR FIND_RC NONMETACOPY_CP
 
     # Fake registry: name, container path, host RO, host src, host RW.
     SANDBOX_VOLUMES_REGISTRY="${WORK_DIR}/overlay-volumes.conf"
@@ -70,6 +73,16 @@ MOCK
 
     cat > "${MOCK_BIN}/sudo" <<'MOCK'
 #!/bin/bash
+# The non-interactive usability probe (sudo -n ...) is logged separately so
+# SUDO_CALL_LOG holds only the escalated commands; SUDO_USABLE=false makes
+# the probe fail like a host without passwordless sudo.
+if [ "$1" = "-n" ]; then
+  printf '%s\n' "$*" >> "${SUDO_N_LOG}"
+  [ "${SUDO_USABLE}" = "true" ] || exit 1
+  shift
+  "$@"
+  exit $?
+fi
 printf '%s\n' "$*" >> "${SUDO_CALL_LOG}"
 "$@"
 MOCK
@@ -217,6 +230,12 @@ EOF
       The stderr should not include 'Operation not permitted'
     End
 
+    It 'uses a single PLAYGROUND_VOLUME constant instead of quoted playground literals'
+      literal_count() { grep -c '"playground"' "${SCRIPT}" || true; }
+      When call literal_count
+      The output should eq '1'
+    End
+
     It 'streams find stderr through a reducer instead of a temp file'
       walk_body() { sed -n '/^_reown_walk() {/,/^}/p' "${SCRIPT}"; }
       When call walk_body
@@ -275,6 +294,31 @@ EOF
       The output should include "'playground' volume is always"
       The output should include 'skipped in this form'
     End
+
+    It 'documents the exit contract, the summary format and the --owner-only exclusions in --help'
+      When run command bash "${SCRIPT}" --help
+      The status should be success
+      The output should include 'Exit status: 0 when the walk ran'
+      The output should include 'passwordless sudo being unusable'
+      The output should include 'sandbox-volumes: reown <name> (<path>) -> owner <u>[ [owner-only]]: N skipped (vanished origin), M other error(s)'
+      The output should include 'is a stable, greppable format'
+      The output should include 'It never chowns symlinks (their mode is'
+      The output should include 'any group/other bit'
+    End
+
+    It 'accepts --owner-only given twice'
+      When run command bash "${SCRIPT}" reown --owner-only --owner-only /fake/home/playground/r
+      The status should be success
+      The output should include '[owner-only]'
+      The contents of file "${FIND_CALL_LOG}" should include '-xdev ! -perm /077 -exec chown -h hostuser:hostuser {} +'
+    End
+
+    It 'treats --owner-only after -- as a path, resolved and rejected as outside every volume'
+      When run command bash "${SCRIPT}" reown -- --owner-only
+      The status should be failure
+      The stderr should include "path '--owner-only' is not under any registered overlay volume"
+      The contents of file "${FIND_CALL_LOG}" should eq ''
+    End
   End
 
   Describe 'no-path form'
@@ -296,12 +340,57 @@ EOF
       The variable call_count should eq 1
     End
 
+    It 'adds the recreate hint to the playground skip when its overlay is not metacopy'
+      NONMETACOPY_CP=/fake/home/playground
+      When run command bash "${SCRIPT}" reown
+      The status should be success
+      The output should be present
+      The stderr should include "skipping 'playground' (unscoped walk is very slow); pass a path, e.g. reown ~/playground/<repo>; recreate the container so the playground overlay is mounted metacopy=on"
+    End
+
+    It 'prints the plain playground skip message when its overlay is metacopy'
+      When run command bash "${SCRIPT}" reown
+      The status should be success
+      The output should be present
+      The stderr should include "skipping 'playground'"
+      The stderr should not include 'recreate the container'
+    End
+
     It 'still skips a non-metacopy config volume rather than failing'
       NONMETACOPY_CP=/fake/home/.config
       When run command bash "${SCRIPT}" reown
       The status should be success
       The stderr should include "skipping 'config' (/fake/home/.config not mounted metacopy=on)"
       The contents of file "${FIND_CALL_LOG}" should eq ''
+    End
+  End
+
+  Describe 'sudo precondition'
+    It 'fails the scoped form when sudo is unusable, without invoking find'
+      SUDO_USABLE=false
+      When run command bash "${SCRIPT}" reown /fake/home/playground/r
+      The status should be failure
+      The stderr should include 'passwordless sudo is not usable'
+      The contents of file "${FIND_CALL_LOG}" should eq ''
+      The contents of file "${SUDO_CALL_LOG}" should eq ''
+    End
+
+    It 'fails the no-path form before the mount-parent pass or any walk when sudo is unusable'
+      SUDO_USABLE=false
+      When run command bash "${SCRIPT}" reown
+      The status should be failure
+      The stderr should include 'passwordless sudo is not usable'
+      The contents of file "${FIND_CALL_LOG}" should eq ''
+      The contents of file "${SUDO_CALL_LOG}" should eq ''
+    End
+
+    It 'still exits 0 when find reports only other errors and sudo is usable'
+      printf "chown: changing ownership of '/fake/x': Operation not permitted\n" > "${FIND_STDERR}"
+      FIND_RC=1
+      When run command bash "${SCRIPT}" reown /fake/home/playground/r
+      The status should be success
+      The output should include '0 skipped (vanished origin), 1 other error(s)'
+      The stderr should include 'Operation not permitted'
     End
   End
 
@@ -349,6 +438,20 @@ EOF
       When run command bash "${SCRIPT}" reown /fake/elsewhere
       The status should be failure
       The stderr should include 'is not under any registered overlay volume'
+      The contents of file "${FIND_CALL_LOG}" should eq ''
+    End
+
+    It 'handles a path containing spaces as one argument'
+      When run command bash "${SCRIPT}" reown "/fake/home/playground/my repo/sub dir"
+      The status should be success
+      The output should include 'reown playground (/fake/home/playground/my repo/sub dir)'
+      The contents of file "${FIND_CALL_LOG}" should include '/fake/home/playground/my repo/sub dir -xdev'
+    End
+
+    It 'treats a dash-leading argument after -- as a path, not a flag'
+      When run command bash "${SCRIPT}" reown -- -weird
+      The status should be failure
+      The stderr should include "path '-weird' is not under any registered overlay volume"
       The contents of file "${FIND_CALL_LOG}" should eq ''
     End
 

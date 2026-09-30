@@ -29,6 +29,15 @@ source "${LIBEXEC_DIR}/reown-mount-parents.sh"
 
 die() { printf 'sandbox-volumes: %s\n' "$*" >&2; exit 1; }
 
+# Registry name of the ~/playground overlay volume. This is a contract with
+# 06-overlay-playground's registry row (it writes the row under this name);
+# rename it there and here together.
+PLAYGROUND_VOLUME="playground"
+
+# Appended to the metacopy refusal / skip messages for the playground: the
+# usual cause is an instance created before its overlay supported metacopy=on.
+PLAYGROUND_RECREATE_HINT="; recreate the container so the playground overlay is mounted metacopy=on (an instance created before that mount option was supported)"
+
 usage() {
     cat <<'EOF'
 Usage: sandbox-volumes <command> [args]
@@ -55,6 +64,15 @@ Commands:
                                      entries whose overlay origin vanished
                                      (ESTALE / EIO) are skipped and counted,
                                      not reported one by one.
+                                     Exit status: 0 when the walk ran
+                                     (per-entry failures are reported in the
+                                     summary line, not the exit status);
+                                     non-zero for a bad <path>, an explicitly
+                                     named volume that does not qualify, or
+                                     passwordless sudo being unusable. The
+                                     summary line
+                                       sandbox-volumes: reown <name> (<path>) -> owner <u>[ [owner-only]]: N skipped (vanished origin), M other error(s)
+                                     is a stable, greppable format.
       --owner-only                   Only chown entries whose mode grants
                                      nothing to group/other (these are the
                                      entries unreadable, not just wrongly
@@ -62,6 +80,9 @@ Commands:
                                      tree, not an order of magnitude: every
                                      entry is still stat'ed. Without it,
                                      everything under <path> is chowned.
+                                     It never chowns symlinks (their mode is
+                                     always 0777) nor directories that grant
+                                     any group/other bit.
       With no <path>, reowns every volume whose overlay is mounted
       metacopy=on and skips the rest. The 'playground' volume is always
       skipped in this form (an unscoped walk over it is very slow); pass a
@@ -331,6 +352,14 @@ cmd_sync() {
 # chown (~90% of entries on a typical repo tree) but not the traversal: it
 # is roughly 2-3x faster, not an order of magnitude.
 #
+# Accepted residual (TOCTOU): `find -exec chown -h {} +` hands chown the
+# paths find already visited, and chown resolves the intermediate path
+# components again, so a concurrent directory-to-symlink swap under the
+# target could redirect a chown. Accepted because the owner is fixed to the
+# host user, who already has passwordless sudo, and -xdev, -h and the
+# readlink -f containment of <path> bound the reach. -execdir would close the
+# window but was rejected for its per-directory batching cost.
+#
 # $1 volume name, $2 target dir, $3 owner, $4 "true" for --owner-only
 _reown_walk() {
     local name="$1" target="$2" owner="$3" owner_only="$4"
@@ -422,6 +451,13 @@ cmd_reown() {
     done
     [ $# -le 1 ] || die "reown takes at most one <path> (see --help)"
 
+    # Every walk and the mount-parent pass escalate through sudo. Without a
+    # usable non-interactive sudo each chown would fail and, given the
+    # per-entry-failures-exit-0 contract, the run would look like a success.
+    if ! sudo -n true >/dev/null 2>&1; then
+        die "reown: passwordless sudo is not usable (sudo -n true failed); cannot chown"
+    fi
+
     if [ $# -gt 0 ]; then
         if [ "${#VOL_NAMES[@]}" -eq 0 ]; then
             die "no overlay volumes registered"
@@ -431,15 +467,15 @@ cmd_reown() {
         local cp="${VOL_CP[$name]}"
         if ! _overlay_is_metacopy "$cp"; then
             local hint=""
-            if [ "$name" = "playground" ]; then
-                hint="; recreate the container so the playground overlay is mounted metacopy=on (an instance created before that mount option was supported)"
+            if [ "$name" = "$PLAYGROUND_VOLUME" ]; then
+                hint="$PLAYGROUND_RECREATE_HINT"
             fi
             die "volume '$name' ($cp) is not mounted metacopy=on; refusing to chown (would copy file data into the upper and freeze read-through)${hint}"
         fi
         local target
         if [ "$rel" = "." ]; then
             target="$cp"
-            if [ "$name" = "playground" ]; then
+            if [ "$name" = "$PLAYGROUND_VOLUME" ]; then
                 echo "sandbox-volumes: warn: reowning the whole 'playground' volume root walks every repo under it (minutes, and tens of thousands of skipped vanished-origin stubs on a live tree); prefer reown ~/playground/<repo>" >&2
             fi
         else
@@ -469,8 +505,10 @@ cmd_reown() {
         # The playground is identified by registry name: an unscoped walk
         # over it is the ~11 minute / tens-of-thousands-of-errors case, so
         # it only ever runs when the caller names a path.
-        if [ "$name" = "playground" ]; then
-            echo "sandbox-volumes: reown: skipping 'playground' (unscoped walk is very slow); pass a path, e.g. reown ~/playground/<repo>" >&2
+        if [ "$name" = "$PLAYGROUND_VOLUME" ]; then
+            local pg_hint=""
+            _overlay_is_metacopy "$cp" || pg_hint="$PLAYGROUND_RECREATE_HINT"
+            echo "sandbox-volumes: reown: skipping 'playground' (unscoped walk is very slow); pass a path, e.g. reown ~/playground/<repo>${pg_hint}" >&2
             continue
         fi
         if ! _overlay_is_metacopy "$cp"; then
