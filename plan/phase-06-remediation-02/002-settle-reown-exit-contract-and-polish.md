@@ -30,3 +30,10 @@ Fixes findings oOSX, 0YUC and MGjJ from this plan's `plan/findings.yaml`. The wo
 - 0YUC: finding in this plan's `plan/findings.yaml` (chown-by-path TOCTOU undocumented).
 - MGjJ: finding in this plan's `plan/findings.yaml` (reown polish).
 - `plan/notes/static-playground-ownership-design.md`
+
+## Status
+
+Outcome: succeeded (2026-09-29). Files: `docker/rootfs/usr/local/bin/sandbox-volumes`, `test/unit/sandbox_volumes_reown_spec.sh`, `plan/notes/static-playground-ownership-design.md`.
+
+- Requirements 1-6 and 8 implemented as specified; find/chown argv and `-xdev` untouched. The sudo probe (`sudo -n true`) runs right after argument parsing, before path resolution, any walk, and the mount-parent pass.
+- Requirement 7 (MGjJ-2, nested mounts under `~/.config` / `~/playground` that the old non-xdev `chown -Rh` reached): none found. Read from `docker/docker-compose*.yaml`, `src/volume-override.sh` and the cont-init scripts. The registry holds only `config` and `playground`. The compose binds for those trees (`/mnt/ai-sandbox/host-*`, `/var/lib/ai-sandbox-rw/*`, `/var/lib/ai-sandbox-overlay/playground`) are all outside the overlay targets. `volume-override.sh` drops any volume-maps, profile, or marketplace mount whose destination is under `${HOME}/playground` (three skip sites), and warns that a mount under `${HOME}/.config` is shadowed by the overlay in mirror mode. In `--no-isolate-config` mode there is no registry, so `reown` walks nothing. The one possible exception is a nested mount under the playground added outside these generators (a hand-edited compose override); not detectable statically, so `-xdev` is left unchanged.
