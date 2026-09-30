@@ -9,15 +9,6 @@ items:
         - plan/phase:remediation-02
         - effort:unspecified
       text: '[phase-review correctness-001/002/003 + security-001/002, docker/rootfs/usr/local/bin/sandbox-volumes _reown_walk/cmd_reown] Residuals after the stderr-reducer fix, all minor: (1) The reducer is line-oriented, so a host filename with embedded newlines can contain a whole interior line ending in '': Stale file handle'' or '': Input/output error'' and be counted as a vanished-origin skip (e.g. a file named ''a: Stale file handle'' newline ''b''); the real error is never hidden (first chown line never matches the anchor, last line ends in the real errno) but the skipped/other counts and sample are advisory under adversarial filenames. The code comment claiming such a continuation ''is an other error'' is inaccurate; either reword it and note in the design doc that counts are advisory, or require a known tool prefix in the awk skip pattern (`^(find|chown): `). (2) The `die "reown: could not read the walk''s diagnostics"` guard fires after chown has run and, in the no-path form, would abort the remaining volumes and the mount-parent pass with exit 1 (needs awk missing or failing; unlikely): accept and document in usage(), or downgrade to a warning with counts ''?'' and return 0. (3) The `sudo -n true` precondition runs before the no-overlay and bad-path checks, so a bad <path> on a host without passwordless sudo reports the sudo error first; consider moving it just before the first sudo use. (4) The summary line and ''walk of $target exited'' warning print $target/$name unsanitised (pre-existing; only a symlink whose resolved path contains escape bytes is a realistic route): optionally pass them through the same printable-ASCII filter. Test notes: the ''single PLAYGROUND_VOLUME constant'' example greps the literal "playground" across the whole script and will break on any new comment/string containing it; the 300-char cut example asserts only that the tail is absent, not the length; the awk regex and sanitisation are exercised only through mocked find (no mawk vs gawk test).'
-    - title: document overlay readdir-cache limitation
-      id: Gd3I
-      date: "2026-09-29"
-      tags:
-        - type:documentation
-        - plan/phase:coverage-and-docs
-        - priority:unspecified
-        - effort:unspecified
-      text: 'docker/rootfs/usr/local/bin/sandbox-volumes reown (and README/docs on the static playground overlay): overlayfs caches a merged directory''s listing the first time it is read and does not notice later changes made in the lower (host) layer. A host file added to a directory the container has already listed (for example by an earlier reown walk) is reachable by name (stat/cat by path work, uid 0) but invisible to `find`, so a later `reown <that dir>` walk silently skips it until the cache drops (remount/restart). Measured on a live --static-playground instance: files added to an already-walked directory stayed uid 0 after `reown --owner-only` and plain `reown` of that directory; the same files in a directory first listed after their creation were chowned. Also: a host in-place edit of a file the container had already read can take several seconds to show (virtiofs keep_cache), and a length-changing edit meets a stale cached size. Suggest documenting these next to the existing rename-replace caveat and recommending a container restart (or a fresh subdirectory) when newly created host files are not picked up by reown.'
     - title: 'Overlay ownership spec: robustness gaps'
       id: duGr
       date: "2026-09-30"
@@ -111,4 +102,9 @@ closed:
       title: reown refuses metacopy playground overlay
       disposition: fixed
       ref: phase-03-coverage-and-docs/001-playground-ownership-integration-coverage.md
+      date: "2026-09-30"
+    - id: Gd3I
+      title: document overlay readdir-cache limitation
+      disposition: fixed
+      ref: phase-04-doc-updates/001-update-architecture-docs.md
       date: "2026-09-30"
