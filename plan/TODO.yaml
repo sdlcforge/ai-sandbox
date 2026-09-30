@@ -64,5 +64,6 @@ phases:
           digest: README paragraph documents no-TTY confirmation asymmetry; approved destructive clean_spec.sh run passed 2/2 and removed all 11 ai-sandbox:* images (rebuild needed on next start).
           git:
             branch: plan/cli-sanity-leftovers-01-005
-            commit: []
+            commit:
+                - "6555703"
             merge: null
