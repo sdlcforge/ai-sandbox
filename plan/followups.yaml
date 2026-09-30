@@ -137,3 +137,13 @@ items:
         - plan/phase:overlay-hardening
         - plan/slug:static-playground-overlay-hardening
       text: '[phase review, minor, high confidence] docs/architecture.md ~lines 1508-1511: mount-ladder item 2 still says the umount runs "once, tracked by a MOUNTED flag so the umount can never run after a rejected mount". The guard was removed; MOUNTED=0 is now write-only (with a shellcheck SC2034 disable) and the script comment says the arm''s structure enforces the invariant. Reword to say the umount sits inside the arm reached only after this stage''s own mount succeeded, and make the matching tweak to the "(MOUNTED=1)" parenthetical in the script''s header comment (06-overlay-playground ~lines 61-63).'
+    - title: chown-target assertion can pass vacuously
+      id: Su1L
+      date: "2026-09-30"
+      tags:
+        - type:bug
+        - priority:medium
+        - effort:small
+        - plan/phase:overlay-hardening
+        - plan/slug:static-playground-overlay-hardening
+      text: '[phase review, minor, high confidence] test/unit/overlay_playground_metacopy_spec.sh ~lines 99-101: the path-based chown assertion uses `grep -vcE ''<expected1>|<expected2>''` and requires 0 non-matching lines, so it passes when the chown log is empty; a regression dropping the host-user chown of UPPER/TARGET or the root:root chown of RW_PARENT goes undetected (the old count-of-2 check caught it). The ERE also splices unescaped temp paths. Keep the unexpected-count == 0 assertion and add positive assertions that both expected chown calls are present (e.g. the contents of CHOWN_CALL_LOG should include each expected line, or grep -cxF per expected line).'
