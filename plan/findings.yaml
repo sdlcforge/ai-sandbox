@@ -18,4 +18,13 @@ items:
         - effort:small
         - plan/phase:firewall-test-hardening
       text: '[phase review, suggestion, high confidence] test/integration/drift_consent_regression_spec.sh (dc_firewall_marker_is_current): the header comment says it mirrors _boot_complete_marker_is_current() in src/utils.sh, but it omits the marker_epoch <= now_epoch future-date bound and hard-codes the marker path instead of honouring AI_SANDBOX_FIREWALL_MARKER_DIR. Either add the bound (one command) or reword the comment to say it mirrors the product helper minus the future-date bound.'
+    - title: rn deny probe may flake on shared IPs
+      id: ryWU
+      date: "2026-09-30"
+      tags:
+        - type:bug
+        - priority:low
+        - effort:small
+        - plan/phase:firewall-test-hardening
+      text: '[phase review, minor, low confidence] test/integration/drift_consent_regression_spec.sh rn block: example.com is allow-listed by resolved IP and example.org is expected to be blocked. If the two hostnames ever resolve to overlapping addresses (shared CDN or anycast IPs) the deny probe fails for reasons unrelated to the firewall. Use a deny host clearly outside the allowed set, assert the deny against the pre-drift state, or note the assumption in a comment.'
 closed: []
