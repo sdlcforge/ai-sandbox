@@ -5,6 +5,7 @@ phases:
     - number: 1
       slug: firewall-test-hardening
       title: Firewall Integration Test Hardening
+      diff_base: d4d464ef3f6c0d1c8fcb653c29d64d59513c73cb
       tasks:
         - number: 1
           slug: gate-allowed-host-egress-probes
