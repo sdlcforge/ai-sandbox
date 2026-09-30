@@ -294,8 +294,8 @@ a `0600` host file there already presents your uid and needs no fix.
   to re-run it on demand without a restart.
 - A host-side **atomic rename-replace** write (write-temp-then-`rename`)
   makes the file vanish inside the container (`No such file or directory`)
-  instead of reading through. This reproduces with no `chown` and no
-  `metacopy` at all on today's shipping configuration, so it predates this
+  instead of reading through. This reproduces on a plain overlay, with no
+  `chown` and no `metacopy=on` involved, so it does not depend on this
   fix — it's a consequence of overlayfs's "the lower layer must not change
   underneath the mount" contract, not something this change introduces.
 - The same contract shows up in a subtler form: once the boot pass has
@@ -395,9 +395,11 @@ sandbox-volumes: reown <name> (<path>) -> owner <u>[ [owner-only]]: N skipped (v
 ```
 
 Exit status: `0` when the walk ran (per-entry failures are reported in the
-summary line, not the exit status); non-zero for a bad `<path>`, an
-explicitly named volume that does not qualify, or passwordless `sudo` being
-unusable.
+summary line, not the exit status); non-zero for a usage error (an
+unknown flag, more than one `<path>`, or a `<path>` given when no volumes are
+registered), a bad `<path>`, an explicitly named volume that does not
+qualify, passwordless `sudo` being unusable, or the walk's diagnostics being
+unreadable.
 
 From the host you can reach the same tool through the launcher:
 
@@ -427,7 +429,8 @@ By default, `~/playground` is bind-mounted read-write regardless of mode.
 Pass `--static-playground` to give it the same copy-on-write treatment as
 `~/.config`: the container sees the host's current `~/playground` as a
 read-only lower layer, and any writes inside the container land on an
-overlay upper layer that's discarded with the container. Host
+overlay upper layer that persists across container stop/start on the named
+volume `playground-overlay` and is removed by `delete`/`clean`. Host
 `~/playground` is never modified while the flag is active. Mechanics:
 
 - Host `~/playground` → bind-mounted read-only at

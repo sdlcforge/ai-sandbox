@@ -1312,6 +1312,11 @@ ownership fix:
   positive, distinct from genuine container-side-write drift.
 - An inode a root process resolved moments earlier can read back as
   `uid=0` for the duration of the guest virtiofs attribute-cache window.
+- overlayfs caches a merged directory's listing the first time the container
+  reads it and does not notice later changes in the lower (host) layer, so a
+  host file added to an already-listed directory can be reachable by name
+  but invisible to `find`; recreate the container to drop the cache (the
+  same caveat applies, in more detail, to the playground overlay below).
 
 #### `sandbox-volumes`: inspecting and syncing overlay state
 
@@ -1381,11 +1386,11 @@ The design points:
   an interrupt) and `find`'s own status never fails the walk.
 - **Vanished origins are skipped, not failures.** A metacopy stub whose
   lower file was deleted on the host (typically a git worktree another agent
-  created and removed) fails with `EIO` ("Input/output error") on a cold
-  mount and `ESTALE` ("Stale file handle") once the kernel/virtiofs cache
-  has aged, depending on cache state rather than the operation; a data read
-  of a warm entry can instead return `ENOENT`. The reducer counts a line as
-  a skip only when one of the two chown-time errno texts is its exact
+  created and removed) fails with an errno that depends on kernel/virtiofs
+  cache state and is not stable across setups: `EIO` ("Input/output
+  error"), `ESTALE` ("Stale file handle"), or, on a data read, `ENOENT`.
+  The reducer accepts both chown-time errno texts (`EIO` and `ESTALE`) and
+  counts a line as a skip only when one of the two is its exact
   trailing message (optionally followed by uutils' ` (os error N)`), so a
   filename that merely contains the text, or a continuation line from a
   name with an embedded newline, is an *other* error. Everything else is
@@ -1399,8 +1404,10 @@ The design points:
   greppable line,
   `sandbox-volumes: reown <name> (<path>) -> owner <u>[ [owner-only]]: N skipped (vanished origin), M other error(s)`,
   plus a warning when there were other errors. Non-zero exit is reserved for
-  a bad `<path>`, an explicitly named volume that does not qualify (not
-  `metacopy=on`), or unusable passwordless sudo.
+  a usage error (an unknown flag, more than one `<path>`, or a `<path>`
+  given when no volumes are registered), a bad `<path>`, an explicitly named
+  volume that does not qualify (not `metacopy=on`), unusable passwordless
+  sudo, or unreadable walk diagnostics.
 - **`--owner-only`.** Adds `! -perm /077`, so only entries whose mode grants
   nothing to group/other are chowned — the ones that are unreadable, not
   merely wrongly owned. It never chowns symlinks (their mode is always
