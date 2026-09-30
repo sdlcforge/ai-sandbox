@@ -147,3 +147,13 @@ items:
         - plan/phase:overlay-hardening
         - plan/slug:static-playground-overlay-hardening
       text: '[phase review, minor, high confidence] test/unit/overlay_playground_metacopy_spec.sh ~lines 99-101: the path-based chown assertion uses `grep -vcE ''<expected1>|<expected2>''` and requires 0 non-matching lines, so it passes when the chown log is empty; a regression dropping the host-user chown of UPPER/TARGET or the root:root chown of RW_PARENT goes undetected (the old count-of-2 check caught it). The ERE also splices unescaped temp paths. Keep the unexpected-count == 0 assertion and add positive assertions that both expected chown calls are present (e.g. the contents of CHOWN_CALL_LOG should include each expected line, or grep -cxF per expected line).'
+    - title: ESC-byte reown spec can pass vacuously
+      id: tuml
+      date: "2026-09-30"
+      tags:
+        - type:bug
+        - priority:low
+        - effort:small
+        - plan/phase:overlay-hardening
+        - plan/slug:static-playground-overlay-hardening
+      text: '[phase review, suggestion, high confidence] test/unit/sandbox_volumes_reown_spec.sh ~lines 448-455: the example ''prints no raw ESC byte in the summary line for a path containing one'' counts ESC bytes on stdout only, so it passes vacuously if the script prints nothing (path rejected or walk died) and never checks stderr, where the `some paths under ...` / `walk of ... exited` warnings go. Also assert the summary line was printed (which pins the `?` substitution) and add a variant with FIND_RC=1 plus an other-error line that checks stderr has no ESC byte.'
