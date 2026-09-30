@@ -1,14 +1,5 @@
 version: 2
 items:
-    - title: Firewall deny probes can pass vacuously
-      id: hktT
-      date: "2026-09-30"
-      tags:
-        - type:bug
-        - priority:medium
-        - effort:small
-        - plan/phase:firewall-test-hardening
-      text: '[phase review, minor, medium confidence] test/integration/drift_consent_regression_spec.sh: the new default-deny examples (ra akey, plugin, volume-maps, rn blocks; helper dc_egress_probe) assert only a non-success status, output ''000'' and non-empty stderr, so any curl failure (DNS failure, no route, broken container network) satisfies them. Only the rn block has a positive control (example.com reachable). Tighten the deny assertion to the failure modes a DROP/REJECT firewall produces (curl exit 28 or 7) and/or add a positive control proving the network path works while example.org is blocked. The back-dated-marker negative control for the freshness example was also never run, so its ability to fail is unproven. The pre-existing deny probe in test/integration/container_spec.sh has the same weakness.'
     - title: dc_firewall_marker lacks future-date bound
       id: jgP4
       date: "2026-09-30"
@@ -36,4 +27,9 @@ items:
         - effort:small
         - plan/phase:firewall-test-hardening
       text: '[phase review, suggestion] test/integration/drift_consent_regression_spec.sh: the three-line default-deny example body is copy-pasted in four blocks and adds roughly 20-25 s of curl timeouts to an integration run. Optionally fold it into a shared helper. Cold path; no action required.'
-closed: []
+closed:
+    - id: hktT
+      title: Firewall deny probes can pass vacuously
+      disposition: promoted
+      ref: hktT
+      date: "2026-09-30"
