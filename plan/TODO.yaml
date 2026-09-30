@@ -2,7 +2,7 @@ slug: static-playground-uid-fix
 version: 1
 title: ""
 remediation:
-    rounds: 1
+    rounds: 2
     tasks_added: 2
 phases:
     - number: 1
@@ -127,3 +127,8 @@ phases:
             commit:
                 - b581b01
             merge: e513ec38e25b65f30f0bbaf469627d5b3575195d
+    - number: 6
+      slug: remediation-02
+      title: Remediation Round 2
+      kind: remediation
+      tasks: []
