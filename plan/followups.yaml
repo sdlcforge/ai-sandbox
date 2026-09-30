@@ -71,16 +71,6 @@ items:
         - priority:unspecified
         - effort:unspecified
       text: 'The same copy-on-write overlay UID-loss defect fixed for ~/.config in the flow-claude-ai-sandbox plan''s config-overlay-ownership phase also affects --static-playground''s ~/playground overlay, but is out of scope there per that phase''s own scope decision (plan/notes/overlay-fix-scope-decision.md). Measured cost over a realistic ~/playground (25GB, 2.1M files, 2.5M entries): 11m00.9s cold / 3m34.5s warm recursive chown through metacopy=on, vs. 1.5-1.8s for ~/.config (162MB, 6248 files) - roughly 350x. Worse than slow: the cold pass produced 36 ESTALE errors and the warm pass 91,456 I/O errors when concurrent agents churned git worktrees during the persisted-upper test, i.e. metacopy stubs whose lower origin vanished mid-flight. This disqualifies a boot-time (cont-init) fix for --static-playground; if taken up, the recommended shape is a scoped, on-demand `sandbox-volumes`-style verb rather than a boot-time walk. Sizing datum: 214,290 owner-only files under ~/playground vs 64 under ~/.config. Full evidence in the flow-claude-ai-sandbox plan worktree: plan/notes/overlay-ownership-fix-verification.md.'
-    - title: plan/notes/root-cause-investigation.md docume
-      id: axGE
-      date: "2026-09-26"
-      tags:
-        - type:ambiguity
-        - plan/phase:stopped-start-idempotency
-        - plan/slug:start-restart-idempotency
-        - priority:unspecified
-        - effort:unspecified
-      text: plan/notes/root-cause-investigation.md documents a separate, still-open defect class (host-state inputs — SSH_AUTH_SOCK rotation, ANTHROPIC_API_KEY, volume-maps, plugin dot-dirs, network.allow — silently recreating or bypassing the running-instance consent gate). Explicitly out of this task's scope per the task doc's Purpose and scope; noted here only so it isn't lost.
     - title: shellspec on this machine reads `-e` as an en
       id: 10Xb
       date: "2026-09-28"
