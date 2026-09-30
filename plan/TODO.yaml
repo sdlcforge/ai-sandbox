@@ -1,0 +1,8 @@
+slug: cli-sanity-leftovers
+version: 1
+title: ""
+phases:
+    - number: 1
+      slug: cli-sanity-leftovers
+      title: CLI Sanity Leftovers
+      tasks: []
