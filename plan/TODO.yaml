@@ -97,26 +97,30 @@ phases:
           slug: harden-playground-overlay-failure-arms
           title: Harden Playground Overlay Failure Arms And Marker Guard
           path: phase-05-remediation-01/001-harden-playground-overlay-failure-arms.md
-          done: false
+          done: true
           tier: sonnet-med
+          digest: 'Hardened 06-overlay-playground failure arms: MOUNTED flag so umount runs only after this script''s own mount succeeded, at most once, never on a rejected mount or the marker-present refusal arm; findmnt FSTYPE confirmation before plain retry/marker removal; marker fail-closed (metacopy=on only if marker exists on disk). Strengthened never-chowns test and added examples, five of which fail on the old script. make lint and make test.unit green (1146 examples). Live static-playground checks on a staged HOME passed: findmnt metacopy=on after create and after restart, static_playground_spec.sh 7 examples 0 failures, instance torn down.'
           findings:
             - WyQl
             - fztX
             - 6o9d
             - nGNO
           git:
-            branch: null
-            commit: []
+            branch: plan/static-playground-uid-fix-05-001
+            commit:
+                - 1f82830
             merge: null
         - number: 2
           slug: record-playground-metacopy-trust-assumption
           title: Record The Playground Metacopy Xattr Trust Assumption
           path: phase-05-remediation-01/002-record-playground-metacopy-trust-assumption.md
-          done: false
+          done: true
           tier: sonnet-low
+          digest: 'Added the metacopy xattr trust-assumption paragraph to the static-playground section of docs/architecture.md: overlay mounts metacopy=on over a container-writable persisted upper, container holds CAP_SYS_ADMIN and passwordless sudo so xattrs are not protected from the in-container agent, adds nothing beyond the accepted model, upper must not be seeded from or shared with an untrusted source. Docs only, lint clean. The older ''deliberately unfixed here'' paragraph still says no metacopy and is reconciled by phase 4 task 001.'
           findings:
             - OGlj
           git:
-            branch: null
-            commit: []
-            merge: null
+            branch: plan/static-playground-uid-fix-05-002
+            commit:
+                - b581b01
+            merge: e513ec38e25b65f30f0bbaf469627d5b3575195d
