@@ -92,3 +92,12 @@ Split the tolerance example (`'survives reowning a subtree after one of its stub
 - After the tolerance split and pre-check.
 - After the poll-bound and persisted-read split.
 - After the hook-based cleanup and checked delete.
+
+## Status
+
+- Outcome: succeeded (2026-09-30). Resolves followup `duGr`.
+- Changed: `test/integration/playground_overlay_ownership_spec.sh` only.
+- AfterAll observation (ShellSpec 0.28.1, throwaway spec in scratch): `AfterAll` DOES run after a failed `BeforeAll` (the marker file appeared; the example was reported as an error). Recorded as a comment next to the spec's BeforeAll/AfterAll lines; no per-path setup-failure cleanup added.
+- No INT/TERM trap added; the spec header documents the interrupted-run leak and manual cleanup. The optional `rmdir $HOME/playground` was skipped: "did the spec create it" cannot be recorded reliably across ShellSpec hook scoping.
+- Fixture names now embed `${instance_name}`; tolerance example split (stub reown, `in_upper` pre-check, deletion+tolerant reown); poll bound 30 x 1s; persisted-read split into f600 and frt; write-probe cleanup moved into a nested Describe `AfterAll`; checked delete example added.
+- Validation: `make lint`, `--syntax-check`, `--list examples` order, fixed-name grep, `make test.unit` (1195 examples, 0 failures) passed. Live Docker whole-file run under staged HOME: 32 examples, 0 failures; no `ai-sandbox-pg-ownership-*` dirs or volumes left.
