@@ -16,7 +16,8 @@ phases:
           digest: Added AI_SANDBOX_SKIP_EGRESS_NET Skip guards to the three allowed-host egress probes in container_spec.sh; lint, syntax check and live-Docker runs (with and without the flag) pass.
           git:
             branch: plan/firewall-integration-test-hardening-01-001
-            commit: []
+            commit:
+                - 90cdba9
             merge: null
         - number: 2
           slug: assert-firewall-reapply-on-drift-recreate
