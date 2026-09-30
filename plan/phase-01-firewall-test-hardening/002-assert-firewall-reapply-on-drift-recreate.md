@@ -65,3 +65,10 @@ Why this matters: when drift is confirmed on a running instance, `src/index.sh`'
 - `test/integration/network_allow_spec.sh`: the precedent for the `example.com` allowed and `example.org` blocked pair.
 - `test/integration/firewall_handshake_idempotent_start_spec.sh`: a related sidecar-lifecycle spec covering the no-drift path.
 - Project followup Ssa5 (`plan/followups.yaml`): the source item.
+
+## Status
+
+- Outcome: succeeded (2026-09-30). Only `test/integration/drift_consent_regression_spec.sh` changed (insertions only): helpers `dc_firewall_marker_is_current`/`dc_egress_probe`, 2 examples in each of 4 running-instance confirmed blocks, plus the `rn` allow probe, plus a header paragraph.
+- Validation: diff-stat, grep counts (6/7), example.com grep (rn block only), `make lint`, `--syntax-check`, and `--dry-run --example '*firewall*'` (9 examples) all pass. Live whole-file run under staged HOME: 66 examples, 0 failures, runtime ~229s. `AI_SANDBOX_SKIP_EGRESS_NET=1 --example '*firewall*'`: 5 probe examples skipped, 4 marker examples pass.
+- Decision: deny-probe examples also assert `The output should eq '000'` and `The stderr should be present`, since ShellSpec otherwise warns on unchecked curl output (exit 101).
+- Negative control (back-dated marker): not run; the test containers are deleted by the spec's AfterAll.
