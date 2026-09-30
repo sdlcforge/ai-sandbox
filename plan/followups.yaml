@@ -27,16 +27,6 @@ items:
         - effort:medium
         - plan/phase:fix-orphaned-sidecar-teardown
       text: '[phase-review round 4, efficiency-001/002/003] (1) For stop/delete/clean/fix-ssh, a single invocation can now issue up to three separate docker inspect calls against the same container (existence check, ai.sandbox.config label via restore_saved_config(), ai.sandbox.docker-proxy label via is_docker_proxy_label_true()) where the codebase''s own running_config_matches() precedent (followup 4DzF) consolidates exactly this kind of same-container multi-label lookup into one multi-field `docker inspect -f` call. Recommend consolidating into a shared helper. (2) Minor: restore_saved_config()''s profile re-validation loop re-derives _profiles_project_root() per iteration (loop-invariant, negligible at typical list sizes but worth hoisting if profile lists ever grow). (3) Minor: docker_proxy_teardown_spec.sh''s ''stop'' and ''fix-ssh'' Describe blocks each run independent full create/delete cycles for a docker-capable instance despite having no structural need to be separate (fix-ssh could reuse the stopped instance from the stop scenario) — could merge to remove one docker-capable create/delete cycle from the suite''s critical path.'
-    - title: Unmount confirmation FSTYPE check imprecise
-      id: SxLC
-      date: "2026-09-29"
-      tags:
-        - type:bug
-        - priority:low
-        - effort:small
-        - plan/phase:remediation-01
-        - plan/slug:static-playground-uid-fix
-      text: '[phase-review correctness-002 + security-001, docker/rootfs/etc/cont-init.d/06-overlay-playground ~lines 94-101] The post-umount confirmation uses `findmnt -n -o FSTYPE --target ${TARGET}`: (a) if findmnt errors or returns empty, that is not equal to "overlay", so the script proceeds as if the unmount succeeded and could rm the marker and mount plain over a still-mounted metacopy overlay (needs a failed umount plus a failing findmnt; unlikely; never exposes host RW); (b) if the :ro base bind is itself backed by overlayfs (e.g. a Linux host whose home is on overlayfs), FSTYPE reads "overlay" even after a successful umount, so the script exits 0 with a ''could not unmount'' warning, wrongly blocks the plain fallback and leaves a marker written this run (fails closed; the primary macOS/virtiofs target is unaffected). Recommendation: require a non-empty FSTYPE that is not overlay to confirm, and/or compare findmnt''s source/options against the overlay options this script passed (upperdir=${UPPER}) instead of FSTYPE alone; otherwise document the limitation next to the check. Also, on that arm the script exits before the registry row and RW_PARENT hardening (acceptable degraded state, worth a comment).'
     - title: Dead MOUNTED guard; exact chown count in spec
       id: P8SK
       date: "2026-09-29"
