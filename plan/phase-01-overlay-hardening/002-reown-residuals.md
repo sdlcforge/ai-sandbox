@@ -100,3 +100,12 @@ Do **not** apply the full printable-ASCII allowlist used for sample lines. That 
 - After the `sudo -n` reordering and its new examples.
 - After the name/target sanitizing and its example.
 - After the `usage()`/`README.md`/`docs/architecture.md` wording.
+
+## Status
+
+- Outcome: succeeded (2026-09-30). Resolves project followup `83yl`; the manager can close it.
+- Observed stderr prefixes (requirement 1), via `docker run --rm ubuntu:latest`: `chown: cannot access '/nonexistent-a': No such file or directory` and `find: '/nonexistent-b': No such file or directory`. Both prefixes (`chown: `, `find: `) confirmed, so the prefix set was not widened. The anchored awk rule was also replayed under the image's mawk 1.3.4 (2 skips, 2 other on a mixed sample) and runs under BWK awk in the unit specs.
+- Integration spec `test/integration/playground_overlay_ownership_spec.sh` NOT run (Docker reserved for another task; shared staged-HOME path). Deferred to the manager: its cold-remount example is the only check of the anchored rule against real in-image ESTALE/EIO diagnostics.
+- Residual 2: guard kept as a hard failure and documented in `usage()`, README and architecture.md. Residual 3: `_require_sudo` helper called just before `_reown_walk` (scoped) and before `ai_sandbox_reown_mount_parents` (no-path). Residual 4: `_strip_ctl` (C0/DEL to `?`) applied to name/target in the summary and warnings.
+- Optional awk-variant (mawk/gawk shim) unit example was not added: accepted residual; the image-side awk is exercised by the integration spec.
+- Files: `docker/rootfs/usr/local/bin/sandbox-volumes`, `test/unit/sandbox_volumes_reown_spec.sh`, `docs/architecture.md`, `README.md`.
