@@ -49,9 +49,9 @@ items:
       id: Qp8z
       date: "2026-07-10"
       tags:
-        - type:enhancement
-        - priority:unspecified
-        - effort:unspecified
+        - type:style
+        - priority:low
+        - effort:small
         - plan/phase:firewall-enforcement
       text: '[phase-01-firewall-enforcement/001-author-failing-egress-test.md] Design note: only the disallowed-host probe in the new firewall test is gated by AI_SANDBOX_SKIP_EGRESS_NET; the new allowed-host-reachable probe is also network-dependent but has no opt-out, unlike the existing SSH-auth test''s pattern. Worth reconsidering if a genuinely network-isolated CI runner is ever used. (test/integration/container_spec.sh)'
     - title: Staged-HOME fixture fixed path symlink risk
