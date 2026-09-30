@@ -30,7 +30,7 @@ phases:
             branch: plan/static-playground-overlay-hardening-01-002
             commit:
                 - a84667d
-            merge: null
+            merge: 5b857a91733c22f23decc9cfc9b9afcf4355d132
         - number: 3
           slug: ownership-spec-robustness
           title: Harden Playground Overlay Ownership Integration Spec
