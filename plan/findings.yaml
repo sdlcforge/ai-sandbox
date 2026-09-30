@@ -1,14 +1,5 @@
 version: 2
 items:
-    - title: Confirm no CAP_SYS_ADMIN with metacopy=on
-      id: OGlj
-      date: "2026-09-29"
-      tags:
-        - type:security
-        - priority:low
-        - effort:small
-        - plan/phase:playground-metacopy-mount
-      text: '[phase-review security-003, docker/rootfs/etc/cont-init.d/06-overlay-playground ~lines 72-73] overlayfs documents metacopy=on as security-sensitive when the upper or lower layers can be modified by an untrusted party (metadata-only copy-up follows redirect/origin xattrs). The upper is on a container-writable persisted volume; setting trusted.overlay.* xattrs needs CAP_SYS_ADMIN, which the in-container user is presumably not granted, but the diff cannot show the runtime capability set or sudo rights. Recommendation: confirm the runtime user lacks CAP_SYS_ADMIN and that upper/ contents are not trusted to carry pre-seeded trusted.overlay xattrs (note that `sandbox-volumes reown` already relies on sudo and metacopy), and record the assumption in plan/notes/static-playground-ownership-design.md or docs/architecture.md.'
     - title: Unmount confirmation FSTYPE check imprecise
       id: SxLC
       date: "2026-09-29"
@@ -47,4 +38,9 @@ closed:
       title: 'Live --static-playground checks were not run:'
       disposition: fixed
       ref: phase-05-remediation-01/001-harden-playground-overlay-failure-arms.md
+      date: "2026-09-30"
+    - id: OGlj
+      title: Confirm no CAP_SYS_ADMIN with metacopy=on
+      disposition: fixed
+      ref: phase-05-remediation-01/002-record-playground-metacopy-trust-assumption.md
       date: "2026-09-30"
