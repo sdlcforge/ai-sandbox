@@ -77,16 +77,6 @@ items:
         - plan/phase:firewall-test-hardening
         - plan/slug:firewall-integration-test-hardening
       text: '[phase review, minor, low confidence] test/integration/drift_consent_regression_spec.sh rn block: example.com is allow-listed by resolved IP and example.org is expected to be blocked. If the two hostnames ever resolve to overlapping addresses (shared CDN or anycast IPs) the deny probe fails for reasons unrelated to the firewall. Use a deny host clearly outside the allowed set, assert the deny against the pre-drift state, or note the assumption in a comment.'
-    - title: Unmount check assumes findmnt upperdir format
-      id: 8DUO
-      date: "2026-09-30"
-      tags:
-        - type:security
-        - priority:high
-        - effort:small
-        - plan/phase:overlay-hardening
-        - plan/slug:static-playground-overlay-hardening
-      text: '[phase review, minor, medium confidence] docker/rootfs/etc/cont-init.d/06-overlay-playground ~lines 111-119: the "still ours" test compares the `upperdir=` token from `findmnt -n --raw -o FSTYPE,OPTIONS` byte-for-byte against ${UPPER}. Whether --raw renders upperdir= identically (hex-escaped spaces/non-printables, kernel path normalization, special characters in AI_SANDBOX_PLAYGROUND_OVERLAY_DIR) has never been observed against a real kernel; the unit mock cannot test it. A rendering mismatch silently yields STILL_OURS=0, leaving only the umount-exit-status gate; impact is bounded (umount must have exited 0, and our overlay can stay topmost only when double-stacked) and this is defense in depth, not directly exploitable. Verify once in-image (force the miss arm or dump findmnt --raw for a live overlay) and record the observed rendering in the script comment, or match more robustly (un-escape \xNN and also compare the readlink -f of ${UPPER}); at minimum include the post-umount row in the "could not unmount" warning so a mismatch is diagnosable.'
     - title: architecture.md cites removed MOUNTED flag
       id: A84c
       date: "2026-09-30"
