@@ -111,11 +111,29 @@ if [ -e "${MARKER}" ]; then
         POST_ROW="$(findmnt -n --raw -o FSTYPE,OPTIONS --target "${TARGET}" 2>/dev/null | tail -n1)"
         POST_FSTYPE="${POST_ROW%% *}"
         POST_OPTS="${POST_ROW#* }"
+        # findmnt --raw renders unusual bytes in a value (a space in a path, say)
+        # as \xNN; un-escape the upperdir token before comparing. The token is
+        # matched against ${UPPER} as written and against its resolved form
+        # (readlink -f), since the kernel reports the resolved path. NOTE:
+        # real-kernel --raw rendering has not been observed against a live
+        # overlay; the escape handling is based on findmnt(8) documentation and
+        # is exercised only against mocks.
+        UPPER_REAL="$(readlink -f "${UPPER}" 2>/dev/null)"
         STILL_OURS=0
         if [ "${POST_FSTYPE}" = "overlay" ]; then
-          case ",${POST_OPTS}," in
-            *",upperdir=${UPPER},"*) STILL_OURS=1 ;;
-          esac
+          IFS=, read -r -a POST_OPT_ARR <<< "${POST_OPTS}"
+          for POST_OPT in "${POST_OPT_ARR[@]}"; do
+            case "${POST_OPT}" in
+              upperdir=*)
+                POST_UPPER="${POST_OPT#upperdir=}"
+                # %b expands the \xNN escapes (bash printf).
+                POST_UPPER="$(printf '%b' "${POST_UPPER}")"
+                if [ "${POST_UPPER}" = "${UPPER}" ] || { [ -n "${UPPER_REAL}" ] && [ "${POST_UPPER}" = "${UPPER_REAL}" ]; }; then
+                  STILL_OURS=1
+                fi
+                ;;
+            esac
+          done
         fi
         # This early exit precedes the registry row and the RW_PARENT hardening.
         # That degraded state is accepted: the compose `:ro` view stands;
@@ -123,7 +141,7 @@ if [ -e "${MARKER}" ]; then
         # docker/Dockerfile.base, so the runtime hardening is defense in depth;
         # and a marker this run wrote is left in place, which fails closed.
         if [ "${UMOUNT_RC}" != "0" ] || [ "${STILL_OURS}" = "1" ]; then
-          echo "warn: could not unmount the playground overlay at ${TARGET}; leaving it as is" >&2
+          echo "warn: could not unmount the playground overlay at ${TARGET}; leaving it as is (umount rc=${UMOUNT_RC}; findmnt row after umount: '${POST_ROW}')" >&2
           exit 0
         fi
         if [ -z "${POST_ROW}" ]; then
