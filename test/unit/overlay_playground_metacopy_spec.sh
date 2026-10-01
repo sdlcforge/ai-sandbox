@@ -279,6 +279,42 @@ MOCK
     The path "${MARKER}" should be file
   End
 
+  It 'recognises our overlay when findmnt --raw renders the upperdir with \\xNN escapes'
+    export AI_SANDBOX_PLAYGROUND_OVERLAY_DIR="${WORK_DIR}/overlay root"
+    export FINDMNT_OPTIONS_OUTPUT='rw,relatime'
+    export FINDMNT_FSTYPE_OUTPUT='overlay rw,relatime,lowerdir=/lower,upperdir='"${WORK_DIR}"'/overlay\x20root/upper,workdir=/work'
+    When run command bash "${SCRIPT_COPY}"
+    The status should be success
+    The output should not include 'playground overlay mounted'
+    The stderr should include 'could not unmount'
+    mount_call_count="$(grep -c '' "${MOUNT_CALL_LOG}" || true)"
+    The variable mount_call_count should eq 1
+  End
+
+  It 'recognises our overlay when findmnt reports the readlink -f form of a symlinked upper'
+    mkdir -p "${WORK_DIR}/real_overlay/upper"
+    ln -s "${WORK_DIR}/real_overlay" "${WORK_DIR}/link_overlay"
+    export AI_SANDBOX_PLAYGROUND_OVERLAY_DIR="${WORK_DIR}/link_overlay"
+    real_upper="$(readlink -f "${WORK_DIR}/real_overlay/upper")"
+    export FINDMNT_OPTIONS_OUTPUT='rw,relatime'
+    export FINDMNT_FSTYPE_OUTPUT='overlay rw,relatime,lowerdir=/lower,upperdir='"${real_upper}"',workdir=/work'
+    When run command bash "${SCRIPT_COPY}"
+    The status should be success
+    The output should not include 'playground overlay mounted'
+    The stderr should include 'could not unmount'
+    mount_call_count="$(grep -c '' "${MOUNT_CALL_LOG}" || true)"
+    The variable mount_call_count should eq 1
+  End
+
+  It 'includes the post-umount findmnt row in the could-not-unmount warning'
+    export FINDMNT_OPTIONS_OUTPUT='rw,relatime'
+    export FINDMNT_FSTYPE_OUTPUT='overlay rw,relatime,lowerdir=/lower,upperdir='"${AI_SANDBOX_PLAYGROUND_OVERLAY_DIR}"'/upper,workdir=/work'
+    When run command bash "${SCRIPT_COPY}"
+    The status should be success
+    The output should not include 'playground overlay mounted'
+    The stderr should include "findmnt row after umount: 'overlay rw,relatime,lowerdir=/lower,upperdir=${AI_SANDBOX_PLAYGROUND_OVERLAY_DIR}/upper"
+  End
+
   It 'blocks the plain retry when umount fails even though findmnt shows a non-overlay row'
     export FINDMNT_OPTIONS_OUTPUT='rw,relatime'
     export UMOUNT_EXIT=1
