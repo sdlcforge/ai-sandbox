@@ -12,6 +12,7 @@ phases:
           path: phase-01-flow-ignore-migrate/001-migrate-gitignore.md
           done: false
           tier: sonnet-low
+          digest: Replaced /.flow/ with canonical .flow/ entry in .gitignore; no tracked .flow paths.
           git:
             branch: null
             commit: []
