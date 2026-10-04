@@ -15,5 +15,6 @@ phases:
           digest: Replaced /.flow/ with canonical .flow/ entry in .gitignore; no tracked .flow paths.
           git:
             branch: plan/migrate-liquid-labs-01-001
-            commit: []
+            commit:
+                - e2538a8
             merge: null
