@@ -2,7 +2,8 @@
 /.ai-sandbox*.startup.log
 /.ai-sandbox.*.log
 /.claude/settings.local.json
-/.flow/
+# Flow per-machine runtime state; durable state lives in plan/ and flow/.
+.flow/
 /bin
 !/bin/profile-installer.js
 /node_modules
