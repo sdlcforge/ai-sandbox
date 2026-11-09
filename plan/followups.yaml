@@ -155,3 +155,12 @@ items:
         - effort:small
         - cross-repo/origin:flow
       text: '`ai-sandbox <name> start` against a running instance recreated the container with no configuration change requested (observed during a negative control, reproduced twice). start is itself a recreate rather than a restart, so a restart-vs-recreate distinction cannot be tested on this CLI, and callers must not assume start against a running instance is a no-op. Benign for a probe instance. Either make start a no-op for a running instance, or document that it recreates.'
+    - title: 11-flow-tools-provision fails on worktree
+      id: bI9m
+      date: "2026-11-09"
+      tags:
+        - type:bug
+        - priority:medium
+        - effort:medium
+        - cross-repo/origin:flow
+      text: The 11-flow-tools-provision boot stage fails when the host's marketplace snapshot is a secondary git worktree, so flow-claude is not on an interactive container shell's PATH. It fires in every boot log as warn-not-fail, so boots continue but the tool is silently missing from interactive shells. Make the stage handle a worktree-backed snapshot (or fail with an actionable message).
