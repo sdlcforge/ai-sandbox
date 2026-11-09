@@ -137,3 +137,12 @@ items:
         - plan/phase:overlay-hardening
         - plan/slug:static-playground-overlay-hardening
       text: '[phase review, suggestion, high confidence] test/integration/playground_overlay_ownership_spec.sh ~lines 31-36: the manual-cleanup instruction `rm -rf ~/playground/ai-sandbox-pg-ownership-*` runs against the real $HOME/playground when the spec ran standalone and also matches the fixtures of any concurrent run, the collision the per-run ${instance_name} naming exists to avoid. Scope it to the interrupted run''s instance (e.g. ai-sandbox-<instance>-{probe,outside,write-probe}) or add "only when no other run is active".'
+    - title: 'stop is a one-way door: next start dies'
+      id: iZWB
+      date: "2026-11-09"
+      tags:
+        - type:bug
+        - priority:high
+        - effort:medium
+        - cross-repo/origin:flow
+      text: 'After an instance is stopped, <instance>_firewall-handshake is never re-armed. The sidecar reports the handshake applied every time, but 03-init-firewall still times out at 60s and the container self-destructs about 66s into every subsequent start (reproduced 3/3 on one instance, and on two further independent instances; one stayed stable through 9 launches over ~25 min until its first stop). Delete plus fresh create boots cleanly, so stop is effectively a one-way door. Any workflow that stops or restarts instances is affected. Interim operational recommendation: never recover an instance with stop+start; use delete+create. Reported from flow-claude''s sandbox mode, whose README says it starts an instance it finds stopped, which is exactly the path this breaks.'
