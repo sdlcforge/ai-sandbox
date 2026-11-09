@@ -164,3 +164,12 @@ items:
         - effort:medium
         - cross-repo/origin:flow
       text: The 11-flow-tools-provision boot stage fails when the host's marketplace snapshot is a secondary git worktree, so flow-claude is not on an interactive container shell's PATH. It fires in every boot log as warn-not-fail, so boots continue but the tool is silently missing from interactive shells. Make the stage handle a worktree-backed snapshot (or fail with an actionable message).
+    - title: reown misses Docker-made $HOME mount parents
+      id: AZDx
+      date: "2026-11-09"
+      tags:
+        - type:bug
+        - priority:low
+        - effort:medium
+        - cross-repo/origin:flow
+      text: '`sandbox-volumes reown` covers ~/.config only. It does not reach mount-parent directories that Docker creates inside the user''s $HOME as a side effect of ai-sandbox''s own mounts, leaving them root-owned. This is a generic hazard for any profile declaring a mount under $HOME. A related docs issue: the wording for the vanish-case advisory in ai-sandbox''s own docs names ''No such file or directory'', but the measured symptom on the primary metacopy=on path is a persistent ESTALE / ''Stale file handle'' (errno 116) with the directory entry still listed. flow-claude works around the ownership issue with its own repair step.'
