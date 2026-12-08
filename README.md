@@ -18,7 +18,7 @@ Optional:
 ## Install
 
 ```bash
-npm install -g @liquid-labs/ai-sandbox
+npm install -g @sdlcforge/ai-sandbox
 ```
 
 ## Quick start
